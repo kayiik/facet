@@ -5,6 +5,7 @@
 "use strict";
 
 const SESSION = "main";
+let session = SESSION; // the conversation sending goes to; a new conversation takes a new id
 
 // The App opens /#t=<token>. A screen's address is #/<screen>, and an
 // address may carry both (#/projects?t=<token>). The token is kept for the
@@ -30,6 +31,10 @@ let busy = false;
 let model = "";
 let agentStatus = "";
 
+// tokenRecovery is what a page without the run's token tells the person:
+// the address the App printed is the only way back in.
+const tokenRecovery = "Session token missing — reopen the address printed by `facet-app`";
+
 async function api(path, body) {
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -37,7 +42,12 @@ async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || response.statusText);
+  if (!response.ok) {
+    // A 401 is always the token: say how to recover, whatever the screen.
+    const err = new Error(response.status === 401 ? tokenRecovery : (data.error || response.statusText));
+    err.status = response.status;
+    throw err;
+  }
   return data;
 }
 
@@ -150,6 +160,9 @@ setInterval(() => {
 }, 1000);
 
 function render(ev) {
+  // Only this conversation's events are shown: after a new conversation,
+  // a replayed or late event from the old one must not reappear in it.
+  if (ev.session && ev.session !== session) return;
   switch (ev.kind) {
     case "status":
       setStatus(ev.status, ev.detail);
@@ -214,12 +227,34 @@ function render(ev) {
   }
 }
 
+let tokenMissing = false;
+
+// showTokenMissing tells the person the page lost its token, once, and
+// stops the reconnect loop: without the token every reconnect is refused,
+// so hanging on "reconnecting" is a dead end, not a wait.
+function showTokenMissing() {
+  if (tokenMissing) return;
+  tokenMissing = true;
+  setStatus("failed", "Session token missing");
+  add("notice", tokenRecovery);
+}
+
 function connect() {
   const source = new EventSource("/api/events?t=" + encodeURIComponent(token));
   source.onmessage = (e) => render(JSON.parse(e.data));
-  source.onerror = () => {
-    setStatus("connecting", "reconnecting");
+  source.onerror = async () => {
     source.close();
+    if (tokenMissing) return;
+    // A refused stream is usually the token: say so instead of retrying
+    // a connection that can never succeed.
+    try {
+      const probe = await fetch("/api/state", { headers: { "X-Facet-Token": token } });
+      if (probe.status === 401) {
+        showTokenMissing();
+        return;
+      }
+    } catch {}
+    setStatus("connecting", "reconnecting");
     setTimeout(() => {
       conversation.replaceChildren();
       messages.clear();
@@ -236,7 +271,7 @@ $("composer").addEventListener("submit", async (e) => {
   if (!text) return;
   $("input").value = "";
   try {
-    await api("/api/send", { session: SESSION, text });
+    await api("/api/send", { session, text });
   } catch (err) {
     add("notice", "Not sent: " + err.message);
     $("input").value = text;
@@ -248,7 +283,29 @@ $("input").addEventListener("keydown", (e) => {
     $("composer").requestSubmit();
   }
 });
-$("stop").addEventListener("click", () => api("/api/stop", { session: SESSION }).catch((err) => add("notice", err.message)));
+$("stop").addEventListener("click", () => api("/api/stop", { session }).catch((err) => add("notice", err.message)));
+
+// A new conversation abandons the old session's history — the engine keeps
+// history by session id, so a fresh id is what makes the next send start
+// clean — and clears this view. Long conversations warn at 40 tool calls;
+// this is the way out before a send fails.
+$("new-conversation").addEventListener("click", async () => {
+  try {
+    const data = await api("/api/conversations/new", { session });
+    session = data.session;
+  } catch {
+    // The old conversation is still abandoned: a fresh id keeps the next
+    // send on a history the engine has not grown long.
+    session = SESSION + "-" + Date.now().toString(36);
+  }
+  conversation.replaceChildren();
+  messages.clear();
+  chips.clear();
+  approvals.length = 0;
+  showApproval();
+  add("notice", "Started a new conversation.");
+  $("input").focus();
+});
 
 $("approval-form").addEventListener("submit", (e) => {
   const id = $("approval").dataset.id;
@@ -811,14 +868,56 @@ async function loadReadiness() {
     $("r-missing-title").hidden = missing.length === 0;
     $("r-missing").replaceChildren(...missing.map(toolRow));
     $("r-ready").replaceChildren(...ready.map(toolRow));
+    // The install hint names every missing component, not just the ones no
+    // other component needs: ffmpeg and the browser are required to render
+    // even though remotion, HyperFrames and Piper run on them.
+    const hint = $("r-install-hint");
+    const components = installComponents(missing);
+    hint.hidden = components.length === 0;
+    if (components.length) {
+      hint.textContent = "Install what's missing with: facet install " + components.join(" ") +
+        " — or run facet setup, which asks about each, or facet install defaults for every default component.";
+    }
   } catch (err) {
     $("r-error").textContent = err.message;
   }
 }
 
+// componentOf maps a missing tool dependency onto the component that
+// provides it, as `facet components` reports it; a credential has none.
+const componentOf = {
+  ffmpeg: "ffmpeg",
+  ffprobe: "ffmpeg",
+  node: "node",
+  browser: "browser",
+  "remotion-composer": "remotion",
+  hyperframes: "hyperframes",
+  piper: "piper",
+};
+
+// installComponents lists the components the missing tools need, in the
+// order they install, each once.
+function installComponents(missingTools) {
+  const order = ["ffmpeg", "node", "browser", "remotion", "hyperframes", "piper"];
+  const ids = new Set();
+  for (const tool of missingTools) {
+    for (const dep of tool.missing || []) {
+      const id = componentOf[dep.name];
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
 const stateLoaded = api("/api/state").then((s) => {
   setModel(s.model);
   setStatus(s.status || "starting", s.detail);
-}).catch((err) => setStatus("failed", err.message));
-connect();
+}).catch((err) => {
+  if (err.status === 401) showTokenMissing();
+  else setStatus("failed", err.message);
+});
+// Without a token the stream is refused at once: say how to recover
+// instead of opening it and hanging on "reconnecting".
+if (token) connect();
+else showTokenMissing();
 route();

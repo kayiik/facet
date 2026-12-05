@@ -65,7 +65,10 @@ test('discovery and dependency diagnostics from a clean installation', () => {
   assert.ok(result(['guidance'], 'guidance').files.includes('skills/facet/SKILL.md'));
   const components = run(['components']).stdout;
   assert.match(components, /^remotion\s+missing/m);
-  assert.match(components, /Install what is missing with: facet install remotion hyperframes piper/);
+  const report = result(['components', '--json'], 'components');
+  const missing = report.components.filter(component => component.state === 'missing').map(component => component.id);
+  assert.ok(missing.includes('remotion') && missing.includes('piper'));
+  assert.ok(components.split(/\r?\n/).includes('Install what is missing with: facet install ' + missing.join(' ')));
   const doctor = run(['doctor']).stdout;
   assert.match(doctor, /Remotion Composer\s+: Not found/);
   assert.match(doctor, /No wirings recorded.*facet wire/);

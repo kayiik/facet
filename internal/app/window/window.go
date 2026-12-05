@@ -12,8 +12,10 @@ package window
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +70,12 @@ type Server struct {
 }
 
 const historyLimit = 4000
+
+// replayLimit bounds what a (re)connecting page replays: a very long
+// conversation replays only its tail, so reloading after 40+ tool calls
+// stays usable instead of replaying the whole history (v0.0.3-uat caveat 3).
+// A conversation under the limit replays in full, as before.
+const replayLimit = 200
 
 // New returns a window for host. token authorizes API calls.
 func New(host Host, tk *toolkit.Runner, token string) *Server {
@@ -136,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tools", s.api(s.tools))
 	mux.HandleFunc("POST /api/send", s.api(s.send))
 	mux.HandleFunc("POST /api/stop", s.api(s.stop))
+	mux.HandleFunc("POST /api/conversations/new", s.api(s.newConversation))
 	mux.HandleFunc("POST /api/answer", s.api(s.answer))
 	mux.HandleFunc("POST /api/model", s.api(s.model))
 	mux.HandleFunc("GET /api/projects", s.api(s.listProjects))
@@ -189,13 +198,35 @@ func (s *Server) api(h func(http.ResponseWriter, *http.Request) error) http.Hand
 			token = r.URL.Query().Get("t")
 		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
-			http.Error(w, "this window needs the address the Facet App opened", http.StatusUnauthorized)
+			http.Error(w, "Session token missing — reopen the address printed by `facet-app`", http.StatusUnauthorized)
 			return
 		}
 		if err := h(w, r); err != nil {
-			writeJSON(w, statusOf(err), map[string]any{"error": err.Error()})
+			writeJSON(w, statusOf(err), map[string]any{"error": userMessage(err)})
 		}
 	}
+}
+
+// userMessage is the error as the person reads it: a wrapped sentinel's own
+// text ("not found: ...") is stripped, so a screen never shows a developer
+// prefix in front of the message. Journeys already returns plain messages
+// for the cases it knows are shown; this is the backstop for every other
+// wrapped error that reaches the window.
+func userMessage(err error) string {
+	msg := err.Error()
+	for _, sentinel := range []error{
+		journeys.ErrInvalidRequest,
+		journeys.ErrNotFound,
+		journeys.ErrOutsideProject,
+		journeys.ErrUnsupportedMedia,
+		journeys.ErrConflict,
+		journeys.ErrTooLarge,
+	} {
+		if rest, ok := strings.CutPrefix(msg, sentinel.Error()+": "); ok && rest != "" {
+			return strings.ToUpper(rest[:1]) + rest[1:]
+		}
+	}
+	return msg
 }
 
 // statusOf maps an error onto the response status the page shows it with.
@@ -246,6 +277,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
 	ch := make(chan kernel.Event, 512)
 	s.mu.Lock()
 	replay := append([]kernel.Event(nil), s.history...)
+	if len(replay) > replayLimit {
+		replay = replay[len(replay)-replayLimit:]
+	}
 	s.clients[ch] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
@@ -400,6 +434,44 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) error {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"session": req.Session})
 	return nil
+}
+
+// newConversation starts a fresh conversation: the old session's socket is
+// dropped, and the page is given a new session id, so the engine keeps no
+// history from the old one. The engine needs no model and no running kernel
+// for this: a session with nothing to drop is simply forgotten.
+func (s *Server) newConversation(w http.ResponseWriter, r *http.Request) error {
+	var req sessionRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	if err := req.validate(false); err != nil {
+		return err
+	}
+	if k := s.host.Kernel(); k != nil {
+		if reset, ok := k.(interface{ ResetSession(string) }); ok {
+			reset.ResetSession(req.Session)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": newSessionID(req.Session)})
+	return nil
+}
+
+// newSessionID derives a fresh session id from base: the base, kept short
+// enough to stay valid, with random characters after it.
+func newSessionID(base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "main"
+	}
+	if len(base) > 40 {
+		base = base[:40]
+	}
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		suffix = [4]byte{byte(time.Now().UnixNano()), byte(time.Now().UnixNano() >> 8), byte(time.Now().UnixNano() >> 16), byte(time.Now().UnixNano() >> 24)}
+	}
+	return base + "-" + hex.EncodeToString(suffix[:])
 }
 
 func (s *Server) answer(w http.ResponseWriter, r *http.Request) error {
