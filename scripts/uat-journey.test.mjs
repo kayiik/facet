@@ -7,7 +7,7 @@ import { atomicJSON, evidenceFiles, journey, renderRequest, reviewRequest } from
 
 const checks = [
   'installed-layout', 'components', 'sanitizer-negative-control', 'strict-media-probe-negative-controls',
-  'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review',
+  'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review', 'hyperframes-offline-render',
   'broken-runtime-pin-rejected',
 ];
 
@@ -48,7 +48,7 @@ test('without an installation the journey fails closed and still publishes final
   assert.equal(passed, false);
   assert.deepEqual(report.checks.map(check => check.name), checks);
   const result = Object.fromEntries(report.checks.map(check => [check.name, check.passed]));
-  for (const name of ['installed-layout', 'components', 'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review', 'broken-runtime-pin-rejected']) {
+  for (const name of ['installed-layout', 'components', 'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review', 'hyperframes-offline-render', 'broken-runtime-pin-rejected']) {
     assert.equal(result[name], false, name);
   }
   assert.equal(result['sanitizer-negative-control'], true);

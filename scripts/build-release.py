@@ -6,7 +6,9 @@
 Writes one archive per product and target, manifest.tsv (every archive and
 the SHA-256 of every file in it, which the installers read),
 build-manifest.json, the installers and SHA256SUMS. Built from a clean
-checkout: the static files are the committed bytes of HEAD.
+checkout: the static files are the committed bytes of HEAD. Before that
+check, the plugin marketplace version is synced from package.json; a stale
+pin stops the build so the sync is committed first.
 """
 import argparse
 import hashlib
@@ -117,6 +119,19 @@ def main():
     version = release_version(args.version) if args.version else package_version()
     if len(set(args.targets)) != len(args.targets):
         raise SystemExit("Duplicate target")
+    # The marketplace version follows package.json, never a hand pin. Sync it
+    # first: if the pin was stale, the sync has fixed it and the clean
+    # checkout check below stops the build so the sync is committed first.
+    synced = subprocess.run([sys.executable, str(ROOT / "scripts" / "sync-marketplace.py")],
+                            cwd=ROOT, text=True)
+    if synced.returncode != 0:
+        raise SystemExit("Could not sync the plugin marketplace version from package.json")
+    if run("git", "status", "--porcelain", "--",
+           ".claude-plugin/marketplace.json",
+           ".github/plugin/marketplace.json",
+           ".agents/plugins/marketplace.json"):
+        raise SystemExit(f"marketplace.json was out of sync with package.json and has been synced to {version}; "
+                         "commit it and build again")
     if run("git", "status", "--porcelain"):
         raise SystemExit("Packaging requires a clean checkout")
     commit = run("git", "rev-parse", "HEAD")

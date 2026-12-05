@@ -161,6 +161,9 @@ func TestHyperFramesPinMatchesItsFiles(t *testing.T) {
 	if err := json.Unmarshal(data, &lock); err != nil || lock.Packages["node_modules/hyperframes"].Version != hyperframesVersion {
 		t.Fatalf("the lockfile does not pin hyperframes %s: %v", hyperframesVersion, err)
 	}
+	if gsapVer := pkg.Dependencies["gsap"]; gsapVer == "" || lock.Packages["node_modules/gsap"].Version != gsapVer {
+		t.Fatalf("package.json (%q) and lockfile (%q) must pin the same gsap version", gsapVer, lock.Packages["node_modules/gsap"].Version)
+	}
 	// Every package with an install script is approved by name and version,
 	// so a future npm that blocks unreviewed scripts installs the same tree.
 	for name, p := range lock.Packages {

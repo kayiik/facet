@@ -39,6 +39,23 @@ func hyperframesPinned() string {
 	return runtimeDependency("hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs")
 }
 
+// hyperframesGSAP locates the locally installed gsap.min.js bundled alongside
+// the HyperFrames runtime dependency (or an explicit FACET_HYPERFRAMES
+// install) so scaffolded workspaces render offline without CDN requests.
+func hyperframesGSAP() string {
+	if configured := strings.TrimSpace(os.Getenv(hyperframesEnv)); configured != "" {
+		sibling := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(configured))), "gsap", "dist", "gsap.min.js")
+		if fileExists(sibling) {
+			return sibling
+		}
+	}
+	pinned := runtimeDependency("hyperframes", "node_modules", "gsap", "dist", "gsap.min.js")
+	if pinned != "" && fileExists(pinned) {
+		return pinned
+	}
+	return ""
+}
+
 // hyperframesEntry resolves the HyperFrames CLI entry point to run with node.
 //
 // There is deliberately no `npx hyperframes` fallback: npx resolves whatever
@@ -262,14 +279,15 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		},
 	}
 	configData, _ := json.MarshalIndent(config, "", "  ")
-	// The composition loads GSAP from a CDN when it renders, which is one
-	// reason this tool declares network access.
+	// The composition loads the locally installed GSAP bundle from
+	// assets/vendor/gsap.min.js so rendering works 100% offline with zero CDN
+	// requests.
 	const htmlSkeleton = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>HyperFrames Composition</title>
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <script src="./assets/vendor/gsap.min.js"></script>
 </head>
 <body>
   <div data-composition-id="root" data-start="0" data-duration="10" data-width="1920" data-height="1080">
@@ -282,6 +300,24 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 			return nil, nil, failure("command_failed", "unable to write workspace file", map[string]any{"path": files[i], "error": bounded(err.Error())})
 		}
 	}
+	var warnings []string
+	if gsapSrc := hyperframesGSAP(); gsapSrc != "" {
+		vendorDir := filepath.Join(workspace, "assets", "vendor")
+		if err := os.MkdirAll(vendorDir, 0o755); err != nil {
+			return nil, nil, failure("command_failed", "unable to create workspace vendor directory", map[string]any{"path": vendorDir, "error": bounded(err.Error())})
+		}
+		gsapData, err := os.ReadFile(gsapSrc)
+		if err != nil {
+			return nil, nil, failure("command_failed", "unable to read locally installed gsap.min.js", map[string]any{"path": gsapSrc, "error": bounded(err.Error())})
+		}
+		gsapDst := filepath.Join(vendorDir, "gsap.min.js")
+		if err := os.WriteFile(gsapDst, gsapData, 0o644); err != nil {
+			return nil, nil, failure("command_failed", "unable to write workspace gsap.min.js", map[string]any{"path": gsapDst, "error": bounded(err.Error())})
+		}
+		files = append(files, gsapDst)
+	} else {
+		warnings = append(warnings, "locally installed gsap.min.js not found; run 'facet install hyperframes' so ./assets/vendor/gsap.min.js is available for offline rendering")
+	}
 	cutCount := 0
 	if cuts, ok := r.EditDecisions["cuts"].([]any); ok {
 		cutCount = len(cuts)
@@ -291,5 +327,5 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		"workspace": workspace,
 		"cut_count": cutCount,
 		"files":     files,
-	}, nil, nil
+	}, warnings, nil
 }

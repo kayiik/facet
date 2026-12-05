@@ -64,7 +64,7 @@ Trailers, teasers, hype edits, launch reels and every `motion_led` promise depen
 | Gives | speed, reliability, repeatability | a look no other video has |
 | Costs | videos look alike | more time, iteration and review |
 | Right for | batches, language variants, drafts, internal clips | hero work: marketing, launches, brand pieces, an explainer that must impress |
-| Rendered by | `video_compose` with `cuts` (or `scenes`) and a `renderer_family` | `video_compose` with `bespoke` (Remotion), or a HyperFrames workspace |
+| Rendered by | `video_compose` with `cuts` (or `scenes`) and a `renderer_family` | `video_compose` with `bespoke` (Remotion), or `hyperframes_compose` with a HyperFrames workspace |
 
 Recommend atelier for hero work and say what it costs, so the operator opts in knowingly; when hero work stays templated, record why. HyperFrames has no stock scene catalogue, so `hyperframes` always goes with `atelier`. Remotion does both.
 
