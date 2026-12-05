@@ -467,20 +467,65 @@ func TestCLI(t *testing.T) {
 
 // The components hint names every missing component, including ffmpeg and
 // the browser, which the short form used to drop (v0.0.3-uat caveat 4).
+// What is missing depends on the machine — a runner with a system browser
+// has no browser to install — so the expectation is built from the same
+// Statuses the hint is built from, never from a fixed list. Both worlds
+// are checked: no browser here, and a browser via CHROME_PATH.
 func TestComponentsHintNamesEveryMissingComponent(t *testing.T) {
 	fakeRuntime(t)
-	var out, errOut bytes.Buffer
-	if code := CLI([]string{"components"}, nil, &out, &errOut, "test"); code != 0 {
-		t.Fatalf("components exited %d: %s", code, errOut.String())
-	}
-	hint := out.String()
-	for _, want := range []string{
-		"facet install ffmpeg node browser remotion hyperframes piper",
-		"facet setup",
-		"facet install defaults",
-	} {
-		if !strings.Contains(hint, want) {
-			t.Errorf("components hint does not contain %q:\n%s", want, hint)
+	check := func(t *testing.T) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := CLI([]string{"components"}, nil, &out, &errOut, "test"); code != 0 {
+			t.Fatalf("components exited %d: %s", code, errOut.String())
+		}
+		hint := out.String()
+		var missing []string
+		for _, s := range Statuses() {
+			if s.State == Missing {
+				missing = append(missing, s.ID)
+			}
+		}
+		if len(missing) == 0 {
+			t.Fatal("no component is missing in the test runtime")
+		}
+		var listed []string
+		for _, line := range strings.Split(hint, "\n") {
+			if rest, ok := strings.CutPrefix(line, "Install what is missing with: facet install "); ok {
+				listed = strings.Fields(rest)
+			}
+		}
+		if strings.Join(listed, " ") != strings.Join(missing, " ") {
+			t.Errorf("components hint lists %v, want every missing component %v:\n%s", listed, missing, hint)
+		}
+		has := func(id string) bool {
+			for _, listedID := range listed {
+				if listedID == id {
+					return true
+				}
+			}
+			return false
+		}
+		// ffmpeg is missing in the test runtime (PATH holds nothing), and
+		// the old short form dropped it: it must be named.
+		if !has("ffmpeg") {
+			t.Errorf("components hint does not name ffmpeg:\n%s", hint)
+		}
+		// Likewise the browser, when no browser resolves on this machine.
+		if toolbox.BrowserExecutable() == "" && !has("browser") {
+			t.Errorf("components hint does not name the browser:\n%s", hint)
+		}
+		for _, want := range []string{"facet setup", "facet install defaults"} {
+			if !strings.Contains(hint, want) {
+				t.Errorf("components hint does not contain %q:\n%s", want, hint)
+			}
 		}
 	}
+	check(t)
+	chrome := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHROME_PATH", chrome)
+	check(t)
 }
