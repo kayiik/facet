@@ -185,3 +185,34 @@ for (const scope of ['user', 'project']) {
     assert.deepEqual(files.map(read), first);
   });
 }
+
+test('output_review returns structured pass and fail for objective delivery checks', { timeout: 30000 }, t => {
+  for (const binary of ['ffmpeg', 'ffprobe']) {
+    if (spawnSync(binary, ['-version']).status !== 0) {
+      t.skip(binary + ' is required');
+      return;
+    }
+  }
+  const { cwd, env, run } = fixture();
+  env.PATH += path.delimiter + process.env.PATH;
+  const input = path.join(cwd, 'review.mp4');
+  execFileSync('ffmpeg', [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=144x256:r=20:d=3',
+    '-f', 'lavfi', '-i', 'sine=d=3', '-c:v', 'libx264', '-threads', '1',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', input,
+  ]);
+  const request = path.join(cwd, 'review.json');
+  const block = { text: 'read this title', start_sec: 0, end_sec: 1, x: 16, y: 48, width: 80, height: 20, font_size_px: 12 };
+  for (const status of ['pass', 'fail']) {
+    fs.writeFileSync(request, JSON.stringify({
+      input, objective: { delivered_file: input, text_blocks: [block] },
+    }));
+    const { stdout } = run(['tools', 'run', 'output_review', '--input', request]);
+    const envelope = JSON.parse(stdout);
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.result.review_status, status, stdout);
+    const reading = envelope.result.gates.find(gate => gate.name === 'reading_time');
+    assert.equal(reading.status, status);
+    block.end_sec = 0.3;
+  }
+});

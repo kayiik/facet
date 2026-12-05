@@ -882,11 +882,13 @@ var schemas = map[string]any{
 		"threshold": map[string]any{"type": "number", "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"},
 	}},
 	"visual_qa": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
+		"objective": objectiveReviewSchema(),
 		"operation": map[string]any{"enum": []string{"review", "probe", "audio_levels"}}, "input_path": map[string]any{"type": "string", "minLength": 1},
 		"timestamps": map[string]any{"type": "array", "items": map[string]any{"type": "number"}}, "output_dir": map[string]any{"type": "string"}, "expected": map[string]any{"type": "object"},
 	}},
 	"output_review": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"input": map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
+		"objective": objectiveReviewSchema(),
+		"input":     map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
 		"profile": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"width", "height", "fps"}, "properties": map[string]any{"width": map[string]any{"type": "integer", "minimum": 1}, "height": map[string]any{"type": "integer", "minimum": 1}, "fps": map[string]any{"type": "number", "exclusiveMinimum": 0}}},
 		"checks":  map[string]any{"type": "object", "additionalProperties": false, "required": []string{"duration", "video_codec", "pixel_format", "audio"}, "properties": map[string]any{"duration": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"expected", "tolerance"}, "properties": map[string]any{"expected": map[string]any{"type": "number", "exclusiveMinimum": 0}, "tolerance": map[string]any{"type": "number", "minimum": 0}}}, "video_codec": map[string]any{"type": "string", "minLength": 1}, "pixel_format": map[string]any{"type": "string", "minLength": 1}, "audio": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"required", "codec", "sample_rate", "channels"}, "properties": map[string]any{"required": map[string]any{"type": "boolean"}, "codec": map[string]any{"type": "string", "minLength": 1}, "sample_rate": map[string]any{"type": "integer", "minimum": 1}, "channels": map[string]any{"type": "integer", "minimum": 1}}}}},
 		"samples": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"type": map[string]any{"const": "uniform"}, "count": map[string]any{"type": "integer", "minimum": 1}}}, "evidence_dir": map[string]any{"type": "string", "minLength": 1}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 90}, "contact_sheet": map[string]any{"type": "object", "additionalProperties": false, "description": "tile evenly spaced frames into evidence_dir/contact-sheet.jpg", "properties": map[string]any{"count": map[string]any{"type": "integer", "minimum": 4, "maximum": 24, "default": 12}, "columns": map[string]any{"type": "integer", "minimum": 1, "maximum": 8, "default": 4}}}, "coverage": map[string]any{"type": "object", "additionalProperties": false, "description": "check narration and captions against the video, and measure integrated loudness", "properties": map[string]any{"timing_path": stringSchema(), "captions_path": stringSchema()}},
@@ -1114,9 +1116,10 @@ var resultSchemas = map[string]any{
 	// that produces it.
 	"visual_qa": objectSchema([]string{"operation", "input"}, map[string]any{
 		"operation": enumSchema("review", "probe", "audio_levels"), "input": stringSchema(),
-		"frame_count": describedSchema(integerSchema(), "review"),
-		"frames":      describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
-		"duration":    describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
+		"frame_count":   describedSchema(integerSchema(), "review"),
+		"review_status": enumSchema("pass", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}},
+		"frames":   describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
+		"duration": describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
 		"width": describedSchema(integerSchema(), "probe"), "height": describedSchema(integerSchema(), "probe"), "pixel_format": describedSchema(stringSchema(), "probe"),
 		"video_codec": describedSchema(stringSchema(), "probe"), "fps": describedSchema(numberSchema(), "probe"), "audio_codec": describedSchema(stringSchema(), "probe"),
 		"sample_rate": describedSchema(integerSchema(), "probe"), "channels": describedSchema(integerSchema(), "probe"),
