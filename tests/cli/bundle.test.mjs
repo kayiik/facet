@@ -8,7 +8,8 @@ import test, { before, after } from 'node:test';
 import { withMcpTools } from '../../scripts/uat-wiring.mjs';
 import { renderRequest } from '../../scripts/uat-journey.mjs';
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'facet-cli-')));
+// Use the OS canonical path so Windows short temp paths match os.Executable().
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'facet-cli-')));
 const bin = path.join(root, 'runtime', 'bin');
 const exe = path.join(bin, process.platform === 'win32' ? 'facet.exe' : 'facet');
 const claudeBin = path.join(root, 'claude-bin');
