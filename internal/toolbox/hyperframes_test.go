@@ -139,3 +139,47 @@ func TestVideoComposeRefusesTheHyperFramesRuntime(t *testing.T) {
 		t.Fatal("video_compose must stay a local, network-free tool")
 	}
 }
+
+// Scaffolding references the local ./assets/vendor/gsap.min.js bundle with zero
+// https:// CDN links and copies the locally installed gsap.min.js when present.
+func TestHyperFramesScaffoldUsesLocalGSAP(t *testing.T) {
+	root := fakeRuntime(t)
+	t.Setenv(hyperframesEnv, "")
+	gsapPinned := filepath.Join(root, "dependencies", "hyperframes", "node_modules", "gsap", "dist", "gsap.min.js")
+	if err := os.MkdirAll(filepath.Dir(gsapPinned), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const fakeGSAP = "/* pinned gsap */"
+	if err := os.WriteFile(gsapPinned, []byte(fakeGSAP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	workspace := filepath.Join(t.TempDir(), "hf")
+	request, _ := json.Marshal(map[string]any{"operation": "scaffold_workspace", "workspace_path": workspace})
+	result, _, err := doHyperFramesCompose("run", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, _ := result.(map[string]any)["files"].([]string)
+	wantGSAP := filepath.Join(workspace, "assets", "vendor", "gsap.min.js")
+	if len(files) != 3 || !sameFile(files[2], wantGSAP) {
+		t.Fatalf("scaffold reported files %v, want %s included", files, wantGSAP)
+	}
+	copied, err := os.ReadFile(wantGSAP)
+	if err != nil || string(copied) != fakeGSAP {
+		t.Fatalf("copied gsap.min.js = %q (%v), want %q", string(copied), err, fakeGSAP)
+	}
+
+	htmlBytes, err := os.ReadFile(filepath.Join(workspace, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(htmlBytes)
+	if !strings.Contains(html, `<script src="./assets/vendor/gsap.min.js"></script>`) {
+		t.Fatalf("index.html missing local relative GSAP script tag:\n%s", html)
+	}
+	if strings.Contains(html, "https://") {
+		t.Fatalf("index.html contains https:// CDN link:\n%s", html)
+	}
+}

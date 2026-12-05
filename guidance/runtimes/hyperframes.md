@@ -18,7 +18,7 @@ Stay with Remotion for the stock scenes and charts, the word-caption layer, `Tal
 One workspace per project, inside the project (for example `projects/<name>/hyperframes`), never shared: HyperFrames resolves sub-compositions, media and blocks relative to it.
 
 1. **`doctor`:** Node, the HyperFrames CLI installed with Facet, and FFmpeg must all be found. If not, stop and report; don't switch runtime.
-2. **`scaffold_workspace`** with `workspace_path`: writes hyperframes.json (registry and install paths), a skeleton index.html (a 10-second 1920×1080 root that loads GSAP from a CDN, so rendering needs the network) and the assets and compositions folders. Set the root's duration to the narration's length and its size to the delivery size.
+2. **`scaffold_workspace`** with `workspace_path`: writes hyperframes.json (registry and install paths), copies the locally installed `gsap.min.js` into `assets/vendor/gsap.min.js`, writes a skeleton `index.html` (a 10-second 1920×1080 root that loads `./assets/vendor/gsap.min.js` so rendering works 100% offline with zero CDN requests), and creates the `assets` and `compositions` folders. Set the root's duration to the narration's length and its size to the delivery size.
 3. **Write the composition** by hand (`guidance/vendor/hyperframes-core/SKILL.md`). Copy the media it uses into the workspace's assets folder and reference it by relative path.
 4. **`add_block`** with `block_name` installs a registry block (`guidance/vendor/hyperframes-registry/SKILL.md`). A block is an ingredient, never a whole scene.
 5. **`lint`, `validate`, `inspect`** (or `check`) until clean.
