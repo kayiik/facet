@@ -6,6 +6,7 @@
   <title>Facet</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
+  <script type="module" src="vendor/tweakpane-shim.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -72,8 +73,31 @@
         <div id="p-stages" class="stages"></div>
         <p id="p-outside" class="callout" hidden>This folder is outside the agent's workspace, so the agent cannot open it. You can still look at it, import media, review renders and record your decision here.</p>
         <figure id="p-player" class="player" hidden>
-          <video id="p-video" controls preload="metadata"></video>
+          <div id="video-wrap" class="video-wrap">
+            <video id="p-video" controls preload="metadata"></video>
+            <div id="pin-layer" aria-label="Pin a point or region on this frame"></div>
+            <div id="pin-box" hidden></div>
+          </div>
           <figcaption id="p-video-caption" class="muted small"></figcaption>
+          <div id="room-frame" class="room-frame">
+            <button id="frame-prev" type="button" class="small secondary" aria-label="Step back one frame">‹ Frame</button>
+            <button id="frame-next" type="button" class="small secondary" aria-label="Step forward one frame">Frame ›</button>
+            <span id="frame-time" class="muted small"></span>
+            <label class="inline-label small">Frames per second <input id="room-fps" type="number" min="1" max="120" step="any" value="30"></label>
+            <button id="pin-arm" type="button" class="small">Pin a frame</button>
+            <span id="pin-hint" class="muted small" hidden>Video paused. Click a point, or drag a box, on the frame.</span>
+          </div>
+          <form id="pin-form" class="panel" hidden>
+            <h3>Edit this frame</h3>
+            <p id="pin-where" class="muted small"></p>
+            <label>What should change? <textarea id="pin-note" rows="3" required placeholder="What to change at this point"></textarea></label>
+            <div class="actions">
+              <button id="pin-save" type="submit">Save pin and send to the agent</button>
+              <button id="pin-cancel" type="button" class="secondary">Cancel</button>
+            </div>
+            <p id="pin-error" class="error" role="alert"></p>
+            <p id="pin-status" class="muted small"></p>
+          </form>
         </figure>
 
         <section id="p-brief-block" class="block" hidden>
@@ -175,6 +199,52 @@
         <section id="p-files-block" class="block" hidden>
           <h2>Files</h2>
           <ul id="p-files" class="rows"></ul>
+        </section>
+
+        <section id="review-room" class="block">
+          <h2>Review Room</h2>
+          <p class="muted small">Pin a frame to send an edit straight to the agent, compare takes side by side, and tune the recipe's knobs with a 3-second slice preview.</p>
+
+          <div class="block">
+            <h3>Pins</h3>
+            <ul id="room-pins" class="rows"></ul>
+            <p id="room-pins-empty" class="muted small">No pins yet. Pause the video above, step to a frame, and pin a point or a region.</p>
+          </div>
+
+          <div class="block">
+            <h3>A/B takes</h3>
+            <p id="room-takes-empty" class="muted small">No takes yet. When the agent records takes into takes/, they appear here to compare.</p>
+            <div id="room-takes" hidden>
+              <div class="room-controls">
+                <label class="inline-label small">Take A <select id="take-a"></select></label>
+                <label class="inline-label small">Take B <select id="take-b"></select></label>
+                <button id="compare-mode-side" type="button" class="small secondary" aria-pressed="true">Side by side</button>
+                <button id="compare-mode-wipe" type="button" class="small secondary" aria-pressed="false">Split wipe</button>
+                <button id="compare-play" type="button" class="small">Play both</button>
+                <button id="compare-pause" type="button" class="small secondary">Pause both</button>
+              </div>
+              <div id="compare-side" class="compare-side">
+                <figure><video id="take-a-video" controls preload="metadata"></video><figcaption id="take-a-caption" class="muted small"></figcaption></figure>
+                <figure><video id="take-b-video" controls preload="metadata"></video><figcaption id="take-b-caption" class="muted small"></figcaption></figure>
+              </div>
+              <div id="compare-wipe" class="compare-wipe" hidden>
+                <video id="wipe-a-video" preload="metadata"></video>
+                <video id="wipe-b-video" preload="metadata"></video>
+                <input id="wipe-slider" type="range" min="0" max="100" value="50" aria-label="Wipe position">
+              </div>
+              <p id="room-winner" class="muted small"></p>
+              <ul id="room-takes-list" class="rows"></ul>
+            </div>
+          </div>
+
+          <div class="block">
+            <h3>Recipe knobs</h3>
+            <p id="knobs-note" class="muted small"></p>
+            <div id="knobs-pane"></div>
+            <p id="knobs-status" class="muted small"></p>
+            <video id="slice-video" controls preload="metadata" hidden></video>
+            <p id="slice-status" class="muted small"></p>
+          </div>
         </section>
       </div>
     </div>

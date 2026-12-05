@@ -2,6 +2,7 @@ package journeys
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"math"
@@ -500,5 +501,348 @@ func TestReviewJourneyWithToolkit(t *testing.T) {
 	}
 	if !strings.Contains(mustReadTestFile(t, filepath.Join(project.Path, "review", "acceptance.json")), record.SHA256) {
 		t.Fatal("acceptance record lacks the render digest")
+	}
+}
+
+// --- Director's Review Room (#38) ------------------------------------------
+
+// onePixelPNG is a 1x1 transparent PNG, base64-encoded, as the window's
+// canvas crop arrives.
+const onePixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII="
+
+func validPinRequest() PinRequest {
+	return PinRequest{
+		Path: "renders/final.mp4", X: 0.42, Y: 0.31, W: 0.1, H: 0.08,
+		TimestampSec: 12.5, Frame: 375, Aspect: "16:9",
+		Note: "Fix the typo on the lower third.", Crop: "data:image/png;base64," + onePixelPNG,
+	}
+}
+
+func TestSavePinPersistsPinAndCrop(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "renders", "final.mp4"), "rendered video")
+	before := time.Now().UTC().Add(-time.Second)
+
+	pin, err := SavePin(project, validPinRequest())
+	if err != nil {
+		t.Fatalf("SavePin: %v", err)
+	}
+	if pin.ID == "" || pin.Artifact != "renders/final.mp4" || pin.X != 0.42 || pin.Y != 0.31 || pin.W != 0.1 || pin.H != 0.08 ||
+		pin.TimestampSec != 12.5 || pin.Frame != 375 || pin.Aspect != "16:9" || pin.Note != "Fix the typo on the lower third." {
+		t.Fatalf("pin = %#v", pin)
+	}
+	if pin.Crop != "review/pins/"+pin.ID+".png" || pin.CreatedAt.Before(before) || pin.CreatedAt.After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("pin crop/time = %#v", pin)
+	}
+	stored := mustReadTestFile(t, filepath.Join(project, "review", "pins", pin.ID+".json"))
+	var decoded Pin
+	if err := json.Unmarshal([]byte(stored), &decoded); err != nil || decoded != *pin {
+		t.Fatalf("stored pin = %s, decoded %#v", stored, decoded)
+	}
+	raw, err := os.ReadFile(filepath.Join(project, "review", "pins", pin.ID+".png"))
+	if err != nil || string(raw) != string(mustDecodeBase64(t, onePixelPNG)) {
+		t.Fatalf("stored crop = %d bytes, %v", len(raw), err)
+	}
+	pins, err := ListPins(project)
+	if err != nil || len(pins) != 1 || pins[0].ID != pin.ID {
+		t.Fatalf("ListPins = %v, %v", pins, err)
+	}
+	if msg := PinMessage(pin); !strings.Contains(msg, pin.ID) || !strings.Contains(msg, pin.Note) ||
+		!strings.Contains(msg, `"timestamp_sec":12.5`) || !strings.Contains(msg, pin.Crop) {
+		t.Fatalf("pin message does not carry the payload:\n%s", msg)
+	}
+}
+
+func mustDecodeBase64(t *testing.T, encoded string) []byte {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSavePinRejectsInvalidPins(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "project")
+	mustWriteTestFile(t, filepath.Join(project, "renders", "final.mp4"), "rendered video")
+	mustWriteTestFile(t, filepath.Join(parent, "outside.mp4"), "outside video")
+	big := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII="
+	bigRaw := append(mustDecodeBase64(t, big), make([]byte, MaxPinCropBytes)...)
+	oversized := base64.StdEncoding.EncodeToString(bigRaw)
+
+	valid := validPinRequest()
+	for name, test := range map[string]struct {
+		mutate func(*PinRequest)
+		want   error
+	}{
+		"x outside the frame":     {func(r *PinRequest) { r.X = 1.5 }, ErrInvalidRequest},
+		"region overflows right":  {func(r *PinRequest) { r.X, r.W = 0.95, 0.1 }, ErrInvalidRequest},
+		"negative height":         {func(r *PinRequest) { r.H = -0.1 }, ErrInvalidRequest},
+		"negative timestamp":      {func(r *PinRequest) { r.TimestampSec = -1 }, ErrInvalidRequest},
+		"negative frame":          {func(r *PinRequest) { r.Frame = -1 }, ErrInvalidRequest},
+		"bad aspect":              {func(r *PinRequest) { r.Aspect = "wide" }, ErrInvalidRequest},
+		"empty note":              {func(r *PinRequest) { r.Note = "   " }, ErrInvalidRequest},
+		"no crop":                 {func(r *PinRequest) { r.Crop = "" }, ErrInvalidRequest},
+		"crop is not a PNG":       {func(r *PinRequest) { r.Crop = base64.StdEncoding.EncodeToString([]byte("not a png at all")) }, ErrInvalidRequest},
+		"crop is a JPEG data URL": {func(r *PinRequest) { r.Crop = "data:image/jpeg;base64,/9j/" }, ErrInvalidRequest},
+		"crop too large":          {func(r *PinRequest) { r.Crop = oversized }, ErrTooLarge},
+		"missing render":          {func(r *PinRequest) { r.Path = "renders/missing.mp4" }, ErrNotFound},
+		"parent escape":           {func(r *PinRequest) { r.Path = "../outside.mp4" }, ErrOutsideProject},
+		"absolute outside":        {func(r *PinRequest) { r.Path = filepath.Join(parent, "outside.mp4") }, ErrOutsideProject},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := valid
+			test.mutate(&req)
+			if pin, err := SavePin(project, req); !errors.Is(err, test.want) {
+				t.Fatalf("SavePin = %#v, %v; want %v", pin, err, test.want)
+			}
+		})
+	}
+	if entries, err := os.ReadDir(filepath.Join(project, "review", "pins")); err == nil && len(entries) != 0 {
+		t.Fatalf("refused pins were written: %v", entries)
+	}
+	if got := mustReadTestFile(t, filepath.Join(parent, "outside.mp4")); got != "outside video" {
+		t.Fatalf("the outside file changed: %q", got)
+	}
+}
+
+func TestSavePinRejectsLinksLeavingTheProject(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "renders", "final.mp4"), "rendered video")
+	elsewhere := t.TempDir()
+	if !makeTestSymlink(t, elsewhere, filepath.Join(project, "review")) {
+		return
+	}
+	if _, err := SavePin(project, validPinRequest()); !errors.Is(err, ErrOutsideProject) {
+		t.Fatalf("pin through a review link leaving the project = %v, want ErrOutsideProject", err)
+	}
+	if entries, err := os.ReadDir(elsewhere); err != nil || len(entries) != 0 {
+		t.Fatalf("pins were written outside the project: %v, %v", entries, err)
+	}
+}
+
+func TestListTakesReadsTakesAndMetadata(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-001.mp4"), "first take")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-002.mp4"), "second take")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-002.json"), `{"recipe":"animated-explainer","props":{"pace":1.2},"qa":{"review_status":"pass"}}`)
+	mustWriteTestFile(t, filepath.Join(project, "takes", "notes.txt"), "not a take")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-003.png"), "a still, not a take")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-004.mp4"), "")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-002.bak"), "stale copy")
+
+	takes, err := ListTakes(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(takes) != 2 || takes[0].ID != "take-001" || takes[1].ID != "take-002" {
+		t.Fatalf("takes = %#v", takes)
+	}
+	if takes[0].File != "takes/take-001.mp4" || takes[0].Size != int64(len("first take")) || takes[0].Recipe != "" {
+		t.Fatalf("take-001 = %#v", takes[0])
+	}
+	if takes[1].Recipe != "animated-explainer" || takes[1].Props["pace"] != 1.2 {
+		t.Fatalf("take-002 metadata = %#v", takes[1])
+	}
+	if qa, ok := takes[1].QA["review_status"]; !ok || qa != "pass" {
+		t.Fatalf("take-002 QA = %#v", takes[1].QA)
+	}
+	empty, err := ListTakes(t.TempDir())
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("a project without takes listed %v, %v", empty, err)
+	}
+}
+
+func TestSelectTakeRecordsTheWinner(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-001.mp4"), "first take")
+	mustWriteTestFile(t, filepath.Join(project, "takes", "take-002.mp4"), "second take")
+
+	if winner, err := ReadWinner(project); err != nil || winner != nil {
+		t.Fatalf("winner before choosing = %#v, %v", winner, err)
+	}
+	winner, err := SelectTake(project, "take-002", "")
+	if err != nil {
+		t.Fatalf("SelectTake: %v", err)
+	}
+	if winner.Take != "take-002" || winner.File != "takes/take-002.mp4" || winner.DecidedBy != DefaultDecidedBy {
+		t.Fatalf("winner = %#v", winner)
+	}
+	var stored TakeWinner
+	if err := json.Unmarshal([]byte(mustReadTestFile(t, filepath.Join(project, "review", "winner.json"))), &stored); err != nil || stored != *winner {
+		t.Fatalf("stored winner = %#v, want %#v", stored, winner)
+	}
+	if again, err := ReadWinner(project); err != nil || again == nil || again.Take != "take-002" {
+		t.Fatalf("ReadWinner = %#v, %v", again, err)
+	}
+	if _, err := SelectTake(project, "take-009", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("choosing a missing take = %v, want ErrNotFound", err)
+	}
+	if _, err := SelectTake(project, "../take-001", ""); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("choosing an escaping take = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := SelectTake(project, "take-001", ""); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := ReadWinner(project); err != nil || again.Take != "take-001" {
+		t.Fatalf("the winner did not change: %#v, %v", again, err)
+	}
+	// A winner naming a take that has since been removed is not reported.
+	if err := os.Remove(filepath.Join(project, "takes", "take-001.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if winner, err := ReadWinner(project); err != nil || winner != nil {
+		t.Fatalf("winner for a removed take = %#v, %v", winner, err)
+	}
+}
+
+func TestPropsSchemaDefaultsAndRecipeSchema(t *testing.T) {
+	project := t.TempDir()
+	schema, custom, err := LoadPropsSchema(project)
+	if err != nil || custom {
+		t.Fatalf("schema without a recipe = %v, custom=%v, %v", schema, custom, err)
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for _, key := range []string{"pace", "palette", "camera_zoom", "safe_band"} {
+		if _, ok := properties[key]; !ok {
+			t.Fatalf("default schema has no %s knob: %v", key, properties)
+		}
+	}
+	values, err := KnobValues(project)
+	if err != nil || values["pace"] != float64(1) || values["palette"] != "warm" || values["camera_zoom"] != float64(1) || values["safe_band"] != float64(0.05) {
+		t.Fatalf("default knob values = %v, %v", values, err)
+	}
+
+	mustWriteTestFile(t, filepath.Join(project, "recipe", "props.schema.json"), `{"type":"object","properties":{
+		"pace":{"type":"number","minimum":0.5,"maximum":2,"default":1},
+		"palette":{"type":"string","enum":["warm","cool"],"default":"cool"}}}`)
+	schema, custom, err = LoadPropsSchema(project)
+	if err != nil || !custom {
+		t.Fatalf("recipe schema = %v, custom=%v, %v", schema, custom, err)
+	}
+	if properties, _ := schema["properties"].(map[string]any); len(properties) != 2 {
+		t.Fatalf("recipe schema properties = %v", properties)
+	}
+	values, err = KnobValues(project)
+	if err != nil || values["pace"] != float64(1) || values["palette"] != "cool" || len(values) != 2 {
+		t.Fatalf("recipe knob values = %v, %v", values, err)
+	}
+	mustWriteTestFile(t, filepath.Join(project, "recipe", "props.schema.json"), `{"type":"object"}`)
+	if _, _, err := LoadPropsSchema(project); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("a schema without properties = %v, want ErrInvalidRequest", err)
+	}
+	mustWriteTestFile(t, filepath.Join(project, "recipe", "props.schema.json"), `{not json`)
+	if _, _, err := LoadPropsSchema(project); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("a malformed schema = %v, want ErrInvalidRequest", err)
+	}
+}
+
+func TestSaveKnobsValidatesAgainstTheSchema(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "recipe", "props.schema.json"), `{"type":"object","properties":{
+		"pace":{"type":"number","minimum":0.5,"maximum":2,"default":1},
+		"palette":{"type":"string","enum":["warm","cool"],"default":"warm"}}}`)
+
+	for name, values := range map[string]map[string]any{
+		"unknown knob":        {"zoom": 1.5},
+		"pace too slow":       {"pace": 0.1},
+		"pace too fast":       {"pace": 3.0},
+		"pace not a number":   {"pace": "fast"},
+		"palette not offered": {"palette": "neon"},
+	} {
+		if _, err := SaveKnobs(project, values); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: SaveKnobs = %v, want ErrInvalidRequest", name, err)
+		}
+	}
+	merged, err := SaveKnobs(project, map[string]any{"pace": 1.5, "palette": "cool"})
+	if err != nil {
+		t.Fatalf("SaveKnobs: %v", err)
+	}
+	if merged["pace"] != 1.5 || merged["palette"] != "cool" {
+		t.Fatalf("saved knobs = %v", merged)
+	}
+	var stored struct {
+		Values map[string]any `json:"values"`
+	}
+	if err := json.Unmarshal([]byte(mustReadTestFile(t, filepath.Join(project, "review", "knobs.json"))), &stored); err != nil ||
+		stored.Values["pace"] != 1.5 || stored.Values["palette"] != "cool" {
+		t.Fatalf("stored knobs = %#v, %v", stored, err)
+	}
+	values, err := KnobValues(project)
+	if err != nil || values["pace"] != 1.5 || values["palette"] != "cool" {
+		t.Fatalf("knob values after saving = %v, %v", values, err)
+	}
+}
+
+func TestPreviewSliceRunsVideoTrimmer(t *testing.T) {
+	project := t.TempDir()
+	render := filepath.Join(project, "renders", "final.mp4")
+	mustWriteTestFile(t, render, "rendered video")
+	calls := stubTool(t, passingEnvelope())
+	// The stub plays the tool: it writes the slice the request names.
+	previous := runTool
+	runTool = func(_ context.Context, dir, tool string, data []byte) (toolkit.Envelope, error) {
+		var sent struct {
+			Operation    string  `json:"operation"`
+			InputPath    string  `json:"input_path"`
+			OutputPath   string  `json:"output_path"`
+			StartSeconds float64 `json:"start_seconds"`
+			EndSeconds   float64 `json:"end_seconds"`
+		}
+		if err := json.Unmarshal(data, &sent); err != nil {
+			t.Errorf("slice request is not JSON: %v", err)
+		}
+		if tool != "video_trimmer" || sent.Operation != "cut" {
+			t.Errorf("slice ran %q %q, want video_trimmer cut", tool, sent.Operation)
+		}
+		mustWriteTestFile(t, sent.OutputPath, "slice bytes")
+		*calls = append(*calls, toolCall{tool: tool, dir: dir, data: append([]byte(nil), data...)})
+		return passingEnvelope(), nil
+	}
+	t.Cleanup(func() { runTool = previous })
+
+	slice, envelope, err := PreviewSlice(context.Background(), project, SliceRequest{Path: "renders/final.mp4", From: 4, To: 7})
+	if err != nil || !envelope.OK || slice == nil {
+		t.Fatalf("PreviewSlice = %#v, %#v, %v", slice, envelope, err)
+	}
+	if slice.File != "review/slices/"+filepath.Base(slice.File) || slice.From != 4 || slice.To != 7 || slice.Duration != 3 {
+		t.Fatalf("slice = %#v", slice)
+	}
+	if got := mustReadTestFile(t, filepath.Join(project, slice.File)); got != "slice bytes" {
+		t.Fatalf("slice file = %q", got)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("video_trimmer ran %d times", len(*calls))
+	}
+
+	for name, req := range map[string]SliceRequest{
+		"backwards":      {Path: "renders/final.mp4", From: 7, To: 4},
+		"zero length":    {Path: "renders/final.mp4", From: 4, To: 4},
+		"negative from":  {Path: "renders/final.mp4", From: -1, To: 2},
+		"too long":       {Path: "renders/final.mp4", From: 0, To: 30},
+		"missing render": {Path: "renders/missing.mp4", From: 0, To: 3},
+	} {
+		if _, _, err := PreviewSlice(context.Background(), project, req); err == nil {
+			t.Errorf("%s: PreviewSlice succeeded, want an error", name)
+		}
+	}
+}
+
+func TestPreviewSliceKeepsThePreviousSliceWhenTheToolFails(t *testing.T) {
+	project := t.TempDir()
+	mustWriteTestFile(t, filepath.Join(project, "renders", "final.mp4"), "rendered video")
+	failed := toolkit.Envelope{OK: false, Tool: "video_trimmer", Operation: "run", Error: &toolkit.ToolError{Code: "tool_failed", Message: "ffmpeg failed"}, Warnings: []string{}}
+	stubTool(t, failed)
+
+	slice, envelope, err := PreviewSlice(context.Background(), project, SliceRequest{Path: "renders/final.mp4", From: 1, To: 4})
+	if err != nil {
+		t.Fatalf("a tool failure was reported as a request error: %v", err)
+	}
+	if slice != nil || envelope.OK || envelope.Error == nil || envelope.Error.Code != "tool_failed" {
+		t.Fatalf("tool failure was not returned: %#v %#v", slice, envelope)
+	}
+	if entries, err := os.ReadDir(filepath.Join(project, "review", "slices")); err == nil && len(entries) != 0 {
+		t.Fatalf("a failed slice wrote files: %v", entries)
 	}
 }

@@ -12,6 +12,7 @@ Ten short checks at the browser and public HTTP boundary:
 - Opening the App address without its token explains how to recover instead of hanging on reconnecting.
 - Starting a new conversation clears the old one, and the next message still works.
 - Readiness names every missing rendering component (including the browser) and points at `facet setup` / `facet install defaults`.
+- Review Room: frame-stepping, pinning a point on a frame, and the exact pin payload and crop reaching the loopback model; dragging a box pins a region; A/B takes compare across side-by-side and split-wipe modes and the winner survives a reload; a Tweakpane knob saves and triggers a real 3-second slice render.
 
 The suite runs the real `facet-app`, `facet`, Compa kernel, hook and policy.
 Only the external OpenAI-compatible model and image-provider HTTP endpoints

@@ -456,6 +456,10 @@ async function loadProject(slug, keepScroll) {
   if (!shown || shown.slug !== slug) {
     shown = { slug };
     $("p-body").hidden = true;
+    // A new project starts the room fresh: no armed pin, no pending note.
+    setArmed(false);
+    room.pending = null;
+    $("pin-form").hidden = true;
   }
   $("p-crumb").textContent = slug;
   $("p-error").textContent = "";
@@ -497,6 +501,7 @@ function renderProject(data) {
   renderRenders(data);
   renderMedia(data);
   renderReview(data);
+  renderReviewRoom(data);
   renderFiles(data);
 }
 
@@ -822,6 +827,475 @@ $("decision-form").addEventListener("submit", (e) => {
     await loadProject(shown.slug, true);
   });
 });
+
+// --- Review Room -----------------------------------------------------------
+// Frame-pinned point-to-edit pins, A/B take comparison, and the live recipe
+// knob drawer. The room works on the render the review form has selected;
+// pins go to the agent through the window's own API, and a slice preview
+// runs video_trimmer directly, without spending an LLM turn.
+
+const room = {
+  armed: false,
+  drag: null,
+  pending: null, // { x, y, w, h, timestamp_sec, frame, aspect }
+  takes: [],
+  winner: null,
+  compareMode: "side",
+  knobPane: null,
+  knobParams: null,
+  knobTimer: null,
+};
+
+function roomRef() {
+  return $("review-render").value;
+}
+
+function roomFps() {
+  const fps = parseFloat($("room-fps").value);
+  return fps > 0 && isFinite(fps) ? fps : 30;
+}
+
+function aspectOf(video) {
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const w = video.videoWidth || 16;
+  const h = video.videoHeight || 9;
+  const d = gcd(w, h) || 1;
+  return (w / d) + ":" + (h / d);
+}
+
+function updateFrameTime() {
+  const video = $("p-video");
+  if (!video.duration) {
+    $("frame-time").textContent = "";
+    return;
+  }
+  const t = video.currentTime;
+  $("frame-time").textContent = t.toFixed(2) + " s · frame " + Math.round(t * roomFps());
+}
+
+function stepFrame(dir) {
+  const video = $("p-video");
+  if (!video.duration) return;
+  video.pause();
+  const fps = roomFps();
+  video.currentTime = Math.min(Math.max(video.currentTime + dir / fps, 0), video.duration);
+}
+
+$("frame-prev").addEventListener("click", () => stepFrame(-1));
+$("frame-next").addEventListener("click", () => stepFrame(1));
+$("p-video").addEventListener("timeupdate", updateFrameTime);
+$("p-video").addEventListener("seeked", updateFrameTime);
+$("p-video").addEventListener("loadedmetadata", updateFrameTime);
+
+// contentRect is the video picture inside its element: the element may
+// letterbox, so a click's position is measured against the picture, not the
+// element.
+function contentRect(video) {
+  const rect = video.getBoundingClientRect();
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return rect;
+  const scale = Math.min(rect.width / vw, rect.height / vh);
+  const width = vw * scale;
+  const height = vh * scale;
+  return {
+    left: rect.left + (rect.width - width) / 2,
+    top: rect.top + (rect.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+function toNormalized(event) {
+  const rect = contentRect($("p-video"));
+  return {
+    x: Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1),
+    y: Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1),
+  };
+}
+
+function setPinBox(region) {
+  const wrap = $("video-wrap").getBoundingClientRect();
+  const content = contentRect($("p-video"));
+  const box = $("pin-box");
+  box.hidden = false;
+  box.style.left = (content.left - wrap.left + region.x * content.width) + "px";
+  box.style.top = (content.top - wrap.top + region.y * content.height) + "px";
+  box.style.width = Math.max(region.w * content.width, 2) + "px";
+  box.style.height = Math.max(region.h * content.height, 2) + "px";
+}
+
+function setArmed(armed) {
+  room.armed = armed;
+  $("pin-layer").classList.toggle("armed", armed);
+  $("pin-hint").hidden = !armed;
+  $("pin-arm").textContent = armed ? "Cancel pinning" : "Pin a frame";
+  if (armed) {
+    $("p-video").pause();
+    $("pin-form").hidden = true;
+    $("pin-status").textContent = "";
+  } else {
+    $("pin-box").hidden = true;
+    room.drag = null;
+  }
+}
+
+$("pin-arm").addEventListener("click", () => setArmed(!room.armed));
+
+$("pin-layer").addEventListener("pointerdown", (e) => {
+  if (!room.armed) return;
+  e.preventDefault();
+  $("p-video").pause();
+  const at = toNormalized(e);
+  room.drag = { x0: at.x, y0: at.y, x1: at.x, y1: at.y };
+  $("pin-layer").setPointerCapture(e.pointerId);
+  setPinBox({ x: at.x, y: at.y, w: 0, h: 0 });
+});
+
+$("pin-layer").addEventListener("pointermove", (e) => {
+  if (!room.drag) return;
+  const at = toNormalized(e);
+  room.drag.x1 = at.x;
+  room.drag.y1 = at.y;
+  setPinBox({
+    x: Math.min(room.drag.x0, room.drag.x1),
+    y: Math.min(room.drag.y0, room.drag.y1),
+    w: Math.abs(room.drag.x1 - room.drag.x0),
+    h: Math.abs(room.drag.y1 - room.drag.y0),
+  });
+});
+
+$("pin-layer").addEventListener("pointerup", (e) => {
+  if (!room.drag) return;
+  const at = toNormalized(e);
+  const x = Math.min(room.drag.x0, at.x);
+  const y = Math.min(room.drag.y0, at.y);
+  const w = Math.abs(at.x - room.drag.x0);
+  const h = Math.abs(at.y - room.drag.y0);
+  room.drag = null;
+  const video = $("p-video");
+  // A click is a point pin; a drag is a box pin.
+  const region = w < 0.005 && h < 0.005
+    ? { x: at.x, y: at.y, w: 0, h: 0 }
+    : { x, y, w, h };
+  room.pending = {
+    ...region,
+    timestamp_sec: video.currentTime,
+    frame: Math.round(video.currentTime * roomFps()),
+    aspect: aspectOf(video),
+  };
+  setPinBox(region);
+  $("pin-where").textContent = region.w === 0
+    ? "At " + room.pending.timestamp_sec.toFixed(2) + " s (frame " + room.pending.frame + ", " + room.pending.aspect +
+      ") — point x=" + region.x.toFixed(2) + ", y=" + region.y.toFixed(2) + "."
+    : "At " + room.pending.timestamp_sec.toFixed(2) + " s (frame " + room.pending.frame + ", " + room.pending.aspect +
+      ") — region x=" + region.x.toFixed(2) + ", y=" + region.y.toFixed(2) + ", w=" + region.w.toFixed(2) + ", h=" + region.h.toFixed(2) + ".";
+  $("pin-form").hidden = false;
+  $("pin-error").textContent = "";
+  $("pin-note").value = "";
+  $("pin-note").focus();
+  setArmed(false);
+  setPinBox(region);
+});
+
+$("pin-cancel").addEventListener("click", () => {
+  room.pending = null;
+  $("pin-form").hidden = true;
+  $("pin-box").hidden = true;
+});
+
+// captureCrop draws the current frame into a canvas, crops the pin's
+// region (a window around a point pin), and annotates it: a red box around
+// the region and a crosshair on the point, so the crop shows exactly what
+// the person meant.
+function captureCrop(region) {
+  const video = $("p-video");
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  let sx;
+  let sy;
+  let sw;
+  let sh;
+  if (region.w === 0) {
+    sw = Math.max(Math.round(vw * 0.25), 8);
+    sh = Math.max(Math.round(vh * 0.25), 8);
+    sx = Math.min(Math.max(Math.round(region.x * vw - sw / 2), 0), vw - sw);
+    sy = Math.min(Math.max(Math.round(region.y * vh - sh / 2), 0), vh - sh);
+  } else {
+    sx = Math.round(region.x * vw);
+    sy = Math.round(region.y * vh);
+    sw = Math.max(Math.round(region.w * vw), 8);
+    sh = Math.max(Math.round(region.h * vh), 8);
+    sw = Math.min(sw, vw - sx);
+    sh = Math.min(sh, vh - sy);
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(sw, 640);
+  canvas.height = Math.min(sh, 640);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  const scaleX = canvas.width / sw;
+  const scaleY = canvas.height / sh;
+  ctx.strokeStyle = "#dc2626";
+  ctx.lineWidth = 3;
+  if (region.w === 0) {
+    const px = (region.x * vw - sx) * scaleX;
+    const py = (region.y * vh - sy) * scaleY;
+    ctx.beginPath();
+    ctx.moveTo(px - 14, py);
+    ctx.lineTo(px + 14, py);
+    ctx.moveTo(px, py - 14);
+    ctx.lineTo(px, py + 14);
+    ctx.stroke();
+    ctx.strokeRect(px - 10, py - 10, 20, 20);
+  } else {
+    ctx.strokeRect(
+      (region.x * vw - sx) * scaleX,
+      (region.y * vh - sy) * scaleY,
+      region.w * vw * scaleX,
+      region.h * vh * scaleY);
+  }
+  return canvas.toDataURL("image/png");
+}
+
+$("pin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!room.pending) return;
+  const note = $("pin-note").value.trim();
+  if (!note) {
+    $("pin-error").textContent = "Say what should change before saving the pin.";
+    return;
+  }
+  $("pin-error").textContent = "";
+  $("pin-status").textContent = "Saving…";
+  $("pin-save").disabled = true;
+  try {
+    const body = { ...room.pending, ref: roomRef(), note, crop: captureCrop(room.pending) };
+    const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/pins", body);
+    $("pin-status").textContent = data.sent_to_kernel
+      ? "Pin saved and sent to the agent."
+      : "Pin saved. No model is running, so the agent has not heard it yet — it is kept in review/pins/.";
+    room.pending = null;
+    $("pin-form").hidden = true;
+    $("pin-box").hidden = true;
+    const pins = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/pins");
+    renderPins(pins.pins || []);
+  } catch (err) {
+    $("pin-error").textContent = err.message;
+  } finally {
+    $("pin-save").disabled = false;
+  }
+});
+
+function renderPins(pins) {
+  $("room-pins").replaceChildren(...pins.map((pin) => el("li", { class: "row" },
+    pin.url ? el("img", { class: "pin-crop", src: mediaSrc(pin.url), alt: "Crop of the pinned frame", loading: "lazy" }) : null,
+    el("span", { class: "grow" },
+      el("strong", { text: pin.timestamp_sec.toFixed(2) + " s · frame " + pin.frame + " · " + pin.aspect }),
+      el("span", { class: "muted small", text: " — “" + pin.note + "”" })),
+    el("button", { type: "button", class: "small secondary", text: "Go to frame", onclick: () => {
+      const video = $("p-video");
+      video.currentTime = pin.timestamp_sec;
+      $("p-player").scrollIntoView({ block: "center" });
+      video.pause();
+    } }))));
+  $("room-pins-empty").hidden = pins.length > 0;
+}
+
+// --- A/B takes ---------------------------------------------------------------
+
+function takeVideos() {
+  return [$("take-a-video"), $("take-b-video"), $("wipe-a-video"), $("wipe-b-video")];
+}
+
+function setTakeVideos() {
+  const a = room.takes.find((t) => t.id === $("take-a").value);
+  const b = room.takes.find((t) => t.id === $("take-b").value);
+  const time = $("take-a-video").currentTime || 0;
+  for (const [video, take, caption] of [[$("take-a-video"), a, "take-a-caption"], [$("wipe-a-video"), a, null], [$("take-b-video"), b, "take-b-caption"], [$("wipe-b-video"), b, null]]) {
+    if (!take) continue;
+    const src = mediaSrc(take.url);
+    if (video.getAttribute("src") !== src) video.setAttribute("src", src);
+    video.currentTime = time;
+    if (caption) $(caption).textContent = take.id + (take.recipe ? " · " + take.recipe : "");
+  }
+}
+
+function renderTakes(data) {
+  room.takes = data.takes || [];
+  room.winner = data.winner || null;
+  $("room-takes-empty").hidden = room.takes.length > 0;
+  $("room-takes").hidden = room.takes.length === 0;
+  if (room.takes.length === 0) return;
+  const previousA = $("take-a").value;
+  const previousB = $("take-b").value;
+  for (const select of [$("take-a"), $("take-b")]) {
+    select.replaceChildren(...room.takes.map((take) => el("option", { value: take.id, text: take.id })));
+  }
+  $("take-a").value = room.takes.some((t) => t.id === previousA) ? previousA : room.takes[0].id;
+  $("take-b").value = room.takes.some((t) => t.id === previousB) ? previousB : (room.takes[1] || room.takes[0]).id;
+  setTakeVideos();
+  renderWinner();
+  $("room-takes-list").replaceChildren(...room.takes.map((take) => el("li", { class: "row" },
+    el("span", { class: "grow" },
+      el("strong", { text: take.id }),
+      el("span", { class: "muted small", text: (take.recipe ? " · " + take.recipe : "") + (take.qa?.review_status ? " · QA " + take.qa.review_status : "") + " · " + sizeText(take.size) }),
+      room.winner?.take === take.id ? el("span", { class: "verdict pass", text: "Winner" }) : null),
+    el("button", { type: "button", class: "small", text: room.winner?.take === take.id ? "Winner" : "Choose winner", disabled: room.winner?.take === take.id, onclick: () => chooseWinner(take.id) }))));
+}
+
+function renderWinner() {
+  $("room-winner").textContent = room.winner
+    ? "Winner: " + room.winner.take + (room.winner.decided_at ? " · chosen " + when(room.winner.decided_at) : "") + "."
+    : "No winner chosen yet.";
+}
+
+async function chooseWinner(id) {
+  try {
+    const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/takes/winner", { take: id });
+    room.winner = data.winner;
+    renderWinner();
+    renderTakes({ takes: room.takes, winner: room.winner });
+  } catch (err) {
+    $("room-winner").textContent = err.message;
+  }
+}
+
+$("take-a").addEventListener("change", setTakeVideos);
+$("take-b").addEventListener("change", setTakeVideos);
+
+function setCompareMode(mode) {
+  room.compareMode = mode;
+  $("compare-mode-side").setAttribute("aria-pressed", String(mode === "side"));
+  $("compare-mode-wipe").setAttribute("aria-pressed", String(mode === "wipe"));
+  $("compare-side").hidden = mode !== "side";
+  $("compare-wipe").hidden = mode !== "wipe";
+  // Carry the playhead across modes.
+  const oldA = mode === "side" ? $("wipe-a-video") : $("take-a-video");
+  const oldB = mode === "side" ? $("wipe-b-video") : $("take-b-video");
+  const newA = mode === "side" ? $("take-a-video") : $("wipe-a-video");
+  const newB = mode === "side" ? $("take-b-video") : $("wipe-b-video");
+  if (isFinite(oldA.currentTime)) newA.currentTime = oldA.currentTime;
+  if (isFinite(oldB.currentTime)) newB.currentTime = oldB.currentTime;
+}
+$("compare-mode-side").addEventListener("click", () => setCompareMode("side"));
+$("compare-mode-wipe").addEventListener("click", () => setCompareMode("wipe"));
+$("wipe-slider").addEventListener("input", (e) => {
+  $("wipe-b-video").style.clipPath = "inset(0 0 0 " + e.target.value + "%)";
+});
+
+$("compare-play").addEventListener("click", () => {
+  for (const video of takeVideos()) video.play().catch(() => {});
+});
+$("compare-pause").addEventListener("click", () => {
+  for (const video of takeVideos()) video.pause();
+});
+
+// Keep a take pair in step: when A drifts from B, B jumps to A.
+function syncPair(a, b) {
+  a.addEventListener("timeupdate", () => {
+    if (!a.paused && Math.abs(a.currentTime - b.currentTime) > 0.25) b.currentTime = a.currentTime;
+  });
+}
+syncPair($("take-a-video"), $("take-b-video"));
+syncPair($("wipe-a-video"), $("wipe-b-video"));
+
+// --- Recipe knobs ------------------------------------------------------------
+
+function buildKnobs(data) {
+  if (room.knobPane) {
+    room.knobPane.dispose();
+    room.knobPane = null;
+  }
+  room.knobParams = null;
+  const schema = data.props_schema || {};
+  const properties = schema.properties || {};
+  const values = data.knob_values || {};
+  $("knobs-note").textContent = data.props_custom
+    ? "Knobs from this project's recipe (props.schema.json)."
+    : "This project has no recipe schema, so the standard knobs are shown.";
+  if (!window.Tweakpane) {
+    $("knobs-note").textContent += " The knob drawer did not load.";
+    return;
+  }
+  const params = { ...values };
+  room.knobParams = params;
+  const pane = new window.Tweakpane.Pane({ container: $("knobs-pane"), title: "Recipe knobs" });
+  room.knobPane = pane;
+  for (const [key, spec] of Object.entries(properties)) {
+    if (!spec || typeof spec !== "object") continue;
+    if (!(key in params) && spec.default !== undefined) params[key] = spec.default;
+    let binding = null;
+    if (spec.type === "number" || spec.type === "integer") {
+      binding = pane.addBinding(params, key, {
+        label: spec.title || key,
+        min: spec.minimum,
+        max: spec.maximum,
+        step: spec.type === "integer" ? 1 : 0.01,
+      });
+    } else if (spec.type === "string" && Array.isArray(spec.enum)) {
+      const options = {};
+      for (const option of spec.enum) options[option] = option;
+      binding = pane.addBinding(params, key, { label: spec.title || key, options });
+    } else if (spec.type === "boolean") {
+      binding = pane.addBinding(params, key, { label: spec.title || key });
+    }
+    if (!binding) continue;
+    binding.element?.setAttribute("data-knob", key);
+    binding.on("change", scheduleKnobSave);
+  }
+  pane.addButton({ title: "Preview 3s slice" }).on("click", previewSlice);
+}
+
+function scheduleKnobSave() {
+  $("knobs-status").textContent = "";
+  clearTimeout(room.knobTimer);
+  room.knobTimer = setTimeout(async () => {
+    try {
+      const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/knobs", { values: room.knobParams });
+      room.knobParams = { ...data.values };
+      $("knobs-status").textContent = "Saved.";
+    } catch (err) {
+      $("knobs-status").textContent = err.message;
+    }
+  }, 500);
+}
+
+// previewSlice cuts three seconds around the current frame with
+// video_trimmer, directly through the window's API — no agent turn.
+async function previewSlice() {
+  const video = $("p-video");
+  if (!video.duration) {
+    $("slice-status").textContent = "Play a render first, then preview a slice of it.";
+    return;
+  }
+  const to = Math.min(video.duration, video.currentTime + 1.5);
+  const from = Math.max(0, to - 3);
+  if (to - from < 0.5) {
+    $("slice-status").textContent = "Too close to the end for a 3-second slice.";
+    return;
+  }
+  $("slice-status").textContent = "Cutting a slice…";
+  try {
+    const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/preview-slice", { ref: roomRef(), from, to });
+    if (!data.envelope?.ok) {
+      throw new Error("The slice could not be cut: " + (data.envelope?.error?.message || "video_trimmer failed"));
+    }
+    const slice = data.slice;
+    $("slice-video").setAttribute("src", mediaSrc(slice.url));
+    $("slice-video").hidden = false;
+    $("slice-status").textContent = "Slice " + from.toFixed(2) + "–" + to.toFixed(2) + " s — cut with video_trimmer, no agent turn used.";
+    $("slice-video").play().catch(() => {});
+  } catch (err) {
+    $("slice-status").textContent = err.message;
+  }
+}
+
+function renderReviewRoom(data) {
+  renderPins(data.pins || []);
+  renderTakes(data);
+  buildKnobs(data);
+}
 
 // --- Readiness --------------------------------------------------------------
 
