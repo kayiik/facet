@@ -22,6 +22,24 @@ env:
 # Dependency downloads are allowed. These gates use local fixtures, not Docker,
 # agent/model inference, live media providers, release certification or publishing.
 jobs:
+  cli:
+    name: CLI bundle (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - run: npm run test:cli
+
   checks:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
