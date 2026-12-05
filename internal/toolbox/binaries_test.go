@@ -190,3 +190,28 @@ func TestRuntimeRootIsParentOfExecutableDirectory(t *testing.T) {
 		t.Fatalf("runtimeRoot() = %q, want %q", got, root)
 	}
 }
+
+// The renderers declare the browser they draw frames with, so Readiness
+// names it among what is missing (v0.0.3-uat caveat 4).
+func TestRenderToolsDeclareTheBrowser(t *testing.T) {
+	for _, tool := range []string{"video_compose", "hyperframes_compose"} {
+		deps, _ := summary(tool)["dependencies"].([]any)
+		found := false
+		for _, d := range deps {
+			m := d.(map[string]any)
+			if m["name"] != "browser" {
+				continue
+			}
+			found = true
+			if m["type"] != "runtime" {
+				t.Errorf("%s browser dependency type = %v, want runtime", tool, m["type"])
+			}
+			if m["available"] != (BrowserExecutable() != "") {
+				t.Errorf("%s browser available = %v, want whether a browser resolves", tool, m["available"])
+			}
+		}
+		if !found {
+			t.Errorf("%s does not declare a browser dependency", tool)
+		}
+	}
+}

@@ -621,6 +621,18 @@ func dependency(name string) map[string]any {
 	}
 }
 
+// browserDependency reports whether a browser is available for the
+// renderers to draw frames with: the browser component Facet installed, or
+// a desktop browser the render resolves. There is no binary named
+// "browser" to look up, so this resolves it the way a render does.
+func browserDependency() map[string]any {
+	path := BrowserExecutable()
+	return map[string]any{
+		"name": "browser", "available": path != "", "path": path, "type": "runtime",
+		"resolution": resolutionOf(path != "", "runtime"),
+	}
+}
+
 // composerDependency reports whether the Remotion composer can actually
 // render, not merely whether its directory exists.
 //
@@ -682,13 +694,22 @@ func summary(name string) map[string]any {
 		// listing only ffmpeg, and the next render failed with
 		// dependency_missing because the composer had no node_modules. A tool
 		// that cannot render must not report itself ready.
-		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency())
+		//
+		// The browser is one too: the composer draws every frame with it,
+		// and a Readiness screen that never names it leaves a user who
+		// followed the install hint still unable to render (v0.0.3-uat
+		// caveat 4).
+		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency(), browserDependency())
 	case "ffmpeg_caption_burn":
 		deps = append(deps, dependency("ffmpeg"))
 	case "hyperframes_compose":
 		// HyperFrames runs from the pinned install under the runtime's
 		// dependencies with node; there is no unpinned npx fallback.
-		deps = append(deps, dependency("node"), hyperframesDependency(), dependency("ffmpeg"))
+		//
+		// It draws frames with the browser, like video_compose: a Readiness
+		// screen that never names it leaves a user who followed the install
+		// hint still unable to render (v0.0.3-uat caveat 4).
+		deps = append(deps, dependency("node"), hyperframesDependency(), dependency("ffmpeg"), browserDependency())
 	case "music_library":
 		// optional ffprobe
 		deps = append(deps, dependency("ffprobe"))

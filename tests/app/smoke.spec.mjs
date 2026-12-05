@@ -118,3 +118,47 @@ test("Stop cancels a streamed turn and the next message still works", async ({ p
   await send(page, "SCENARIO hello");
   await expect(page.locator("#conversation")).toContainText("Hello from the local model.");
 });
+
+test("opening a missing folder says plainly that it does not exist", async ({ page, app }) => {
+  await page.goto(app.url);
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.locator("#open-form input[name=path]").fill("/no/such/facet/folder");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  const error = page.locator("#open-form .error");
+  await expect(error).toHaveText("Directory does not exist: /no/such/facet/folder");
+  await expect(error).not.toContainText("not found");
+});
+
+test("opening the App address without its token explains how to recover", async ({ page, app }) => {
+  await page.goto(app.origin + "/");
+  await expect(page.locator("#conversation")).toContainText("Session token missing");
+  await expect(page.locator("#conversation")).toContainText("reopen the address printed by `facet-app`");
+  await expect(page.locator("#status")).toHaveText("Session token missing");
+  // A wrong token is the same dead end, not a reconnecting hang.
+  await page.goto(`${app.origin}/#t=not-the-token`);
+  await expect(page.locator("#conversation")).toContainText("Session token missing");
+  await expect(page.locator("#status")).toHaveText("Session token missing");
+});
+
+test("starting a new conversation clears the old one and the next message still works", async ({ page, app }) => {
+  await chooseModel(page, app);
+  await send(page, "SCENARIO hello");
+  await expect(page.locator("#conversation")).toContainText("Hello from the local model.");
+  await page.getByRole("button", { name: "New conversation", exact: true }).click();
+  await expect(page.locator("#conversation")).toContainText("Started a new conversation.");
+  await expect(page.locator("#conversation")).not.toContainText("Hello from the local model.");
+  await send(page, "SCENARIO hello");
+  await expect(page.locator("#conversation")).toContainText("Hello from the local model.");
+});
+
+test("Readiness names every missing rendering component and points at facet setup", async ({ page, app }) => {
+  await page.goto(app.url);
+  await page.getByRole("link", { name: "Readiness", exact: true }).click();
+  await expect(page.locator("#r-summary")).toContainText("tools ready");
+  const hint = page.locator("#r-install-hint");
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("browser");
+  await expect(hint).toContainText("facet install ");
+  await expect(hint).toContainText("facet setup");
+  await expect(hint).toContainText("facet install defaults");
+});

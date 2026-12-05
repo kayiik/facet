@@ -248,7 +248,7 @@ func registerLocked(opts Options, cat *Catalog, name, dir, engine string, packs 
 		return nil, err
 	}
 	if info, err := os.Stat(absPath); err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("%w: directory does not exist: %s", ErrNotFound, dir)
+		return nil, plainErrorf(ErrNotFound, "Directory does not exist: %s", dir)
 	}
 	inside, err := opts.catalogWithin(absPath)
 	if err != nil {
@@ -404,7 +404,7 @@ func OpenProject(opts Options, dir, engine string) (*CatalogProject, error) {
 	}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("%w: directory does not exist: %s", ErrNotFound, dir)
+		return nil, plainErrorf(ErrNotFound, "Directory does not exist: %s", dir)
 	}
 	absPath, err := filepath.Abs(dir)
 	if err != nil {

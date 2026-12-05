@@ -340,6 +340,28 @@ func TestOpenProjectRequiresAnExistingDirectory(t *testing.T) {
 	}
 }
 
+// A missing folder is reported in plain words: the "not found" sentinel's
+// own text must not reach the person (v0.0.3-uat caveat 1).
+func TestOpenProjectMissingFolderMessageIsPlain(t *testing.T) {
+	opts := catalogOptions(t)
+	dir := filepath.Join(t.TempDir(), "missing")
+	for _, open := range []func() error{
+		func() error { _, err := OpenProject(opts, dir, ""); return err },
+		func() error { _, err := RegisterProject(opts, "Missing", dir, "", nil); return err },
+	} {
+		err := open()
+		if err == nil {
+			t.Fatal("a missing directory was opened")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		if want := "Directory does not exist: " + dir; err.Error() != want {
+			t.Fatalf("err = %q, want %q", err.Error(), want)
+		}
+	}
+}
+
 func TestInvalidCatalogIsNotOverwritten(t *testing.T) {
 	opts := catalogOptions(t)
 	mustWriteTestFile(t, opts.CatalogPath, `{"projects": [ {"id": "kept"`)

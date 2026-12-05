@@ -464,3 +464,23 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("setup without a terminal: %d %s", code, errOut.String())
 	}
 }
+
+// The components hint names every missing component, including ffmpeg and
+// the browser, which the short form used to drop (v0.0.3-uat caveat 4).
+func TestComponentsHintNamesEveryMissingComponent(t *testing.T) {
+	fakeRuntime(t)
+	var out, errOut bytes.Buffer
+	if code := CLI([]string{"components"}, nil, &out, &errOut, "test"); code != 0 {
+		t.Fatalf("components exited %d: %s", code, errOut.String())
+	}
+	hint := out.String()
+	for _, want := range []string{
+		"facet install ffmpeg node browser remotion hyperframes piper",
+		"facet setup",
+		"facet install defaults",
+	} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("components hint does not contain %q:\n%s", want, hint)
+		}
+	}
+}

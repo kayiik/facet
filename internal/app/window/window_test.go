@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kayiik/facet/internal/app/journeys"
 	"github.com/kayiik/facet/internal/app/kernel"
 	"github.com/kayiik/facet/internal/app/toolkit"
 )
@@ -271,5 +274,116 @@ func TestEventsReplayThenStream(t *testing.T) {
 	_, state = call(t, "GET", base+"/api/state", "", authed())
 	if len(state["pending"].([]any)) != 0 {
 		t.Errorf("a resolved approval is still pending: %v", state)
+	}
+}
+
+// Errors the window shows drop their developer prefix: a wrapped sentinel's
+// own text ("not found: ...") never reaches the person (v0.0.3-uat caveat 1).
+func TestErrorMessagesDropTheDeveloperPrefix(t *testing.T) {
+	for err, want := range map[error]string{
+		fmt.Errorf("%w: directory does not exist: /x", journeys.ErrNotFound): "Directory does not exist: /x",
+		fmt.Errorf("%w: the name is empty", journeys.ErrInvalidRequest):      "The name is empty",
+		fmt.Errorf("%w: %s", journeys.ErrNotFound, "clip.mp4"):               "Clip.mp4",
+		errors.New("plain already"):                                          "plain already",
+	} {
+		if got := userMessage(err); got != want {
+			t.Errorf("userMessage(%q) = %q, want %q", err.Error(), got, want)
+		}
+	}
+}
+
+// A request without the run's token is refused with the recovery prompt,
+// not a bare status (v0.0.3-uat caveat 2).
+func TestUnauthorizedAnswersSayHowToRecover(t *testing.T) {
+	host := &fakeHost{k: &fakeKernel{}}
+	_, base := start(t, host)
+	for _, token := range []string{"", "guess"} {
+		req, _ := http.NewRequest("GET", base+"/api/state", nil)
+		if token != "" {
+			req.Header.Set("X-Facet-Token", token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("token %q: status %d, want 401", token, resp.StatusCode)
+		}
+		if !strings.Contains(string(body), "Session token missing") || !strings.Contains(string(body), "facet-app") {
+			t.Errorf("token %q: body %q, want the recovery prompt", token, string(body))
+		}
+	}
+}
+
+// A new conversation hands out a fresh session id, and the next send goes
+// there (v0.0.3-uat caveat 3).
+func TestNewConversationReturnsAFreshSession(t *testing.T) {
+	k := &fakeKernel{}
+	host := &fakeHost{k: k}
+	_, base := start(t, host)
+	code, out := call(t, "POST", base+"/api/conversations/new", `{"session":"main"}`, authed())
+	if code != http.StatusOK {
+		t.Fatalf("new conversation: %d %v", code, out)
+	}
+	session, _ := out["session"].(string)
+	if session == "" || session == "main" || !strings.HasPrefix(session, "main-") {
+		t.Fatalf("session = %q, want a fresh id derived from main", session)
+	}
+	code, out = call(t, "POST", base+"/api/conversations/new", `{"session":"`+session+`"}`, authed())
+	if code != http.StatusOK {
+		t.Fatalf("second new conversation: %d %v", code, out)
+	}
+	if again, _ := out["session"].(string); again == session {
+		t.Fatalf("second session = %q, want another fresh id", again)
+	}
+	if code, _ := call(t, "POST", base+"/api/send", `{"session":"`+session+`","text":"hi"}`, authed()); code != http.StatusAccepted {
+		t.Fatalf("send on the fresh session: %d", code)
+	}
+	if len(k.sent) != 1 || !strings.HasPrefix(k.sent[0], session+":hi") {
+		t.Fatalf("kernel saw sent=%v, want one send on the fresh session", k.sent)
+	}
+	if code, _ := call(t, "POST", base+"/api/conversations/new", `{"session":"a/b"}`, authed()); code != http.StatusBadRequest {
+		t.Errorf("bad session: %d, want 400", code)
+	}
+}
+
+// A reconnect replays only the tail of a long history, so reloading a
+// conversation that grew past 40 tool calls stays usable (v0.0.3-uat
+// caveat 3).
+func TestEventsReplayIsCapped(t *testing.T) {
+	host := &fakeHost{k: &fakeKernel{}}
+	s, base := start(t, host)
+	for i := 0; i < replayLimit+50; i++ {
+		s.Publish(kernel.Event{Kind: kernel.EventMessage, Text: fmt.Sprintf("n=%d", i)})
+	}
+	req, _ := http.NewRequest("GET", base+"/api/events?t="+testToken, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var seen []string
+	r := bufio.NewReader(resp.Body)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(seen) < replayLimit {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d replayed events arrived", len(seen), replayLimit)
+		}
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("replay ended after %d events: %v", len(seen), err)
+		}
+		if strings.HasPrefix(line, "data: ") {
+			var ev kernel.Event
+			if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data: "))), &ev); err != nil {
+				t.Fatal(err)
+			}
+			seen = append(seen, ev.Text)
+		}
+	}
+	if seen[0] != "n=50" || seen[len(seen)-1] != fmt.Sprintf("n=%d", replayLimit+49) {
+		t.Errorf("replay = %q..%q, want the last %d events", seen[0], seen[len(seen)-1], replayLimit)
 	}
 }

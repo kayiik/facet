@@ -430,6 +430,20 @@ func TestProjectsListCreateAndOpen(t *testing.T) {
 	}
 }
 
+// Opening a missing folder reports it in plain words, with the 404 the
+// screen already mapped it to (v0.0.3-uat caveat 1).
+func TestOpenProjectMissingFolderMessageIsPlain(t *testing.T) {
+	f := startProjects(t, fakeToolsList)
+	missing := filepath.Join(f.outside, "missing")
+	code, out := jsonCall(t, "POST", f.base+"/api/projects/open", map[string]string{"path": missing})
+	if code != http.StatusNotFound {
+		t.Fatalf("open missing: %d %v, want 404", code, out)
+	}
+	if want := "Directory does not exist: " + missing; get(out, "error") != want {
+		t.Fatalf("error = %q, want %q", get(out, "error"), want)
+	}
+}
+
 func TestProjectDetailsShowTheEvidence(t *testing.T) {
 	f := startProjects(t, fakeToolsList)
 	code, out := jsonCall(t, "GET", f.base+"/api/projects/demo", nil)

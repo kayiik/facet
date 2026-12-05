@@ -2,6 +2,7 @@ package compa
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -383,4 +384,57 @@ func TestHubRefusesARelayWithoutTheToken(t *testing.T) {
 	if n, _ := conn.Read(make([]byte, 64)); n != 0 {
 		t.Error("a relay without the token was answered")
 	}
+}
+
+func toolCallFrame() frame {
+	return frame{Type: "message.create", Payload: map[string]any{
+		"message_id": "T", "kind": "tool_calls",
+		"tool_calls": []any{map[string]any{"function": map[string]any{"name": "mcp_facet_media_probe", "arguments": "{}"}}},
+	}}
+}
+
+// A conversation that reaches 40 tool calls warns once to start a new one,
+// instead of growing until a send fails (v0.0.3-uat caveat 3).
+func TestToolCallGuardWarnsOnceAtForty(t *testing.T) {
+	c := New(Options{})
+	t.Cleanup(func() { c.Stop(context.Background()) })
+	for i := 0; i < MaxToolCallsPerSession+1; i++ {
+		c.onFrame("main", toolCallFrame())
+	}
+	if got := c.ToolCalls("main"); got != MaxToolCallsPerSession+1 {
+		t.Fatalf("ToolCalls = %d, want %d", got, MaxToolCallsPerSession+1)
+	}
+	notices := 0
+	for n := 0; n < MaxToolCallsPerSession+2; n++ {
+		select {
+		case ev := <-c.Events():
+			if ev.Kind == kernel.EventNotice {
+				notices++
+				if !strings.Contains(ev.Text, "new conversation") {
+					t.Errorf("notice = %q, want it to point at a new conversation", ev.Text)
+				}
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d events arrived", n, MaxToolCallsPerSession+2)
+		}
+	}
+	if notices != 1 {
+		t.Errorf("notices = %d, want 1", notices)
+	}
+}
+
+func TestResetSessionForgetsToolCalls(t *testing.T) {
+	c := New(Options{})
+	t.Cleanup(func() { c.Stop(context.Background()) })
+	for i := 0; i < 5; i++ {
+		c.onFrame("main", toolCallFrame())
+	}
+	if got := c.ToolCalls("main"); got != 5 {
+		t.Fatalf("ToolCalls = %d, want 5", got)
+	}
+	c.ResetSession("main")
+	if got := c.ToolCalls("main"); got != 0 {
+		t.Fatalf("ToolCalls after reset = %d, want 0", got)
+	}
+	c.ResetSession("unknown") // no socket, no count: no panic
 }
