@@ -151,9 +151,19 @@ function array(v: unknown, path: string, nonEmpty = true): unknown[] {
 
 // frame validates width, height, fps and an explicit duration, returning the
 // frame shape with the duration still to be decided by the caller.
+const LAYOUT_ASPECTS = {
+  "16:9": [1920, 1080],
+  "9:16": [1080, 1920],
+  "1:1": [1080, 1080],
+  "4:5": [1080, 1350],
+} as const;
+
 function frame(props: Rec, defaults: { width: number; height: number; fps: number }) {
-  const width = props.width === undefined ? defaults.width : num(props.width, "width", { int: true, above: 0 });
-  const height = props.height === undefined ? defaults.height : num(props.height, "height", { int: true, above: 0 });
+  const size = props.layout_aspect === undefined
+    ? [defaults.width, defaults.height]
+    : LAYOUT_ASPECTS[oneOf(props.layout_aspect, Object.keys(LAYOUT_ASPECTS), "layout_aspect") as keyof typeof LAYOUT_ASPECTS];
+  const width = props.width === undefined ? size[0] : num(props.width, "width", { int: true, above: 0 });
+  const height = props.height === undefined ? size[1] : num(props.height, "height", { int: true, above: 0 });
   if (width % 2 !== 0 || height % 2 !== 0) fail("width/height", "must be even numbers");
   const fps = props.fps === undefined ? defaults.fps : num(props.fps, "fps", { above: 0, max: 120 });
   const duration = props.duration_seconds === undefined ? undefined : num(props.duration_seconds, "duration_seconds", { above: 0 });
@@ -347,7 +357,7 @@ function cut(raw: unknown, i: number): { id: string; start: number; end: number;
 // Duration: duration_seconds when given, otherwise the last cut's out_seconds.
 export function validateExplainer(input: unknown): Shape {
   const props = record(input, "props");
-  known(props, ["cuts", "overlays", "captions", "audio", "cues", "pace", "width", "height", "fps", "duration_seconds", "theme", "themeConfig"], "props");
+  known(props, ["cuts", "overlays", "captions", "audio", "cues", "pace", "layout_aspect", "width", "height", "fps", "duration_seconds", "theme", "themeConfig"], "props");
   const f = frame(props, DEFAULT_COMPOSITION);
   theme(props);
   const { cues, pace } = validateCuesAndPace(props);
@@ -401,7 +411,7 @@ interface Spec {
   duration?: (props: Rec) => number;
 }
 
-const FRAME_FIELDS = ["width", "height", "fps", "duration_seconds", "cues", "pace"];
+const FRAME_FIELDS = ["width", "height", "fps", "duration_seconds", "cues", "pace", "layout_aspect"];
 
 const SPECS: Record<string, Spec> = {
   CinematicRenderer: {
