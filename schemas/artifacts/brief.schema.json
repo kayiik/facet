@@ -94,6 +94,10 @@
       "description": "The producer stance, following the video's main job; the pipeline gives a default.",
       "$ref": "#/$defs/stance"
     },
+    "autonomy_mode": {
+      "description": "How the production runs, chosen at intake. studio (the default): full staged approvals — brief, proposal, script, scene plan, assets, compose, review. fast: a single pass from the prompt and the selected recipe to a first rendered draft plus an output_review QA report, pausing only for paid-tool spend approvals (a tool whose MayCharge is true) and final review. fast never skips paid-tool consent. Omit it for studio.",
+      "enum": ["studio", "fast"]
+    },
     "brand": {
       "description": "Brand material the video must respect.",
       "type": "object",
