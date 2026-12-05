@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -114,6 +114,90 @@ test('MCP advertises the CLI tool registry and handles real calls', async () => 
 
 const read = file => fs.readFileSync(file, 'utf8');
 const json = file => JSON.parse(read(file));
+
+// A loopback recipe registry in its own process (see
+// testdata/mock-registry.mjs): the committed pack fixture plus an index.json
+// built around it, so the recipes tests never reach a network.
+function mockRecipeRegistry() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      path.join(repo, 'tests/cli/testdata/mock-registry.mjs'),
+      path.join(repo, 'tests/cli/testdata/launch-kinetic-0.2.0.zip'),
+    ], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', chunk => {
+      out += chunk;
+      const match = out.match(/READY (\d+)/);
+      if (match) {
+        resolve({
+          url: `http://127.0.0.1:${match[1]}/index.json`,
+          close: () => { child.kill('SIGTERM'); },
+        });
+      }
+    });
+    child.on('error', reject);
+  });
+}
+
+test('recipes search, info, install, verify and remove against a local registry', async () => {
+  const { home, run } = fixture();
+  const registry = await mockRecipeRegistry();
+  try {
+    const flag = ['--registry', registry.url];
+    assert.match(run(['recipes', 'list']).stdout, /No recipe packs installed/);
+    const search = run(['recipes', 'search', ...flag, '--json', 'kinetic']);
+    assert.equal(search.stderr, '');
+    const found = JSON.parse(search.stdout);
+    assert.equal(found.ok, true);
+    assert.equal(found.operation, 'recipes_search');
+    assert.equal(found.result.count, 1);
+    assert.equal(found.result.recipes[0].id, 'kinetic-title');
+    assert.match(run(['recipes', 'search', ...flag, 'kinetic']).stdout, /kinetic-title/);
+    const info = run(['recipes', 'info', ...flag, '--json', 'kinetic-title']);
+    assert.equal(info.stderr, '');
+    assert.equal(JSON.parse(info.stdout).result.recipe.id, 'kinetic-title');
+    const installed = run(['recipes', 'install', ...flag, 'launch-kinetic']);
+    assert.equal(installed.stderr, '');
+    assert.match(installed.stdout, /Installed launch-kinetic 0\.2\.0/);
+    assert.ok(fs.existsSync(path.join(home, '.facet', 'recipes', 'launch-kinetic@0.2.0', 'kinetic-title', 'recipe.json')));
+    assert.match(run(['recipes', 'verify', 'launch-kinetic']).stdout, /verifies/);
+    assert.match(run(['recipes', 'list']).stdout, /launch-kinetic/);
+    assert.match(run(['recipes', 'remove', 'launch-kinetic']).stdout, /Removed/);
+    assert.equal(fs.existsSync(path.join(home, '.facet', 'recipes', 'launch-kinetic@0.2.0')), false);
+  } finally {
+    await registry.close();
+  }
+});
+
+test('MCP recipe_search and recipe_describe call the registry', async () => {
+  const { cwd, env } = fixture();
+  const registry = await mockRecipeRegistry();
+  env.FACET_RECIPES_REGISTRY_URL = registry.url;
+  try {
+    await withMcpTools(exe, ['mcp'], { cwd, env }, async ({ tools, request }) => {
+      for (const name of ['recipe_search', 'recipe_describe', 'recipe_install']) {
+        assert.ok(tools.some(t => t.name === name), `${name} is not advertised`);
+      }
+      const search = tools.find(t => t.name === 'recipe_search');
+      assert.equal(search.annotations.openWorldHint, true);
+      assert.equal(search._meta.facet.may_charge, false);
+      const found = await request('tools/call', { name: 'recipe_search', arguments: { query: 'kinetic' } });
+      assert.ok(!found.isError);
+      const searchResult = JSON.parse(found.content[0].text).result;
+      assert.equal(searchResult.count, 1);
+      assert.equal(searchResult.recipes[0].id, 'kinetic-title');
+      const described = await request('tools/call', { name: 'recipe_describe', arguments: { id: 'kinetic-title' } });
+      assert.ok(!described.isError);
+      const describeResult = JSON.parse(described.content[0].text).result;
+      assert.equal(describeResult.kind, 'recipe');
+      assert.equal(describeResult.contract, 'hyperframes');
+      const missing = await request('tools/call', { name: 'recipe_describe', arguments: { id: 'no-such-recipe' } });
+      assert.equal(missing.isError, true);
+    });
+  } finally {
+    await registry.close();
+  }
+});
 
 for (const scope of ['user', 'project']) {
   test(`wire at ${scope} scope installs skills, agents, MCP registrations and approval rules`, () => {

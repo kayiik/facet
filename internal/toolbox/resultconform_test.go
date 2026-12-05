@@ -1,6 +1,7 @@
 package toolbox
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,6 +240,9 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "gflow_image/mock", tool: "gflow_image", request: req(map[string]any{"prompt": "a logo", "mock": true, "output_path": out("gflow-mock.png")}), artifacts: 1},
 		{name: "gflow_image/cli", tool: "gflow_image", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "a logo", "count": 2, "output_path": out("gflow.png")}), artifacts: 2},
 		{name: "color_grade", tool: "color_grade", request: req(map[string]any{"input_path": f.video, "output_path": out("graded.mp4"), "profile": "neutral"}), artifacts: 1},
+		{name: "recipe_search", tool: "recipe_search", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"query": "kinetic"}), artifacts: 0},
+		{name: "recipe_describe", tool: "recipe_describe", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"id": "kinetic-title"}), artifacts: 0},
+		{name: "recipe_install", tool: "recipe_install", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"pack": "launch-kinetic"}), artifacts: 0},
 		{name: "image_selector", tool: "image_selector", request: req(map[string]any{"prompt": "a lighthouse", "aspect_ratio": "16:9"}), artifacts: 0},
 		{name: "video_selector", tool: "video_selector", request: req(map[string]any{"prompt": "waves", "duration": 5}), artifacts: 0},
 		{name: "script_check", tool: "script_check", request: req(map[string]any{"script": map[string]any{"total_duration_seconds": 10, "sections": []any{
@@ -280,6 +285,73 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			assertArtifacts(t, c.tool, env, c.artifacts)
 		})
 	}
+}
+
+// mockRecipeRegistry serves a registry index and one pack archive on
+// loopback, and points the recipe tools at it, so their conformance runs
+// never reach a network. The pack ships no package.json, so install needs
+// no npm step.
+func mockRecipeRegistry(t *testing.T) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	manifest, err := json.Marshal(map[string]any{
+		"schema_version": 1, "id": "kinetic-title", "pack": "launch-kinetic",
+		"version": "0.2.0", "title": "Kinetic Title", "summary": "Big type that punches in.",
+		"contract": "hyperframes", "entry": "src/index.js", "license": "Apache-2.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw, err := w.Create("kinetic-title/recipe.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(manifest); err != nil {
+		t.Fatal(err)
+	}
+	fw, err = w.Create("kinetic-title/src/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("// kinetic-title\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	archive := buf.Bytes()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema_version": 1,
+				"packs": []any{map[string]any{
+					"id": "launch-kinetic", "version": "0.2.0", "title": "Launch Kinetic",
+					"summary": "Kinetic typography for launch reels.", "license": "Apache-2.0",
+					"archive_url": "http://" + r.Host + "/packs/launch-kinetic.zip",
+					"sha256":      hex.EncodeToString(sum[:]),
+					"size_bytes":  len(archive),
+					"recipes": []any{map[string]any{
+						"id": "kinetic-title", "pack": "launch-kinetic", "version": "0.2.0",
+						"title": "Kinetic Title", "summary": "Big type that punches in.",
+						"contract": "hyperframes", "tags": []string{"kinetic", "title"},
+						"shapes": []string{"hero_title"}, "default_fps": 30, "license": "Apache-2.0",
+					}},
+				}},
+			})
+		case "/packs/launch-kinetic.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FACET_RECIPES_REGISTRY_URL", server.URL+"/index.json")
+	t.Setenv("FACET_HOME", t.TempDir())
 }
 
 // assertResultConforms validates a result, in its JSON form, against the

@@ -51,6 +51,9 @@ var names = []string{
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"recipe_describe",
+	"recipe_install",
+	"recipe_search",
 	"reference_analyze",
 	"scene_detect",
 	"script_check",
@@ -182,6 +185,9 @@ func executionFor(tool string) Execution {
 		network = true
 	case "pixabay_video":
 		provider = "pixabay"
+		network = true
+	case "recipe_search", "recipe_describe", "recipe_install":
+		provider = "facet_recipes"
 		network = true
 	case "piper_tts":
 		provider = "piper"
@@ -335,6 +341,7 @@ var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
 	"script_check": true, "plan_check": true,
+	"recipe_search": true, "recipe_describe": true,
 }
 
 // externalWriteFor reports whether an operation can write outside the process.
@@ -755,7 +762,12 @@ func summary(name string) map[string]any {
 		} else {
 			deps = append(deps, dependency("gflow"))
 		}
-	case "edge_tts", "subtitle_gen", "wikimedia", "image_selector", "video_selector":
+	case "recipe_install":
+		// Installing a pack runs npm ci with Facet's Node when the pack
+		// ships a package.json; a pack without one installs without it,
+		// but the tool cannot promise that until it has read the pack.
+		deps = append(deps, dependency("node"))
+	case "edge_tts", "subtitle_gen", "wikimedia", "image_selector", "video_selector", "recipe_search", "recipe_describe":
 		// pure go / public api / selector logic
 	}
 
@@ -865,6 +877,9 @@ var capabilities = map[string]string{
 	"wikimedia":           "Wikimedia Commons stock search and download",
 	"script_check":        "script check: words against duration, the hook, caption-length lines, section shares",
 	"plan_check":          "scene plan check: timeline gaps, variety, slideshow risk, narration coverage, provider feasibility",
+	"recipe_search":       "recipe marketplace search: find curated motion recipes by words, contract or tags without downloading a pack",
+	"recipe_describe":     "recipe marketplace details: a recipe or pack's manifest, license and install state",
+	"recipe_install":      "recipe marketplace install: download a SHA-256-verified recipe pack into ~/.facet/recipes",
 }
 
 func description(name string) map[string]any {
@@ -1130,6 +1145,36 @@ var schemas = map[string]any{
 		"delivery_promise": map[string]any{"enum": []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
+	"recipe_search": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"query": map[string]any{"type": "string"}, "contract": map[string]any{"enum": []string{"remotion", "hyperframes", "canvas-frame"}},
+		"tags": map[string]any{"type": "array", "items": stringSchema()}, "limit": map[string]any{"type": "integer"},
+	}},
+	"recipe_describe": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id"}, "properties": map[string]any{
+		"id": map[string]any{"type": "string", "minLength": 1},
+	}},
+	"recipe_install": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"pack"}, "properties": map[string]any{
+		"pack": map[string]any{"type": "string", "minLength": 1}, "version": map[string]any{"type": "string", "minLength": 1},
+	}},
+}
+
+// recipeSummarySchema is one compact recipe record, as recipe_search
+// returns and recipe_describe embeds for a pack.
+func recipeSummarySchema() map[string]any {
+	return objectSchema([]string{"id", "pack", "version", "title", "summary", "contract", "license"}, map[string]any{
+		"id": stringSchema(), "pack": stringSchema(), "version": stringSchema(), "title": stringSchema(),
+		"summary": stringSchema(), "contract": enumSchema("remotion", "hyperframes", "canvas-frame"),
+		"tags": stringArraySchema(), "shapes": stringArraySchema(), "default_fps": integerSchema(),
+		"license": stringSchema(), "preview": recipePreviewSchema(),
+	})
+}
+
+// recipePreviewSchema is a recipe's preview: kind is a plain string because
+// a recipe without a preview reports an empty one.
+func recipePreviewSchema() map[string]any {
+	return objectSchema(nil, map[string]any{
+		"kind": stringSchema(), "url": stringSchema(),
+		"width": integerSchema(), "height": integerSchema(),
+	})
 }
 
 // resultSchemas describe each tool's successful result exactly: every
@@ -1143,6 +1188,26 @@ var resultSchemas = map[string]any{
 	"sfx_search":        objectSchema([]string{"sounds"}, map[string]any{"sounds": objectArraySchema([]string{"id", "name", "author", "license", "source_url", "preview_url"}, map[string]any{"id": integerSchema(), "name": stringSchema(), "author": stringSchema(), "license": stringSchema(), "source_url": stringSchema(), "preview_url": stringSchema()}), "files": stringArraySchema()}),
 	"script_check":      objectSchema([]string{"operation", "words", "spoken_seconds", "fit", "hook", "sections", "findings"}, map[string]any{"operation": stringSchema(), "words": integerSchema(), "words_per_minute": numberSchema(), "spoken_seconds": numberSchema(), "target_seconds": numberSchema(), "fit": stringSchema(), "hook": map[string]any{"type": "object"}, "sections": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
 	"plan_check":        objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	// One object for both kinds recipe_describe returns: a recipe carries
+	// the recipe fields, a pack carries recipes; only kind is required.
+	"recipe_search": objectSchema([]string{"query", "count", "recipes"}, map[string]any{
+		"query": stringSchema(), "count": integerSchema(),
+		"recipes": map[string]any{"type": "array", "items": recipeSummarySchema()},
+	}),
+	"recipe_describe": objectSchema([]string{"kind"}, map[string]any{
+		"kind": enumSchema("recipe", "pack"), "id": stringSchema(), "pack": stringSchema(), "version": stringSchema(),
+		"title": stringSchema(), "summary": stringSchema(), "contract": enumSchema("remotion", "hyperframes", "canvas-frame"),
+		"entry": stringSchema(), "tags": stringArraySchema(), "shapes": stringArraySchema(), "default_fps": integerSchema(),
+		"deps": map[string]any{"type": "object"}, "props_schema": map[string]any{"type": "object"},
+		"preview": recipePreviewSchema(), "license": stringSchema(), "attribution": stringSchema(),
+		"installed": booleanSchema(), "install_dir": stringSchema(),
+		"archive_url": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(),
+		"recipes": map[string]any{"type": "array", "items": recipeSummarySchema()},
+	}),
+	"recipe_install": objectSchema([]string{"pack", "version", "installed", "already_installed", "dir", "recipes", "sha256"}, map[string]any{
+		"pack": stringSchema(), "version": stringSchema(), "installed": booleanSchema(),
+		"already_installed": booleanSchema(), "dir": stringSchema(), "recipes": stringArraySchema(), "sha256": stringSchema(),
+	}),
 	"media_probe": objectSchema([]string{"input", "sha256", "format", "video_streams", "audio_streams", "warnings"}, map[string]any{
 		"input": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "format": map[string]any{"type": "object", "required": []string{"duration", "format_name", "size", "bit_rate"}}, "video": map[string]any{"type": "object"}, "video_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "width", "height", "pixel_format", "fps", "reported_frame_rate", "rotation"}}}, "audio": map[string]any{"type": "array"}, "audio_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "sample_rate", "channels", "channel_layout"}}}, "warnings": stringArraySchema(),
 	}),
@@ -1497,6 +1562,12 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScriptCheckContext(ctx, op, data)
 	case "plan_check":
 		return doPlanCheckContext(ctx, op, data)
+	case "recipe_search":
+		return doRecipeSearchContext(ctx, op, data)
+	case "recipe_describe":
+		return doRecipeDescribeContext(ctx, op, data)
+	case "recipe_install":
+		return doRecipeInstallContext(ctx, op, data)
 	}
 	return nil, nil, failure("invalid_request", "unknown tool: "+tool, nil)
 }
