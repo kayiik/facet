@@ -21,7 +21,7 @@ func EnvVars() []string {
 	vars := []string{
 		// Provider credentials, as facet doctor probes them.
 		"OPENAI_API_KEY", "ELEVENLABS_API_KEY", "FAL_KEY", "FLUX_API_KEY",
-		"KLING_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY",
+		"KLING_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY", "FREESOUND_API_KEY",
 		// Provider endpoints.
 		"GFLOW_PROVIDER", "FACET_GFLOW_URL", "FLOW_API_TOKEN", "OPENAI_BASE_URL", "FAL_BASE_URL", "FAL_QUEUE_BASE_URL",
 		// Local programs and libraries.

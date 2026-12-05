@@ -46,12 +46,16 @@ var names = []string{
 	"openai_image",
 	"openai_tts",
 	"output_review",
+	"page_capture",
 	"pexels_video",
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"reference_analyze",
 	"scene_detect",
 	"script_check",
+	"sfx_generate",
+	"sfx_search",
 	"silence_cutter",
 	"sora_video",
 	"source_edit",
@@ -138,6 +142,12 @@ func executionFor(tool string) Execution {
 	provider := "local"
 	network := false
 	switch tool {
+	case "page_capture":
+		provider = "chrome"
+		network = true
+	case "sfx_search":
+		provider = "freesound"
+		network = true
 	case "media_probe", "audio_probe":
 		provider = "ffprobe"
 	case "color_grade":
@@ -683,6 +693,14 @@ func envAnyDependency(names ...string) map[string]any {
 func summary(name string) map[string]any {
 	deps := []any{}
 	switch name {
+	case "sfx_search":
+		deps = append(deps, envDependency("FREESOUND_API_KEY"))
+	case "sfx_generate":
+		deps = append(deps, dependency("node"))
+	case "reference_analyze":
+		deps = append(deps, dependency("node"), dependency("ffmpeg"), dependency("ffprobe"))
+	case "page_capture":
+		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
 	case "media_probe", "audio_probe":
 		deps = append(deps, dependency("ffprobe"))
 	case "frame_sample", "scene_detect", "visual_qa", "output_review", "source_edit", "video_trimmer", "video_stitch", "silence_cutter", "audio_mix":
@@ -807,6 +825,10 @@ func dependenciesAvailable(deps []any) bool {
 }
 
 var capabilities = map[string]string{
+	"sfx_search":          "Find and download attributed Freesound previews",
+	"sfx_generate":        "Synthesize offline procedural foley",
+	"reference_analyze":   "Analyze a reference clip and build a contact sheet",
+	"page_capture":        "Capture a page screenshot or scripted WebM locally",
 	"audio_mix":           "audio mixing",
 	"audio_probe":         "audio metadata inspection",
 	"color_grade":         "FFmpeg LUT and color grading tool",
@@ -862,6 +884,10 @@ func description(name string) map[string]any {
 }
 
 var schemas = map[string]any{
+	"reference_analyze": objectSchema([]string{"input"}, map[string]any{"input": nonBlankStringSchema(), "output_dir": stringSchema()}),
+	"sfx_generate":      objectSchema([]string{"kind"}, map[string]any{"kind": enumSchema(foleyKinds...), "duration_seconds": map[string]any{"type": "number", "minimum": 0.02, "maximum": 10}, "seed": map[string]any{"type": "integer", "minimum": 0, "maximum": 4294967295}, "output_path": stringSchema()}),
+	"sfx_search":        objectSchema([]string{"query"}, map[string]any{"query": nonBlankStringSchema(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 25}, "output_path": describedSchema(stringSchema(), "Save the first eligible MP3 preview and its attribution JSON.")}),
+	"page_capture":      objectSchema([]string{"url"}, map[string]any{"url": nonBlankStringSchema(), "format": enumSchema("png", "webm"), "width": map[string]any{"type": "integer", "minimum": 32, "maximum": 2560}, "height": map[string]any{"type": "integer", "minimum": 32, "maximum": 2160}, "output_path": stringSchema(), "actions": objectArraySchema([]string{"type"}, map[string]any{"type": enumSchema("scroll", "click"), "selector": stringSchema(), "y": integerSchema(), "wait_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 5000}})}),
 	"media_probe": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"input"}}, map[string]any{"required": []string{"input_path"}}}, "properties": map[string]any{
 		"input": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 30},
 	}},
@@ -1086,8 +1112,12 @@ var schemas = map[string]any{
 // are audited against the real results by TestRunResultsConformToSchemas,
 // which runs every tool offline and validates what it returns.
 var resultSchemas = map[string]any{
-	"script_check": objectSchema([]string{"operation", "words", "spoken_seconds", "fit", "hook", "sections", "findings"}, map[string]any{"operation": stringSchema(), "words": integerSchema(), "words_per_minute": numberSchema(), "spoken_seconds": numberSchema(), "target_seconds": numberSchema(), "fit": stringSchema(), "hook": map[string]any{"type": "object"}, "sections": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
-	"plan_check":   objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	"reference_analyze": generatedMediaSchema(),
+	"sfx_generate":      generatedMediaSchema(),
+	"page_capture":      generatedMediaSchema(),
+	"sfx_search":        objectSchema([]string{"sounds"}, map[string]any{"sounds": objectArraySchema([]string{"id", "name", "author", "license", "source_url", "preview_url"}, map[string]any{"id": integerSchema(), "name": stringSchema(), "author": stringSchema(), "license": stringSchema(), "source_url": stringSchema(), "preview_url": stringSchema()}), "files": stringArraySchema()}),
+	"script_check":      objectSchema([]string{"operation", "words", "spoken_seconds", "fit", "hook", "sections", "findings"}, map[string]any{"operation": stringSchema(), "words": integerSchema(), "words_per_minute": numberSchema(), "spoken_seconds": numberSchema(), "target_seconds": numberSchema(), "fit": stringSchema(), "hook": map[string]any{"type": "object"}, "sections": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	"plan_check":        objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
 	"media_probe": objectSchema([]string{"input", "sha256", "format", "video_streams", "audio_streams", "warnings"}, map[string]any{
 		"input": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "format": map[string]any{"type": "object", "required": []string{"duration", "format_name", "size", "bit_rate"}}, "video": map[string]any{"type": "object"}, "video_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "width", "height", "pixel_format", "fps", "reported_frame_rate", "rotation"}}}, "audio": map[string]any{"type": "array"}, "audio_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "sample_rate", "channels", "channel_layout"}}}, "warnings": stringArraySchema(),
 	}),
@@ -1233,6 +1263,10 @@ func ttsResultSchema(voiceField string) map[string]any {
 	return objectSchema([]string{"provider", "model", voiceField, "format", "text_length", "audio_duration_seconds", "output"}, properties)
 }
 
+func generatedMediaSchema() map[string]any {
+	return objectSchema([]string{"output", "files"}, map[string]any{"output": stringSchema(), "files": stringArraySchema()})
+}
+
 func gflowAudioResultSchema() map[string]any {
 	props := gflowResultSchema(false)["properties"].(map[string]any)
 	delete(props, "mock")
@@ -1353,6 +1387,14 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doNarrationContext(ctx, tool, op, data)
 	}
 	switch tool {
+	case "sfx_search":
+		return sfxSearch(ctx, op, data)
+	case "sfx_generate":
+		return sfxGenerate(ctx, op, data)
+	case "reference_analyze":
+		return referenceAnalyze(ctx, op, data)
+	case "page_capture":
+		return pageCapture(ctx, op, data)
 	case "media_probe":
 		return doMediaProbeContext(ctx, op, data)
 	case "audio_probe":

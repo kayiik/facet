@@ -18,6 +18,7 @@
         "FAL_QUEUE_BASE_URL",
         "FLOW_API_TOKEN",
         "FLUX_API_KEY",
+        "FREESOUND_API_KEY",
         "GFLOW_PROVIDER",
         "HTTPS_PROXY",
         "HTTP_PROXY",

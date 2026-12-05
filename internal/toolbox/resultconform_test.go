@@ -82,6 +82,8 @@ func (o offlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	host, path := req.URL.Host, req.URL.Path
 	switch {
+	case host == "freesound.org" && path == "/apiv2/search/":
+		return respond("application/json", []byte(`{"results":[]}`))
 	case host == "api.pexels.com" && path == "/videos/search":
 		return respond("application/json", []byte(`{"total_results":1,"videos":[{"id":7,"duration":2,"url":"https://www.pexels.com/video/7","user":{"name":"Ada"},"video_files":[{"id":1,"quality":"hd","width":320,"height":240,"fps":24,"link":"https://media.example.test/pexels.mp4"}]}]}`))
 	case host == "pixabay.com" && path == "/api/videos/":
@@ -173,6 +175,12 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 	req := func(v map[string]any) func(*testing.T) any { return func(*testing.T) any { return v } }
 
 	cases := []conformCase{
+		{name: "reference_analyze", tool: "reference_analyze", request: req(map[string]any{"input": f.video, "output_dir": out("reference")}), artifacts: 2},
+		{name: "sfx_generate", tool: "sfx_generate", request: req(map[string]any{"kind": "stamp", "output_path": out("stamp.wav")}), artifacts: 1},
+		{name: "sfx_search", tool: "sfx_search", setup: func(t *testing.T) { t.Setenv("FREESOUND_API_KEY", "offline") }, request: req(map[string]any{"query": "waves"}), artifacts: 0},
+		{name: "page_capture", tool: "page_capture", request: func(t *testing.T) any {
+			return map[string]any{"url": captureFixture(t), "output_path": out("capture.png")}
+		}, artifacts: 1},
 		{name: "media_probe", tool: "media_probe", request: req(map[string]any{"input": f.video}), artifacts: 0},
 		{name: "audio_probe", tool: "audio_probe", request: req(map[string]any{"input_path": f.video}), artifacts: 0},
 		{name: "frame_sample", tool: "frame_sample", request: req(map[string]any{"input": f.video, "output_dir": out("frames"), "strategy": map[string]any{"type": "uniform", "count": 2}}), artifacts: 2},
