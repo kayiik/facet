@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.2",
+  "facet_version": "0.0.3",
   "adapter_version": "3",
   "target": "claude",
   "scope": "plugin",
@@ -54,7 +54,7 @@
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 569,
-      "digest": "sha256:9ccdec4bbb904c1c51021632fefb6af9f158e8d21990e067244717e795dbf00f",
+      "digest": "sha256:1290997f8e7b5b24d8fcb8bf4b45473707d573ee823bfbadc0a380fdc0f06fd0",
       "kind": "plugin"
     },
     {
@@ -94,5 +94,5 @@
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:0159d727ace111f1f208959344b710729b18e20cba34d741809fd35487608ccd"
+  "bundle_digest": "sha256:1881df338c3b302fb8a4235b0e65d7ef14e1808c3849aa366f8492856684889b"
 }

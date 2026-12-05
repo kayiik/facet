@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.2",
+  "facet_version": "0.0.3",
   "adapter_version": "3",
   "target": "copilot",
   "scope": "plugin",
@@ -84,7 +84,7 @@
     {
       "path": "plugin.json",
       "bytes": 793,
-      "digest": "sha256:5a30cb942f00c8022ea3dd120ea305c9edc79244903070f6f39bedb159d6b29e",
+      "digest": "sha256:6a817948db46442255dfa041d65f59519029cdb1165caa782136ca8bdc887a6b",
       "kind": "plugin"
     },
     {
@@ -94,5 +94,5 @@
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:b93456e25c409a8d369957cd72e7b1a108729187cb38da346c8ebe8b30511665"
+  "bundle_digest": "sha256:2c0d15246271df1e879edd60dfcea3739beb6c94d62d6abd8655ae6cdccf31fa"
 }
