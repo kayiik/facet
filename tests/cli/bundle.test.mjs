@@ -186,6 +186,39 @@ for (const scope of ['user', 'project']) {
   });
 }
 
+test('procedural foley produces a playable PCM WAV from a clean CLI install', () => {
+  const {env, cwd, result} = fixture();
+  env.PATH = path.dirname(process.execPath);
+  const output = path.join(cwd, 'click.wav');
+  const r = result(['tools', 'run', 'sfx_generate', '--input', JSON.stringify({kind:'click', duration_seconds:0.2, output_path:output})], 'run');
+  assert.equal(r.output, output);
+  const wav = fs.readFileSync(output);
+  assert.equal(wav.toString('ascii',0,4),'RIFF');
+  assert.equal(wav.toString('ascii',8,12),'WAVE');
+  assert.equal(wav.readUInt32LE(24),44100);
+  assert.equal(wav.readUInt32LE(40),44100*2*0.2);
+  assert.equal(wav.length, 44+wav.readUInt32LE(40));
+});
+
+test('reference analysis emits a JSON brief and PNG contact sheet', t => {
+  if (['ffmpeg','ffprobe'].some(tool=>spawnSync(tool,['-version']).status!==0)) return t.skip('FFmpeg and ffprobe required');
+  const {env, cwd, result} = fixture();
+  env.PATH = process.env.PATH;
+  const input=path.join(cwd,'reference.mp4');
+  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=black:s=80x48:r=10:d=1','-f','lavfi','-i','color=white:s=80x48:r=10:d=1','-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0','-c:v','mpeg4',input]);
+  const r=result(['tools','run','reference_analyze','--input',JSON.stringify({input,output_dir:cwd})],'run');
+  const brief=JSON.parse(fs.readFileSync(r.output));
+  assert.equal(brief.width,80);
+  assert.equal(brief.height,48);
+  assert.ok(brief.scene_cuts.some(t=>Math.abs(t-1)<0.11));
+  assert.ok(Math.abs(brief.average_shot_seconds-1)<0.11);
+  assert.deepEqual(brief.beat_grid.onsets,[]);
+  assert.ok(brief.motion_intensity.some(frame=>frame.intensity>0));
+  assert.ok(brief.dominant_palette.length>=2);
+  assert.ok(brief.caption_safe_band.top < brief.caption_safe_band.bottom);
+  assert.equal(fs.readFileSync(path.join(cwd,'contact-sheet.png')).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+});
+
 test('output_review returns structured pass and fail for objective delivery checks', { timeout: 30000 }, t => {
   for (const binary of ['ffmpeg', 'ffprobe']) {
     if (spawnSync(binary, ['-version']).status !== 0) {

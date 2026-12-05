@@ -34,12 +34,16 @@
     "openai_image",
     "openai_tts",
     "output_review",
+    "page_capture",
     "pexels_video",
     "piper_tts",
     "pixabay_video",
     "plan_check",
+    "reference_analyze",
     "scene_detect",
     "script_check",
+    "sfx_generate",
+    "sfx_search",
     "silence_cutter",
     "sora_video",
     "source_edit",
@@ -60,8 +64,8 @@
     },
     {
       "path": ".mcp.json",
-      "bytes": 1670,
-      "digest": "sha256:78eb594ff1e731830f17b82c89d7fd391ac6b53cf94d429662999078badb3a97",
+      "bytes": 1699,
+      "digest": "sha256:8c049d9293704a6728e69c568c0dc30bad5582940de0645a891fa903fe6891e1",
       "kind": "mcp"
     },
     {
@@ -71,5 +75,5 @@
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:78aa7d994b5d214cfb6035abc0357fcd6abac2dd4879327e178d7ec922257144"
+  "bundle_digest": "sha256:ac4bfbe97d2bd9bbc564ed56b7b440d1d01fafbf928d4e0e6bb589d73e8cd2df"
 }

@@ -15,7 +15,7 @@ type Meta struct {
 
 // Runtimes a tool can have.
 const (
-	RuntimeLocal  = "local"  // runs on this machine, no network, free
+	RuntimeLocal  = "local"  // runs on this machine for free
 	RuntimeOnline = "online" // reaches a service, free
 	RuntimePaid   = "paid"   // spends the operator's credits
 )
@@ -47,14 +47,18 @@ const (
 )
 
 var toolMeta = map[string]Meta{
-	"media_probe":   {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
-	"audio_probe":   {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
-	"frame_sample":  {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
-	"scene_detect":  {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
-	"visual_qa":     {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
-	"output_review": {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
-	"script_check":  {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScript}},
-	"plan_check":    {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScenePlan}},
+	"sfx_search":        {Capabilities: []string{"sfx"}, Knowledge: []string{kSound}},
+	"sfx_generate":      {Capabilities: []string{"sfx"}, Knowledge: []string{kSound}},
+	"reference_analyze": {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
+	"page_capture":      {Capabilities: []string{"capture"}, Knowledge: []string{kReview}},
+	"media_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
+	"audio_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
+	"frame_sample":      {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
+	"scene_detect":      {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
+	"visual_qa":         {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
+	"output_review":     {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
+	"script_check":      {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScript}},
+	"plan_check":        {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScenePlan}},
 
 	"edge_tts":       {Capabilities: []string{"voice"}, Knowledge: []string{kVoice, vTTS}},
 	"piper_tts":      {Capabilities: []string{"voice"}, Knowledge: []string{kVoice, vTTS}},
@@ -107,6 +111,9 @@ func ToolMeta(tool string) Meta {
 	switch {
 	case MayCharge(tool):
 		out.Runtime = RuntimePaid
+	case tool == "page_capture":
+		// The browser runs locally, but can visit an online URL. Keep the network effect explicit.
+		out.Runtime = RuntimeLocal
 	case executionFor(tool).Network:
 		out.Runtime = RuntimeOnline
 	}

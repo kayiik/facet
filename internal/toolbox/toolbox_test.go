@@ -36,12 +36,16 @@ var expectedToolNames = []string{
 	"openai_image",
 	"openai_tts",
 	"output_review",
+	"page_capture",
 	"pexels_video",
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"reference_analyze",
 	"scene_detect",
 	"script_check",
+	"sfx_generate",
+	"sfx_search",
 	"silence_cutter",
 	"sora_video",
 	"source_edit",
@@ -578,6 +582,10 @@ func TestAllToolEstimates(t *testing.T) {
 	outPath := filepath.Join(dir, "out.mp4")
 
 	sampleInputs := map[string]any{
+		"reference_analyze":   map[string]any{"input": dummyFile},
+		"sfx_generate":        map[string]any{"kind": "whoosh"},
+		"sfx_search":          map[string]any{"query": "river"},
+		"page_capture":        map[string]any{"url": "http://localhost"},
 		"audio_mix":           map[string]any{"video": dummyFile, "source": map[string]any{"gain_db": -1.0}, "duration": "video", "output": outPath},
 		"audio_probe":         map[string]any{"input_path": dummyFile},
 		"color_grade":         map[string]any{"input_path": dummyFile, "output_path": outPath, "profile": "cinematic_warm"},
