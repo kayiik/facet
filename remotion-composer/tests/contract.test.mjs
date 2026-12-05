@@ -194,3 +194,13 @@ test("every composition validates its own props", () => {
   assert.throws(() => validateComposition("HeroTitle", { title: "x", sub: "y" }), /props\.sub is not a known field/);
   assert.throws(() => validateComposition("Slideshow", {}), /composition must be one of/);
 });
+
+test("shape variants supply real composition viewport dimensions", () => {
+  for (const [aspect, width, height] of [
+    ["16:9", 1920, 1080], ["9:16", 1080, 1920], ["1:1", 1080, 1080], ["4:5", 1080, 1350],
+  ]) {
+    const shape = validateExplainer({cuts: [textCut], layout_aspect: aspect});
+    assert.deepEqual([shape.width, shape.height], [width, height]);
+  }
+  assert.throws(() => validateExplainer({cuts: [textCut], layout_aspect: "2:3"}), /layout_aspect/);
+});

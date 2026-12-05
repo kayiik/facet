@@ -6,12 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type hyperframesRequest struct {
+	passageOptions
 	Operation     string         `json:"operation"`
 	WorkspacePath string         `json:"workspace_path,omitempty"`
 	OutputPath    string         `json:"output_path,omitempty"`
@@ -103,6 +105,12 @@ func doHyperFramesComposeContext(ctx context.Context, op string, data []byte) (a
 	if operation == "" {
 		operation = "render"
 	}
+	if err := r.passageOptions.validate(); err != nil {
+		return nil, nil, err
+	}
+	if r.passageOptions.enabled() && operation != "render" && operation != "render_existing" {
+		return nil, nil, failure("invalid_request", "passage options require a render operation", nil)
+	}
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 1800)
 	if err != nil {
 		return nil, nil, err
@@ -167,39 +175,71 @@ func doHyperFramesComposeContext(ctx context.Context, op string, data []byte) (a
 		if outPath == "" {
 			outPath = filepath.Join(workspace, "renders", "final.mp4")
 		}
-		absOut, err := filepath.Abs(outPath)
-		if err != nil {
-			return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
+		if r.passageOptions.enabled() {
+			ctx, cancel := context.WithTimeout(ctx, tmo)
+			defer cancel()
+			return renderPassageShapes(outPath, r.passageOptions, func(shape, output string) (any, []string, error) {
+				return renderPostprocessedPassage(ctx, tmo, output, r.passageOptions, func(temp string) (any, []string, error) {
+					renderWorkspace := workspace
+					if shape != "" {
+						staged, err := os.MkdirTemp("", "facet-hyperframes-shape-*")
+						if err != nil {
+							return nil, nil, err
+						}
+						defer os.RemoveAll(staged)
+						if err := copyTree(workspace, staged); err != nil {
+							return nil, nil, err
+						}
+						if err := setHyperFramesShape(staged, shape); err != nil {
+							return nil, nil, err
+						}
+						renderWorkspace = staged
+					}
+					value, warnings, err := renderHyperFramesFile(ctx, tmo, r, operation, renderWorkspace, temp)
+					if err == nil {
+						value.(map[string]any)["workspace"] = workspace
+					}
+					return value, warnings, err
+				})
+			})
 		}
-		fps := r.FPS
-		if fps <= 0 {
-			fps = 30
-		}
-		quality := r.Quality
-		if quality == "" {
-			quality = "standard"
-		}
-		if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
-			return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
-		}
-		stdout, _, err := runHyperFrames(ctx, tmo, workspace, true, "render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality)
-		if err != nil {
-			return nil, nil, hyperframesFailure("render", stdout, err)
-		}
-		// A renderer that exits cleanly without writing its output must not
-		// be reported as a successful render.
-		if !fileExists(absOut) {
-			return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
-		}
-		return map[string]any{
-			"operation": operation,
-			"output":    outPath,
-			"workspace": workspace,
-		}, nil, nil
+		return renderHyperFramesFile(ctx, tmo, r, operation, workspace, outPath)
 
 	default:
 		return nil, nil, failure("invalid_request", "unknown operation: "+operation, nil)
 	}
+}
+
+func renderHyperFramesFile(ctx context.Context, tmo time.Duration, r hyperframesRequest, operation, workspace, outPath string) (any, []string, error) {
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
+	}
+	fps := r.FPS
+	if fps <= 0 {
+		fps = 30
+	}
+	quality := r.Quality
+	if quality == "" {
+		quality = "standard"
+	}
+	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
+	}
+	stdout, _, err := runHyperFrames(ctx, tmo, workspace, true, "render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality)
+	if err != nil {
+		return nil, nil, hyperframesFailure("render", stdout, err)
+	}
+	// A renderer that exits cleanly without writing its output must not
+	// be reported as a successful render.
+	if !fileExists(absOut) {
+		return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
+	}
+	return map[string]any{
+		"operation": operation,
+		"output":    outPath,
+		"workspace": workspace,
+	}, nil, nil
 }
 
 // runHyperFrames runs the pinned HyperFrames CLI with node in the workspace.
@@ -383,4 +423,33 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		"cut_count": cutCount,
 		"files":     files,
 	}, warnings, nil
+}
+
+var (
+	hyperframesRootTag = regexp.MustCompile(`(?is)<[a-z][^<>]*?\sdata-composition-id\s*=[^<>]+>`)
+	hyperframesWidth   = regexp.MustCompile(`(?i)\sdata-width\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	hyperframesHeight  = regexp.MustCompile(`(?i)\sdata-height\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	hyperframesAspect  = regexp.MustCompile(`(?i)\sdata-facet-aspect\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+)
+
+// Resize the staged composition itself before Chrome captures any frames.
+// CSS and scripts can lay out against the new viewport and data-facet-aspect.
+func setHyperFramesShape(workspace, shape string) error {
+	path := filepath.Join(workspace, "index.html")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	html := string(body)
+	root := hyperframesRootTag.FindStringIndex(html)
+	if root == nil {
+		return failure("invalid_request", "index.html needs a root data-composition-id to render shapes", nil)
+	}
+	tag := html[root[0] : root[1]-1]
+	tag = hyperframesWidth.ReplaceAllString(tag, "")
+	tag = hyperframesHeight.ReplaceAllString(tag, "")
+	tag = hyperframesAspect.ReplaceAllString(tag, "")
+	dims := passageShapes[shape]
+	tag += ` data-width="` + strconv.Itoa(dims[0]) + `" data-height="` + strconv.Itoa(dims[1]) + `" data-facet-aspect="` + shape + `"`
+	return os.WriteFile(path, []byte(html[:root[0]]+tag+html[root[1]-1:]), 0o644)
 }

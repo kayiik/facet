@@ -204,9 +204,11 @@ func TestAllToolSchemaContracts(t *testing.T) {
 	// Keep the repaired request schemas aligned with the actual Go contracts.
 	for name, request := range map[string]any{"media_probe": probeRequest{}, "video_compose": composeRequest{}, "gflow_audio": gflowAudioRequest{}, "gflow_image": gflowImageRequest{}, "gflow_video": gflowVideoRequest{}} {
 		properties := schemas[name].(map[string]any)["properties"].(map[string]any)
-		typ := reflect.TypeOf(request)
-		for i := 0; i < typ.NumField(); i++ {
-			field := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
+		for _, member := range reflect.VisibleFields(reflect.TypeOf(request)) {
+			if member.Anonymous {
+				continue
+			}
+			field := strings.Split(member.Tag.Get("json"), ",")[0]
 			if field != "-" && properties[field] == nil {
 				t.Errorf("%s does not advertise %s", name, field)
 			}

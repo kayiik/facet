@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ type composeOverlay struct {
 }
 
 type composeRequest struct {
+	passageOptions
+
+	RenderWidth, RenderHeight int `json:"-"`
+
 	Operation         string                `json:"operation,omitempty"`
 	InputPath         string                `json:"input_path,omitempty"`
 	OutputPath        string                `json:"output_path,omitempty"`
@@ -119,8 +124,8 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 				if key == "input_path" {
 					continue
 				}
-				if key != "output" && key != "output_path" && key != "timeout_seconds" {
-					return nil, nil, failure("invalid_request", "saved composition accepts only output or timeout overrides", nil)
+				if key != "output" && key != "output_path" && key != "timeout_seconds" && !slices.Contains(passageKeys, key) {
+					return nil, nil, failure("invalid_request", "saved composition accepts only output, timeout, or passage options as overrides", nil)
 				}
 				var decoded any
 				_ = json.Unmarshal(value, &decoded)
@@ -180,6 +185,12 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 	if operation == "" {
 		operation = "compose"
 	}
+	if err := r.passageOptions.validate(); err != nil {
+		return nil, nil, err
+	}
+	if r.passageOptions.enabled() && operation != "compose" && operation != "render" && operation != "remotion_render" {
+		return nil, nil, failure("invalid_request", "passage options require a render operation", nil)
+	}
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 600)
 	if err != nil {
 		return nil, nil, err
@@ -220,8 +231,17 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 			return doRemotionRenderContext(ctx, r, outPath, tmo)
 		}
 
-		// FFmpeg compose implementation
-		return doFFmpegComposeContext(ctx, r, outPath, tmo)
+		if !r.passageOptions.enabled() {
+			return doFFmpegComposeContext(ctx, r, outPath, tmo)
+		}
+		return renderPassageShapes(outPath, r.passageOptions, func(shape, output string) (any, []string, error) {
+			render := r
+			dims := passageShapes[shape]
+			render.RenderWidth, render.RenderHeight = dims[0], dims[1]
+			return renderPostprocessedPassage(ctx, tmo, output, r.passageOptions, func(temp string) (any, []string, error) {
+				return doFFmpegComposeContext(ctx, render, temp, tmo)
+			})
+		})
 
 	case "remotion_render":
 		outPath := r.OutputPath
@@ -234,7 +254,12 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 		if err := outputPath(outPath, true, false); err != nil {
 			return nil, nil, err
 		}
-		return doRemotionRenderContext(ctx, r, outPath, tmo)
+		return renderPassageShapes(outPath, r.passageOptions, func(shape, output string) (any, []string, error) {
+			render := r
+			dims := passageShapes[shape]
+			render.RenderWidth, render.RenderHeight = dims[0], dims[1]
+			return doRemotionRenderContext(ctx, render, output, tmo)
+		})
 
 	case "burn_subtitles":
 		if err := inputPath(r.InputPath); err != nil {
@@ -361,6 +386,9 @@ func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath strin
 	cuts := r.EditDecisions.Cuts
 	tempSegments := make([]string, len(cuts))
 	targetW, targetH := 1920, 1080
+	if r.RenderWidth > 0 && r.RenderHeight > 0 {
+		targetW, targetH = r.RenderWidth, r.RenderHeight
+	}
 	targetFPS := 30.0
 
 	for i, cut := range cuts {
@@ -706,18 +734,31 @@ func doRemotionRenderContext(ctx context.Context, r composeRequest, outPath stri
 	absOut, _ := filepath.Abs(renderPath)
 	absProps, _ := filepath.Abs(propsPath)
 
-	args := []string{
-		cliPath, "render", entryFile, compositionID, absOut,
-		"--props=" + absProps,
-		"--public-dir=" + publicDir,
-		"--pixel-format=yuv420p",
-		"--color-space=bt709",
+	flags := []string{"--props=" + absProps, "--public-dir=" + publicDir}
+	var settings struct {
+		FPS float64 `json:"fps"`
+	}
+	_ = json.Unmarshal(propsJSON, &settings)
+	fps := settings.FPS
+	if fps <= 0 {
+		fps = 30
+	}
+	from, to := 0, 0
+	if r.sliced() {
+		from, to, err = r.frameRange(fps, math.MaxInt)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	renderFlags := []string{"--pixel-format=yuv420p", "--color-space=bt709"}
+	if r.sliced() {
+		renderFlags = append(renderFlags, fmt.Sprintf("--frames=%d-%d", from, to-1))
 	}
 	// Pure graphics with no audio declaration should not acquire an encoder's
 	// default audio track. Video cuts retain their source audio unless directed
 	// otherwise; an explicit narration/music track is never muted here.
 	if silentGraphicProps(propsJSON) && r.AudioPath == "" {
-		args = append(args, "--muted")
+		renderFlags = append(renderFlags, "--muted")
 	}
 
 	// Honour an explicitly requested output profile.
@@ -734,7 +775,7 @@ func doRemotionRenderContext(ctx context.Context, r composeRequest, outPath stri
 	// default produced BYTE-IDENTICAL 1080p files, because the fields were
 	// parsed into r.Width/r.Height and then never used. Fixing it for one
 	// input shape left the field declared-and-ignored for the other.
-	var w, h int
+	w, h := r.RenderWidth, r.RenderHeight
 	if r.RawProps != nil {
 		dim := func(key string) int {
 			v, ok := r.RawProps[key].(float64)
@@ -751,13 +792,15 @@ func doRemotionRenderContext(ctx context.Context, r composeRequest, outPath stri
 		}
 	}
 	if w > 0 && h > 0 {
-		args = append(args, "--width="+strconv.Itoa(w), "--height="+strconv.Itoa(h))
+		flags = append(flags, "--width="+strconv.Itoa(w), "--height="+strconv.Itoa(h))
 	}
 
 	if browser := findBrowserExecutable(); browser != "" {
-		args = append(args, "--browser-executable="+browser)
+		flags = append(flags, "--browser-executable="+browser)
 	}
-	args = append(args, remotionLoadFlags()...)
+	flags = append(flags, remotionLoadFlags()...)
+	args := append([]string{cliPath, "render", entryFile, compositionID, absOut}, flags...)
+	args = append(args, renderFlags...)
 	if stdout, err := runCommandDirContext(ctx, tmo, absComposer, "node", args...); err != nil {
 		var failed *toolFailure
 		if errors.As(err, &failed) {
@@ -787,10 +830,58 @@ func doRemotionRenderContext(ctx context.Context, r composeRequest, outPath stri
 			return nil, nil, err
 		}
 		defer cleanupMux()
-		if _, err := runCommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", renderPath, "-i", r.AudioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", tempMux); err != nil {
+		muxArgs := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", renderPath}
+		if r.sliced() {
+			muxArgs = append(muxArgs, "-ss", formatFloat(float64(from)/fps))
+		}
+		muxArgs = append(muxArgs, "-i", r.AudioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac")
+		if r.sliced() {
+			muxArgs = append(muxArgs, "-t", formatFloat(float64(to-from)/fps))
+		} else {
+			muxArgs = append(muxArgs, "-shortest")
+		}
+		if _, err := runCommandContext(ctx, "ffmpeg", append(muxArgs, tempMux)...); err != nil {
 			return nil, nil, err
 		}
 		renderPath = tempMux
+	}
+
+	if r.sliced() || r.PosterFrame != nil {
+		count, renderedFPS, audio, err := passageStreamInfo(ctx, tmo, renderPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r.sliced() && count != to-from {
+			return nil, nil, failure("output_validation_failed", "rendered passage frame count differs from the requested range", nil)
+		}
+		if r.PosterFrame != nil {
+			poster := filepath.Join(renderDir, "poster.png")
+			if offset := *r.PosterFrame - from; offset >= 0 && offset < count {
+				if err := extractPassagePoster(ctx, tmo, renderPath, offset, poster); err != nil {
+					return nil, nil, err
+				}
+			} else if !r.sliced() {
+				return nil, nil, failure("invalid_request", "poster_frame falls outside the composition", nil)
+			} else {
+				stillArgs := append([]string{cliPath, "still", entryFile, compositionID, poster}, flags...)
+				stillArgs = append(stillArgs, "--frame="+strconv.Itoa(*r.PosterFrame))
+				if _, err := runCommandDirContext(ctx, tmo, absComposer, "node", stillArgs...); err != nil {
+					return nil, nil, err
+				}
+			}
+			finished, cleanup, err := temporaryOutput(outPath)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer cleanup()
+			if err := finishPassage(ctx, tmo, renderPath, finished, poster, 0, count, r.fade(), renderedFPS, false, audio); err != nil {
+				return nil, nil, err
+			}
+			renderPath = finished
+		}
+	}
+	if err := applyPassageDelivery(ctx, tmo, renderPath, r.DeliveryMode); err != nil {
+		return nil, nil, err
 	}
 
 	// Bring the audio to the delivery loudness (social and web: -14 LUFS).

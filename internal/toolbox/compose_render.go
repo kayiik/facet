@@ -2,7 +2,9 @@ package toolbox
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,7 +45,7 @@ func editDecisionsProps(raw, edit map[string]any) map[string]any {
 	for k, v := range edit {
 		out[k] = v
 	}
-	for _, k := range []string{"output", "output_path", "timeout_seconds", "loudness_target"} {
+	for _, k := range append([]string{"output", "output_path", "timeout_seconds", "loudness_target"}, passageKeys...) {
 		if v, ok := raw[k]; ok {
 			out[k] = v
 		}
@@ -73,12 +75,29 @@ func requestTimeout(raw map[string]any) time.Duration {
 // doComposerRender renders composer props: templated through the bundled
 // compositions, or atelier through a project's own Remotion entry.
 func doComposerRender(ctx context.Context, op string, raw map[string]any) (any, []string, error) {
+	var passage passageOptions
+	body, err := json.Marshal(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(body, &passage); err != nil {
+		return nil, nil, failure("invalid_request", "invalid passage options: "+err.Error(), nil)
+	}
+	if err := passage.validate(); err != nil {
+		return nil, nil, err
+	}
 	if bespoke, ok := raw["bespoke"].(map[string]any); ok {
+		if passage.enabled() {
+			return nil, nil, failure("invalid_request", "passage, poster, and shape options require a bundled Remotion composition", nil)
+		}
 		return doAtelierRender(ctx, op, raw, bespoke)
 	}
 	plan, err := prepareComposerProps(raw)
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, key := range passageKeys {
+		delete(plan.props, key)
 	}
 	outPath := requestOutput(raw)
 	tmo := requestTimeout(raw)
@@ -96,6 +115,21 @@ func doComposerRender(ctx context.Context, op string, raw map[string]any) (any, 
 			}
 		}
 		f, w, h := renderShape(plan.props, last)
+		if passage.sliced() {
+			fps, _ := plan.props["fps"].(float64)
+			if fps == 0 {
+				fps = 30
+			}
+			total := math.MaxInt
+			if last > 0 {
+				total = int(math.Round(last * fps))
+			}
+			from, to, err := passage.frameRange(fps, total)
+			if err != nil {
+				return nil, nil, err
+			}
+			f = to - from
+		}
 		res := estimateRender([]string{"video_compose_remotion_render"}, f, w, h)
 		res["composition_id"] = plan.composition
 		return res, nil, nil
@@ -110,7 +144,20 @@ func doComposerRender(ctx context.Context, op string, raw map[string]any) (any, 
 	if ap, ok := raw["audio_path"].(string); ok && ap != "" {
 		r.AudioPath = ap
 	}
-	return doRemotionRenderContext(ctx, r, outPath, tmo)
+	return renderPassageShapes(outPath, passage, func(shape, output string) (any, []string, error) {
+		render := r
+		render.passageOptions = passage
+		if shape != "" {
+			render.RawProps = make(map[string]any, len(r.RawProps)+3)
+			for k, v := range r.RawProps {
+				render.RawProps[k] = v
+			}
+			dims := passageShapes[shape]
+			render.RawProps["width"], render.RawProps["height"] = float64(dims[0]), float64(dims[1])
+			render.RawProps["layout_aspect"] = shape
+		}
+		return doRemotionRenderContext(ctx, render, output, tmo)
+	})
 }
 
 // doAtelierRender renders a composition written for this production: the
