@@ -157,7 +157,12 @@ test("Readiness names every missing rendering component and points at facet setu
   await expect(page.locator("#r-summary")).toContainText("tools ready");
   const hint = page.locator("#r-install-hint");
   await expect(hint).toBeVisible();
-  await expect(hint).toContainText("browser");
+  const missingText = (await page.locator("#r-missing").textContent()) || "";
+  for (const id of ["ffmpeg", "browser", "remotion", "hyperframes", "piper"]) {
+    if (missingText.includes(id)) await expect(hint).toContainText(id);
+  }
+  await expect(hint).toContainText("remotion");
+  await expect(hint).toContainText("hyperframes");
   await expect(hint).toContainText("facet install ");
   await expect(hint).toContainText("facet setup");
   await expect(hint).toContainText("facet install defaults");
