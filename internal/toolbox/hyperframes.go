@@ -300,6 +300,7 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 			return nil, nil, failure("command_failed", "unable to write workspace file", map[string]any{"path": files[i], "error": bounded(err.Error())})
 		}
 	}
+	var warnings []string
 	if gsapSrc := hyperframesGSAP(); gsapSrc != "" {
 		vendorDir := filepath.Join(workspace, "assets", "vendor")
 		if err := os.MkdirAll(vendorDir, 0o755); err != nil {
@@ -314,6 +315,8 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 			return nil, nil, failure("command_failed", "unable to write workspace gsap.min.js", map[string]any{"path": gsapDst, "error": bounded(err.Error())})
 		}
 		files = append(files, gsapDst)
+	} else {
+		warnings = append(warnings, "locally installed gsap.min.js not found; run 'facet install hyperframes' so ./assets/vendor/gsap.min.js is available for offline rendering")
 	}
 	cutCount := 0
 	if cuts, ok := r.EditDecisions["cuts"].([]any); ok {
@@ -324,5 +327,5 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		"workspace": workspace,
 		"cut_count": cutCount,
 		"files":     files,
-	}, nil, nil
+	}, warnings, nil
 }

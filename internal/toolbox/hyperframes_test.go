@@ -183,3 +183,18 @@ func TestHyperFramesScaffoldUsesLocalGSAP(t *testing.T) {
 		t.Fatalf("index.html contains https:// CDN link:\n%s", html)
 	}
 }
+
+func TestHyperFramesScaffoldWarnsWhenLocalGSAPMissing(t *testing.T) {
+	_ = fakeRuntime(t)
+	t.Setenv(hyperframesEnv, "")
+
+	workspace := filepath.Join(t.TempDir(), "hf-no-gsap")
+	request, _ := json.Marshal(map[string]any{"operation": "scaffold_workspace", "workspace_path": workspace})
+	_, warnings, err := doHyperFramesCompose("run", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) == 0 || !strings.Contains(warnings[0], "facet install hyperframes") {
+		t.Fatalf("warnings = %v, want warning instructing to run facet install hyperframes", warnings)
+	}
+}
