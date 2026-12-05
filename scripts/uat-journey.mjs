@@ -20,7 +20,8 @@ import { facetMcpServers, mcpListTools, opencodeUserConfigFiles, parseJsonc } fr
 export const evidenceFiles = [
   'progress.json', 'checks.json', 'install.log', 'verify.log', 'components.json', 'browser-libraries.log',
   'wire.log', 'opencode-config.json', 'mcp-tools.json', 'opencode.log', 'doctor.log', 'render-props.json',
-  'render.log', 'final.mp4', 'review-input.json', 'review.log', 'review-negative.log', 'broken-runtime.log',
+  'render.log', 'final.mp4', 'review-input.json', 'review.log', 'review-negative.log',
+  'hyperframes-scaffold.log', 'hyperframes-render.log', 'broken-runtime.log',
 ];
 
 // The components install.sh --components defaults installs.
@@ -342,6 +343,46 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     assert.equal(negative.review_status, 'fail', 'output_review passed a wrong expectation');
     assert.equal(negative.gates.find(gate => gate.name === 'profile')?.status, 'fail');
     return { review_status: result.review_status, gates, negative_review_status: negative.review_status };
+  });
+
+  await check('hyperframes-offline-render', () => {
+    const workspace = path.join(project, 'hyperframes');
+    const output = path.join(project, 'renders', 'hyperframes.mp4');
+    fs.mkdirSync(path.join(project, 'artifacts'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'artifacts', 'hf-scaffold.json'), JSON.stringify({
+      operation: 'scaffold_workspace',
+      workspace_path: 'hyperframes',
+    }, null, 2));
+    const scaffolded = tool(['tools', 'run', 'hyperframes_compose', '--input', 'artifacts/hf-scaffold.json'], { cwd: project, timeout: 60000 });
+    save('hyperframes-scaffold.log', scaffolded.log);
+    assert.equal(scaffolded.status, 0, `hyperframes_compose scaffold exited ${scaffolded.status ?? scaffolded.signal}`);
+    assert.equal(scaffolded.envelope?.ok, true, 'hyperframes_compose scaffold did not succeed');
+    const gsapFile = path.join(workspace, 'assets', 'vendor', 'gsap.min.js');
+    assert.equal(fs.existsSync(gsapFile), true, 'scaffolded workspace missing local assets/vendor/gsap.min.js');
+    const indexPath = path.join(workspace, 'index.html');
+    const scaffoldHTML = fs.readFileSync(indexPath, 'utf8');
+    assert.ok(scaffoldHTML.includes('./assets/vendor/gsap.min.js'), 'index.html does not load local GSAP');
+    assert.equal(scaffoldHTML.includes('https://'), false, 'index.html contains https:// CDN reference');
+    const shortHTML = scaffoldHTML
+      .replace('data-duration="10" data-width="1920" data-height="1080"', 'data-duration="1" data-width="640" data-height="360"')
+      .replace('  </div>', '    <div id="card" style="width:100%;height:100%;background:#1d4ed8;color:#fff;display:flex;align-items:center;justify-content:center;font:700 32px sans-serif;">Offline GSAP</div>\n    <script>gsap.set("#card", { opacity: 1 });</script>\n  </div>');
+    fs.writeFileSync(indexPath, shortHTML, 'utf8');
+    fs.writeFileSync(path.join(project, 'artifacts', 'hf-render.json'), JSON.stringify({
+      operation: 'render_existing',
+      workspace_path: 'hyperframes',
+      output_path: 'renders/hyperframes.mp4',
+      fps: 30,
+      timeout_seconds: 180,
+    }, null, 2));
+    const rendered = tool(['tools', 'run', 'hyperframes_compose', '--input', 'artifacts/hf-render.json'], { cwd: project, timeout: 210000 });
+    save('hyperframes-render.log', rendered.log);
+    assert.equal(rendered.status, 0, `hyperframes_compose render exited ${rendered.status ?? rendered.signal}`);
+    assert.equal(rendered.envelope?.ok, true, 'hyperframes_compose render did not succeed');
+    const facts = inspectMedia(output, { minDuration: 0.8, maxDuration: 1.5, audio: false });
+    const video = facts.streams.find(stream => stream.codec_type === 'video');
+    assert.equal(video.width, 640);
+    assert.equal(video.height, 360);
+    return { sha256: facts.sha256, duration: Number(facts.format.duration) };
   });
 
   await check('broken-runtime-pin-rejected', () => {

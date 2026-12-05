@@ -33,6 +33,12 @@ respective licenses; their package identities and versions are recorded in
 Optional tools such as HyperFrames, Piper, and separately supplied provider
 CLIs retain their own licenses and notices. Facet does not relicense them.
 
+When installing the optional HyperFrames component (`facet install hyperframes`),
+Facet fetches and integrity-checks `gsap` directly from npm at install time into
+the user's local runtime directory; GSAP source is not committed into or
+redistributed by this AGPL-3.0 repository. GSAP is governed by the GSAP Standard
+"no charge" license (<https://gsap.com/standard-license>).
+
 Media, fonts, provider SDKs, and other assets supplied by a user or fetched from
 a provider retain their original rights and attribution requirements. Do not
 ship an imported asset without preserving its applicable notice.
