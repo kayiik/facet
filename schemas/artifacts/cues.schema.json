@@ -1,0 +1,62 @@
+{
+  "$id": "https://kayiik.github.io/facet/schemas/artifacts/cues.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Named visual beats pinned to narration words. subtitle_gen writes it when called with beats: each beat's id (usually a scene_plan scene id) and the anchor word whose timing it takes. The Remotion composer takes the same cues as a top-level `cues` map (video_compose loads the file with cues_path) and a cut naming a cue renders at the cue's times, scaled by `pace`, falling back to its authored in/out seconds when the cue is missing; hyperframes_compose injects the file into a workspace as cues.json with a local props.json. A cue's confidence is 1 when its word timing came from the voice and 0.5 when the word was spread across its line. Times are seconds from the start of the narration.",
+  "properties": {
+    "cues": {
+      "description": "The pinned beats, in beat order.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor_word": {
+            "description": "The spoken word the beat lands on, as spoken (with its punctuation).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "confidence": {
+            "description": "1 for a voice-measured word timing, 0.5 for a word spread across its line.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "end_sec": {
+            "description": "When the anchor word ends, in seconds.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "description": "The beat's id, usually a scene_plan scene id.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "start_sec": {
+            "description": "When the anchor word starts, in seconds.",
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "start_sec",
+          "end_sec",
+          "anchor_word",
+          "confidence"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": "1.0",
+      "description": "Record format version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "cues"
+  ],
+  "title": "Facet audio-marker cues",
+  "type": "object"
+}

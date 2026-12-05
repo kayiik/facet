@@ -62,7 +62,7 @@ export const COMPOSITION_IDS = [
 ];
 
 const CUT_FIELDS = new Set([
-  "id", "type", "source", "media_kind", "in_seconds", "out_seconds", "source_in_seconds",
+  "id", "type", "source", "media_kind", "in_seconds", "out_seconds", "source_in_seconds", "cue",
   "animation", "transition", "transition_duration",
   "text", "stat", "subtitle", "callout_type", "title", "heroSubtitle",
   "leftLabel", "rightLabel", "leftValue", "rightValue",
@@ -243,6 +243,61 @@ function audio(v: unknown): void {
   }
 }
 
+// cueTimes validates a top-level `cues` map (beat id -> cue) and returns the
+// start/end each beat resolves to. A cue's id, when given, must match its
+// key; its end must not precede its start; confidence is 0 to 1.
+function cueTimes(v: unknown): Map<string, { start: number; end: number }> {
+  const map = record(v, "cues");
+  const out = new Map<string, { start: number; end: number }>();
+  for (const [id, raw] of Object.entries(map)) {
+    const p = `cues.${id}`;
+    const c = record(raw, p);
+    known(c, ["id", "start_sec", "end_sec", "anchor_word", "confidence"], p);
+    if (c.id !== undefined && c.id !== id) fail(`${p}.id`, `must match its key "${id}"`);
+    const start = num(c.start_sec, `${p}.start_sec`, { min: 0 });
+    const end = num(c.end_sec, `${p}.end_sec`, { min: 0 });
+    if (end < start) fail(`${p}.end_sec`, "must not be before start_sec");
+    optText(c, "anchor_word", p);
+    optNum(c, "confidence", p, { min: 0, max: 1 });
+    out.set(id, { start, end });
+  }
+  return out;
+}
+
+// paceValue validates the pace scalar: the factor the audio timeline was
+// stretched by. 1.0 is the default; above 4 a hold is a stall, not pacing.
+function paceValue(props: Rec): number {
+  if (props.pace === undefined) return 1;
+  return num(props.pace, "pace", { above: 0, max: 4 });
+}
+
+// validateCuesAndPace checks the cues map and pace when a composition
+// carries them.
+function validateCuesAndPace(props: Rec): { cues: Map<string, { start: number; end: number }> | undefined; pace: number } {
+  return {
+    cues: props.cues === undefined ? undefined : cueTimes(props.cues),
+    pace: paceValue(props),
+  };
+}
+
+// effectiveCut resolves a cut's in/out through its cue when it names one:
+// the cue's start/end, scaled by pace, falling back to the authored seconds
+// scaled the same way. This is the runtime twin of resolveCue/resolveCueEnd
+// in src/lib/cues.ts; the two must agree.
+function effectiveCut(
+  cues: Map<string, { start: number; end: number }> | undefined,
+  cue: string | undefined,
+  start: number,
+  end: number,
+  pace: number,
+): { start: number; end: number } {
+  const resolved = cue === undefined ? undefined : cues?.get(cue);
+  return {
+    start: (resolved?.start ?? start) * pace,
+    end: (resolved?.end ?? end) * pace,
+  };
+}
+
 function cutType(cut: Rec, path: string): string {
   if (cut.type === undefined) {
     if (cut.source === undefined) fail(path, "needs a type or a source");
@@ -252,7 +307,7 @@ function cutType(cut: Rec, path: string): string {
   return oneOf(cut.type, CUT_TYPES, `${path}.type`);
 }
 
-function cut(raw: unknown, i: number): { id: string; start: number; end: number } {
+function cut(raw: unknown, i: number): { id: string; start: number; end: number; cue: string | undefined } {
   const c = record(raw, `cuts[${i}]`);
   const id = c.id === undefined ? `cut-${i + 1}` : text(c.id, `cuts[${i}].id`);
   const path = `cuts[${i}] (${id})`;
@@ -266,6 +321,7 @@ function cut(raw: unknown, i: number): { id: string; start: number; end: number 
   for (const key of ["text", "stat", "source", "leftLabel", "rightLabel", "leftValue", "rightValue", "backgroundImage", "backgroundVideo", "title", "subtitle", "heroSubtitle", "label"]) {
     optText(c, key, path);
   }
+  if (c.cue !== undefined) text(c.cue, `${path}.cue`);
   if (c.media_kind !== undefined) oneOf(c.media_kind, ["image", "video"], `${path}.media_kind`);
   if (c.animation !== undefined) oneOf(c.animation, CAMERA_MOVES, `${path}.animation`);
   if (c.transition !== undefined) oneOf(c.transition, TRANSITION_KINDS, `${path}.transition`);
@@ -284,28 +340,33 @@ function cut(raw: unknown, i: number): { id: string; start: number; end: number 
       });
     }
   }
-  return { id, start, end };
+  return { id, start, end, cue: c.cue as string | undefined };
 }
 
 // validateExplainer checks Explainer props and returns the frame shape.
 // Duration: duration_seconds when given, otherwise the last cut's out_seconds.
 export function validateExplainer(input: unknown): Shape {
   const props = record(input, "props");
-  known(props, ["cuts", "overlays", "captions", "audio", "width", "height", "fps", "duration_seconds", "theme", "themeConfig"], "props");
+  known(props, ["cuts", "overlays", "captions", "audio", "cues", "pace", "width", "height", "fps", "duration_seconds", "theme", "themeConfig"], "props");
   const f = frame(props, DEFAULT_COMPOSITION);
   theme(props);
+  const { cues, pace } = validateCuesAndPace(props);
   const cuts = array(props.cuts, "cuts");
   const ids = new Set<string>();
   let previousEnd = 0;
   let lastEnd = 0;
   cuts.forEach((raw, i) => {
-    const { id, start, end } = cut(raw, i);
+    const { id, start, end, cue } = cut(raw, i);
     if (ids.has(id)) fail(`cuts[${i}].id`, `repeats "${id}"`);
     ids.add(id);
-    if (start + 1e-9 < previousEnd) fail(`cuts[${i}] (${id}).in_seconds`, `overlaps the previous cut, which ends at ${previousEnd}`);
-    if (Math.round(end * f.fps) - Math.round(start * f.fps) < 1) fail(`cuts[${i}] (${id})`, "must last at least one frame");
-    previousEnd = end;
-    lastEnd = Math.max(lastEnd, end);
+    // Overlap and length are checked on the times that actually render: a
+    // cue moves the cut, so a cue that lands inside the previous cut is an
+    // overlap even when the authored fallback is not.
+    const eff = effectiveCut(cues, cue, start, end, pace);
+    if (eff.start + 1e-9 < previousEnd) fail(`cuts[${i}] (${id}).in_seconds`, `overlaps the previous cut, which ends at ${previousEnd}`);
+    if (Math.round(eff.end * f.fps) - Math.round(eff.start * f.fps) < 1) fail(`cuts[${i}] (${id})`, "must last at least one frame");
+    previousEnd = eff.end;
+    lastEnd = Math.max(lastEnd, eff.end);
   });
   const duration = f.duration ?? lastEnd;
   if (lastEnd > duration + 1e-9) fail("duration_seconds", `is shorter than the last cut, which ends at ${lastEnd}`);
@@ -340,7 +401,7 @@ interface Spec {
   duration?: (props: Rec) => number;
 }
 
-const FRAME_FIELDS = ["width", "height", "fps", "duration_seconds"];
+const FRAME_FIELDS = ["width", "height", "fps", "duration_seconds", "cues", "pace"];
 
 const SPECS: Record<string, Spec> = {
   CinematicRenderer: {
@@ -474,6 +535,7 @@ export function validateComposition(id: string, input: unknown): Shape {
   if (!spec) fail("composition", `must be one of ${COMPOSITION_IDS.join(", ")}`);
   const props = record(input, "props");
   known(props, [...spec.fields, ...FRAME_FIELDS], "props");
+  validateCuesAndPace(props);
   for (const key of spec.required) {
     if (props[key] === undefined) fail(key, `is required for ${id}`);
   }
