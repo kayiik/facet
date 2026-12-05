@@ -135,30 +135,14 @@ func synthesizeEdgeTTSContext(parent context.Context, text, voice, rate, volume 
 	defer cancel()
 
 	client := edgetts.New(edgetts.Args{Voice: voice, Rate: rate, Volume: volume})
-	type outcome struct {
-		audio []byte
-		words []edgetts.SpeechMetadata
-		err   error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		speaker := client.Speak(text)
-		audio, err := speaker.GetSound(ctx, edgetts.OutputFormatMp3)
-		var words []edgetts.SpeechMetadata
-		if err == nil {
-			// Word timings are a bonus: a service that sends none still
-			// delivers the audio.
-			words, _ = speaker.GetMetadata()
-		}
-		done <- outcome{audio, words, err}
-	}()
-	select {
-	case o := <-done:
-		return o.audio, o.words, o.err
-	case <-ctx.Done():
-		// The library honours the context only while connecting; a service
-		// that stalls after the handshake would hold the call forever. The
-		// reader is abandoned and exits when the connection closes.
+	speaker := client.Speak(text)
+	audio, err := speaker.GetSound(ctx, edgetts.OutputFormatMp3)
+	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+	words, _ := speaker.GetMetadata()
+	return audio, words, nil
 }

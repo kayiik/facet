@@ -2,6 +2,8 @@ package doctor
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -330,5 +332,19 @@ func writeFixture(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEdgeTTSHandshakeStatus(t *testing.T) {
+	failed := probeEdgeTTSHandshake(func(context.Context) error {
+		return errors.New("proxy refused connection")
+	})
+	if failed.Status != StatusWarning || failed.Available || !strings.Contains(failed.Details, "HTTPS_PROXY") {
+		t.Fatalf("unexpected failed probe result: %#v", failed)
+	}
+
+	ok := probeEdgeTTSHandshake(func(context.Context) error { return nil })
+	if ok.Status != StatusOK || !ok.Available || !strings.Contains(ok.Details, "succeeded") {
+		t.Fatalf("unexpected successful probe result: %#v", ok)
 	}
 }
