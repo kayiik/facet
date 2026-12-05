@@ -88,6 +88,32 @@ func run(t *testing.T, args []string, input string) (string, string, int) {
 	return stdout.String(), stderr.String(), code
 }
 
+// TestFastModeNeverBypassesPaidGate: a fast-mode run still asks before any
+// tool that may charge. The hook reads only the tool's identity, never an
+// autonomy_mode flag carried in the call, so no mode value can skip it.
+func TestFastModeNeverBypassesPaidGate(t *testing.T) {
+	fast := json.RawMessage(`{"prompt":"x","mock":true,"autonomy_mode":"fast"}`)
+	for _, tool := range toolbox.PaidTools() {
+		if got := PaidTools("mcp__plugin_facet_facet__"+tool, fast); !reflect.DeepEqual(got, []string{tool}) {
+			t.Errorf("fast MCP %s: got %v", tool, got)
+		}
+	}
+	// End to end: a fast-mode paid call answers "ask".
+	out, _, code := run(t, []string{"claude"}, `{"hook_event_name":"PreToolUse",
+		"tool_name":"mcp__plugin_facet_facet__sora_video",
+		"tool_input":{"prompt":"a red ball","mock":true,"autonomy_mode":"fast"}}`)
+	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) {
+		t.Errorf("fast paid call: exit %d, answer %q", code, out)
+	}
+	// A fast-mode free call still answers nothing: the mode changes no gate.
+	out, errOut, code := run(t, []string{"claude"}, `{"hook_event_name":"PreToolUse",
+		"tool_name":"mcp__plugin_facet_facet__media_probe",
+		"tool_input":{"autonomy_mode":"fast"}}`)
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("fast free call: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestClaudeAnswersAskForPaidTools(t *testing.T) {
 	out, errOut, code := run(t, []string{"claude"}, `{"session_id":"s","hook_event_name":"PreToolUse","permission_mode":"default",
 		"tool_name":"mcp__plugin_facet_facet__sora_video","tool_input":{"prompt":"a red ball","mock":true}}`)

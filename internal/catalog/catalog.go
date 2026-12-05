@@ -31,7 +31,16 @@ var (
 	RendererFamilies = []string{"explainer-data", "explainer-teacher", "product-reveal", "screen-demo", "animation-first", "cinematic-trailer", "documentary-montage", "presenter"}
 	Runtimes         = []string{"remotion", "hyperframes", "ffmpeg"}
 	Modes            = []string{"templated", "atelier"}
-	DeliveryPromises = []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}
+	// AutonomyModes are the intake autonomy choices. studio is the default:
+	// full staged approvals. fast is a single pass from the prompt and the
+	// selected recipe to a first rendered draft plus an output_review QA
+	// report, pausing only for paid-tool spend approvals and final review.
+	// The mode never changes which tools may charge: the MayCharge gates
+	// apply identically in both modes.
+	AutonomyModes = []string{"studio", "fast"}
+	// DefaultAutonomyMode is the mode when intake records none.
+	DefaultAutonomyMode = "studio"
+	DeliveryPromises    = []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}
 	// SceneTypes are the composer's Explainer cut types (see
 	// remotion-composer/src/contract.ts).
 	SceneTypes = []string{"text_card", "hero_title", "section_title", "callout", "stat_card", "stat_reveal", "kpi_grid", "progress_bar", "comparison", "bar_chart", "line_chart", "pie_chart", "terminal_scene", "screenshot_scene", "anime_scene", "provider_chip", "image", "video"}
@@ -237,6 +246,19 @@ func Validate(p Pipeline, file string) error {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// ParseAutonomyMode returns the autonomy mode, defaulting an empty value
+// to "studio". Any other name is rejected: intake must record one of the
+// closed vocabulary, never an invented mode.
+func ParseAutonomyMode(value string) (string, error) {
+	if value == "" {
+		return DefaultAutonomyMode, nil
+	}
+	if contains(AutonomyModes, value) {
+		return value, nil
+	}
+	return "", fmt.Errorf("autonomy_mode %q is not one of %s", value, strings.Join(AutonomyModes, ", "))
 }
 
 // StageGuide returns the shared guide for a stage.
