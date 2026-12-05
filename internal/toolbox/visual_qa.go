@@ -15,10 +15,11 @@ import (
 )
 
 type reviewRequest struct {
-	Input        string `json:"input,omitempty"`
-	RenderedFile string `json:"rendered_file,omitempty"`
-	InputPath    string `json:"input_path,omitempty"`
-	SampleCount  int    `json:"sample_count,omitempty"`
+	Objective    *objectiveReview `json:"objective,omitempty"`
+	Input        string           `json:"input,omitempty"`
+	RenderedFile string           `json:"rendered_file,omitempty"`
+	InputPath    string           `json:"input_path,omitempty"`
+	SampleCount  int              `json:"sample_count,omitempty"`
 	Profile      struct {
 		Width  int     `json:"width,omitempty"`
 		Height int     `json:"height,omitempty"`
@@ -54,14 +55,15 @@ type reviewRequest struct {
 }
 
 type visualQARequest struct {
-	Operation      string         `json:"operation,omitempty"`
-	InputPath      string         `json:"input_path,omitempty"`
-	Input          string         `json:"input,omitempty"`
-	Timestamps     []float64      `json:"timestamps,omitempty"`
-	OutputDir      string         `json:"output_dir,omitempty"`
-	Checks         []string       `json:"checks,omitempty"`
-	Expected       map[string]any `json:"expected,omitempty"`
-	TimeoutSeconds int            `json:"timeout_seconds,omitempty"`
+	Objective      *objectiveReview `json:"objective,omitempty"`
+	Operation      string           `json:"operation,omitempty"`
+	InputPath      string           `json:"input_path,omitempty"`
+	Input          string           `json:"input,omitempty"`
+	Timestamps     []float64        `json:"timestamps,omitempty"`
+	OutputDir      string           `json:"output_dir,omitempty"`
+	Checks         []string         `json:"checks,omitempty"`
+	Expected       map[string]any   `json:"expected,omitempty"`
+	TimeoutSeconds int              `json:"timeout_seconds,omitempty"`
 }
 
 var volumeRE = regexp.MustCompile(`(?m)(mean_volume|max_volume):\s*([-+\w.]+)\s*dB`)
@@ -322,15 +324,10 @@ func doOutputReviewContext(ctx context.Context, op string, data []byte) (any, []
 	} else {
 		volume = parseVolume(string(vol))
 	}
-	status := "pass"
-	for _, g := range gates {
-		if g["status"] == "fail" {
-			status = "fail"
-		}
+	if r.Objective != nil {
+		gates = append(gates, objectiveGates(ctx, tmo, r.Input, p, *r.Objective)...)
 	}
-	if status == "pass" && len(w) > 0 {
-		status = "warn"
-	}
+	status := objectiveReviewStatus(gates, w)
 	result := map[string]any{"execution_status": "succeeded", "review_status": status, "gates": gates, "samples": samples.(map[string]any)["samples"], "volume": volume, "output_facts": p}
 	duration := dur
 	if r.ContactSheet != nil {
@@ -415,12 +412,18 @@ func doVisualQAContext(ctx context.Context, op string, data []byte) (any, []stri
 				})
 			}
 		}
-		return map[string]any{
+		result := map[string]any{
 			"operation":   "review",
 			"input":       input,
 			"frame_count": len(frames),
 			"frames":      frames,
-		}, nil, nil
+		}
+		if r.Objective != nil {
+			gates := objectiveGates(ctx, tmo, input, p, *r.Objective)
+			result["gates"] = gates
+			result["review_status"] = objectiveReviewStatus(gates, nil)
+		}
+		return result, nil, nil
 
 	case "probe":
 		v := firstVideo(p)

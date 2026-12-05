@@ -122,6 +122,46 @@ test("renders direct cuts with visible changing content and exact duration", asy
   assert.notEqual(first, second, "direct cut boundary did not change the frame");
 });
 
+test("shifting a cue timestamp shifts the visual transition frame", async (t) => {
+  const props = (cueStart) => ({
+    width: 320,
+    height: 180,
+    fps: 10,
+    duration_seconds: 1,
+    cues: { second: { start_sec: cueStart, end_sec: 1, anchor_word: "Second", confidence: 1 } },
+    cuts: [
+      {
+        id: "first",
+        type: "text_card",
+        text: "First",
+        backgroundColor: "#7f1d1d",
+        in_seconds: 0,
+        out_seconds: 0.5,
+      },
+      {
+        id: "second",
+        type: "text_card",
+        text: "Second",
+        backgroundColor: "#1d4ed8",
+        cue: "second",
+        in_seconds: 0.5,
+        out_seconds: 1,
+      },
+    ],
+  });
+  const early = await render(t, props(0.5), { muted: true });
+  const late = await render(t, props(0.7), { muted: true });
+  // At 0.6 s the early render has cut to the second card; the late one,
+  // whose cue lands at 0.7 s, still shows the first.
+  assert.notEqual(
+    grayPixel(early, 0.6),
+    grayPixel(late, 0.6),
+    "moving the cue did not move the transition",
+  );
+  assert.ok(Math.abs(duration(early) - 1) < 0.01);
+  assert.ok(Math.abs(duration(late) - 1) < 0.01);
+});
+
 test("silent graphics have no audio stream", async (t) => {
   const output = await render(
     t,

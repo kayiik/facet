@@ -28,7 +28,7 @@ var composerCompositions = map[string]bool{
 // facetOnlyKeys are request fields video_compose reads itself; they never
 // reach the composer, whose contract refuses unknown props.
 var facetOnlyKeys = []string{
-	"output", "output_path", "timeout_seconds", "timing_path", "renderer_family", "render_runtime",
+	"output", "output_path", "timeout_seconds", "timing_path", "cues_path", "renderer_family", "render_runtime",
 	"composition_mode", "composition", "composition_id", "loudness_target", "audio_path", "bespoke",
 	"delivery_promise", "version", "metadata",
 }
@@ -112,6 +112,28 @@ func prepareComposerProps(raw map[string]any) (composerPlan, error) {
 			return plan, err
 		}
 		timing = t
+	}
+	// cues_path loads a cues.json document into the composer's top-level
+	// `cues` map, so cuts naming a cue resolve against the narration. Inline
+	// `cues` and a cues_path together are ambiguous: pick one.
+	if p := str("cues_path"); p != "" {
+		if _, inline := props["cues"]; inline {
+			return plan, failure("invalid_request", "cues and cues_path cannot both be given", nil)
+		}
+		cues, err := loadCuesFile(p)
+		if err != nil {
+			return plan, err
+		}
+		props["cues"] = cuesPropsMap(cues)
+	}
+	if v, ok := props["pace"]; ok {
+		pace, ok := v.(float64)
+		if !ok {
+			return plan, failure("invalid_request", "pace must be a number", nil)
+		}
+		if err := checkPace(pace); err != nil {
+			return plan, err
+		}
 	}
 	if cuts, ok := props["cuts"].([]any); ok {
 		if err := timeCuts(cuts, timing); err != nil {

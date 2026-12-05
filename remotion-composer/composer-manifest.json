@@ -37,6 +37,7 @@
   "src/css.d.ts",
   "src/fonts.ts",
   "src/index.tsx",
+  "src/lib/cues.ts",
   "src/lib/resolveAsset.ts",
   "src/stage.tsx",
   "src/themes.ts",

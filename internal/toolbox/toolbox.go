@@ -908,11 +908,13 @@ var schemas = map[string]any{
 		"threshold": map[string]any{"type": "number", "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"},
 	}},
 	"visual_qa": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
+		"objective": objectiveReviewSchema(),
 		"operation": map[string]any{"enum": []string{"review", "probe", "audio_levels"}}, "input_path": map[string]any{"type": "string", "minLength": 1},
 		"timestamps": map[string]any{"type": "array", "items": map[string]any{"type": "number"}}, "output_dir": map[string]any{"type": "string"}, "expected": map[string]any{"type": "object"},
 	}},
 	"output_review": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"input": map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
+		"objective": objectiveReviewSchema(),
+		"input":     map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
 		"profile": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"width", "height", "fps"}, "properties": map[string]any{"width": map[string]any{"type": "integer", "minimum": 1}, "height": map[string]any{"type": "integer", "minimum": 1}, "fps": map[string]any{"type": "number", "exclusiveMinimum": 0}}},
 		"checks":  map[string]any{"type": "object", "additionalProperties": false, "required": []string{"duration", "video_codec", "pixel_format", "audio"}, "properties": map[string]any{"duration": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"expected", "tolerance"}, "properties": map[string]any{"expected": map[string]any{"type": "number", "exclusiveMinimum": 0}, "tolerance": map[string]any{"type": "number", "minimum": 0}}}, "video_codec": map[string]any{"type": "string", "minLength": 1}, "pixel_format": map[string]any{"type": "string", "minLength": 1}, "audio": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"required", "codec", "sample_rate", "channels"}, "properties": map[string]any{"required": map[string]any{"type": "boolean"}, "codec": map[string]any{"type": "string", "minLength": 1}, "sample_rate": map[string]any{"type": "integer", "minimum": 1}, "channels": map[string]any{"type": "integer", "minimum": 1}}}}},
 		"samples": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"type": map[string]any{"const": "uniform"}, "count": map[string]any{"type": "integer", "minimum": 1}}}, "evidence_dir": map[string]any{"type": "string", "minLength": 1}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 90}, "contact_sheet": map[string]any{"type": "object", "additionalProperties": false, "description": "tile evenly spaced frames into evidence_dir/contact-sheet.jpg", "properties": map[string]any{"count": map[string]any{"type": "integer", "minimum": 4, "maximum": 24, "default": 12}, "columns": map[string]any{"type": "integer", "minimum": 1, "maximum": 8, "default": 4}}}, "coverage": map[string]any{"type": "object", "additionalProperties": false, "description": "check narration and captions against the video, and measure integrated loudness", "properties": map[string]any{"timing_path": stringSchema(), "captions_path": stringSchema()}},
@@ -958,6 +960,9 @@ var schemas = map[string]any{
 		"theme":            map[string]any{"enum": []string{"clean-professional", "flat-motion-graphics", "minimalist-diagram", "premium-minimalist", "anime-ghibli"}},
 		"themeConfig":      map[string]any{"type": "object"},
 		"timing_path":      map[string]any{"type": "string", "description": "a voice tool's narration timing record"},
+		"cues_path":        map[string]any{"type": "string", "description": "a cues.json document to load into the composer's top-level cues map"},
+		"cues":             map[string]any{"type": "object", "description": "audio-marker cues by beat id: {id: {start_sec, end_sec, anchor_word, confidence}}; cannot be combined with cues_path"},
+		"pace":             map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times"},
 		"loudness_target":  map[string]any{"type": "number", "minimum": -40, "maximum": -5, "default": -14},
 		"width":            map[string]any{"type": "integer", "minimum": 2, "multipleOf": 2},
 		"height":           map[string]any{"type": "integer", "minimum": 2, "multipleOf": 2},
@@ -984,6 +989,8 @@ var schemas = map[string]any{
 		"segments": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"text": stringSchema(), "start": map[string]any{"type": "number", "description": "Start time in seconds"}, "end": map[string]any{"type": "number", "description": "End time in seconds"}, "words": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"word": stringSchema(), "start": map[string]any{"type": "number"}, "end": map[string]any{"type": "number"}, "startMs": map[string]any{"type": "integer"}, "endMs": map[string]any{"type": "integer"}}}}}}}, "format": map[string]any{"enum": []string{"srt", "vtt", "json"}, "default": "srt"},
 		"output_path": map[string]any{"type": "string"}, "max_chars_per_line": map[string]any{"type": "integer", "default": 42}, "max_words_per_cue": map[string]any{"type": "integer", "default": 8},
 		"highlight_style": map[string]any{"enum": []string{"none", "word_by_word", "karaoke"}, "default": "none"}, "corrections": map[string]any{"type": "object"},
+		"beats":     map[string]any{"type": "array", "description": "visual beats to pin to narration words: [{id, anchor_word}]; writes cues.json", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "anchor_word"}, "properties": map[string]any{"id": stringSchema(), "anchor_word": stringSchema()}}},
+		"cues_path": map[string]any{"type": "string", "description": "where to write cues.json (default: cues.json beside the subtitle output)"},
 	}},
 	"ffmpeg_caption_burn": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "output_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "segments": map[string]any{"type": "array"}, "timing_path": map[string]any{"type": "string", "description": "a voice tool's narration timing record"},
@@ -997,6 +1004,8 @@ var schemas = map[string]any{
 	"hyperframes_compose": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
 		"operation":      map[string]any{"enum": []string{"doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"}},
 		"workspace_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "block_name": map[string]any{"type": "string"},
+		"cues_path": map[string]any{"type": "string", "description": "a cues.json document to inject into the workspace (scaffold_workspace)"},
+		"pace":      map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times (scaffold_workspace)"},
 	}},
 	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"video", "duration", "output"}, "properties": map[string]any{
 		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
@@ -1137,9 +1146,10 @@ var resultSchemas = map[string]any{
 	// that produces it.
 	"visual_qa": objectSchema([]string{"operation", "input"}, map[string]any{
 		"operation": enumSchema("review", "probe", "audio_levels"), "input": stringSchema(),
-		"frame_count": describedSchema(integerSchema(), "review"),
-		"frames":      describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
-		"duration":    describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
+		"frame_count":   describedSchema(integerSchema(), "review"),
+		"review_status": enumSchema("pass", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}},
+		"frames":   describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
+		"duration": describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
 		"width": describedSchema(integerSchema(), "probe"), "height": describedSchema(integerSchema(), "probe"), "pixel_format": describedSchema(stringSchema(), "probe"),
 		"video_codec": describedSchema(stringSchema(), "probe"), "fps": describedSchema(numberSchema(), "probe"), "audio_codec": describedSchema(stringSchema(), "probe"),
 		"sample_rate": describedSchema(integerSchema(), "probe"), "channels": describedSchema(integerSchema(), "probe"),
@@ -1172,6 +1182,7 @@ var resultSchemas = map[string]any{
 	}),
 	"subtitle_gen": objectSchema([]string{"format", "cue_count", "output"}, map[string]any{
 		"format": enumSchema("srt", "vtt", "json"), "cue_count": integerSchema(), "output": stringSchema(),
+		"cues_output": describedSchema(stringSchema(), "beats: the cues.json written"), "audio_cue_count": describedSchema(integerSchema(), "beats: cues written"),
 	}),
 	"ffmpeg_caption_burn": objectSchema([]string{"method", "output", "caption_count", "word_count"}, map[string]any{
 		"method": map[string]any{"const": "ffmpeg"}, "output": stringSchema(),
@@ -1333,6 +1344,7 @@ func explainerCutSchema(start, end string) map[string]any {
 			start:    map[string]any{"type": "number", "minimum": 0},
 			end:      map[string]any{"type": "number", "exclusiveMinimum": 0},
 			"lines":  map[string]any{"type": "array", "minItems": 1, "items": stringSchema(), "description": "narration line ids this scene covers"},
+			"cue":    map[string]any{"type": "string", "description": "audio-marker cue id: the cut starts and ends at the cue's times, scaled by pace, falling back to in/out seconds"},
 			"source": stringSchema(), "media_kind": map[string]any{"enum": []string{"image", "video"}},
 			"animation":           map[string]any{"enum": []string{"zoom-in", "zoom-out", "pan-left", "pan-right", "ken-burns", "ken-burns-slow-zoom", "parallax", "static", "none", "drift-up", "drift-down"}},
 			"transition":          map[string]any{"enum": []string{"cut", "fade", "slide", "wipe", "flip", "clock-wipe", "iris"}},
