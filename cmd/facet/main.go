@@ -89,12 +89,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "doctor":
 		fs := flag.NewFlagSet("doctor", flag.ExitOnError)
 		fs.SetOutput(stderr)
+		checkEdgeTTS := fs.Bool("check-edge-tts", false, "verify the Edge TTS service WebSocket handshake")
 		_ = fs.Parse(args[1:])
 		if fs.NArg() != 0 {
 			fmt.Fprintln(stderr, "Doctor error: unexpected arguments")
 			return 1
 		}
-		if _, err := doctor.Run(stdout); err != nil {
+		if _, err := doctor.RunWithEdgeTTSProbe(stdout, *checkEdgeTTS); err != nil {
 			fmt.Fprintf(stderr, "Doctor error: %v\n", err)
 			return 1
 		}

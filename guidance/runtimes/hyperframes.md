@@ -22,7 +22,7 @@ One workspace per project, inside the project (for example `projects/<name>/hype
 3. **Write the composition** by hand (`guidance/vendor/hyperframes-core/SKILL.md`). Copy the media it uses into the workspace's assets folder and reference it by relative path.
 4. **`add_block`** with `block_name` installs a registry block (`guidance/vendor/hyperframes-registry/SKILL.md`). A block is an ingredient, never a whole scene.
 5. **`lint`, `validate`, `inspect`** (or `check`) until clean.
-6. **Render:** `video_compose` with `render_runtime: "hyperframes"` and the workspace (`describe` names the field), or `hyperframes_compose` with `operation: "render_existing"`, `workspace_path` and `output_path`.
+6. **Render:** `hyperframes_compose` with `operation: "render_existing"`, `workspace_path` and `output_path`. `video_compose` does not render HyperFrames: it refuses `render_runtime: "hyperframes"` and says to call `hyperframes_compose` directly.
 
 The vendor guides write commands as `npx hyperframes …`. In Facet, use the operations below: they run the HyperFrames version installed with Facet, not whatever npx would fetch. Don't run `hyperframes init`, which builds a project of its own; and use Facet's voice and caption tools rather than the CLI's own speech, transcription and background-removal commands.
 
@@ -60,7 +60,7 @@ HyperFrames embeds a fixed set of families offline, Inter, Playfair Display and 
 - **Style:** carry the style into CSS custom properties on the root: colours from `visual_language`, fonts from `typography`, easing and durations from `motion`. The style file stays the reference; if the workspace drifts from it, the style wins.
 - **Sound:** narration and music go in the root as audio elements with their own start, duration and volume; music low, lower still under the narration. Or mix first with `audio_mix` (narration, music lowered under it, effect cues, `loudness_target`) and place the one mixed track.
 - **Captions:** word spans built from the `words` file `subtitle_gen` writes, a registry captions block, or burned afterwards with `ffmpeg_caption_burn` (`guidance/craft/captions.md`; caption craft for HyperFrames in `guidance/vendor/hyperframes-media/SKILL.md`).
-- **After the render:** through `video_compose`, loudness is normalised like any other render; then `output_review`.
+- **After the render:** `hyperframes_compose` does not normalise loudness the way `video_compose` does, so mix narration and music to the target first with `audio_mix` (`loudness_target`); then `output_review`.
 
 ## Vendor knowledge
 

@@ -10,7 +10,7 @@
         "source": "git-subdir",
         "url": "https://github.com/kayiik/facet.git",
         "path": "plugins/codex",
-        "ref": "v0.0.1"
+        "ref": "v0.0.3"
       },
       "policy": {
         "installation": "AVAILABLE",
