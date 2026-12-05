@@ -60,7 +60,13 @@ func componentsCLI(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(stdout, "\nInstall what is missing with: facet install %s\n(or facet setup, which asks about each)\n", strings.Join(Minimal(missing), " "))
+		// Name every missing component. The short form (Minimal) dropped
+		// ffmpeg and browser because other components need them, so a reader
+		// of the hint could not tell they were missing too — and both are
+		// required to render (v0.0.3-uat caveat 4). Installing the named
+		// ones would still pull their needs in, but the hint must say what
+		// is missing.
+		fmt.Fprintf(stdout, "\nInstall what is missing with: facet install %s\n(or run facet setup, which asks about each, or facet install defaults)\n", strings.Join(missing, " "))
 	}
 	return 0
 }

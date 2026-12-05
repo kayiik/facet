@@ -1,6 +1,6 @@
 # App browser smoke
 
-Six short checks at the browser and public HTTP boundary:
+Ten short checks at the browser and public HTTP boundary:
 
 - Projects work without a model and survive a reload.
 - Model setup enables conversation; the key stays out of the window and state API.
@@ -8,6 +8,10 @@ Six short checks at the browser and public HTTP boundary:
 - A paid-tool prompt survives reload; Deny makes no provider call.
 - Approve submits once; replaying the approval is refused.
 - Stop cancels a partial streamed reply at the upstream connection; the next turn works.
+- Opening a missing folder says plainly that it does not exist, with no developer prefix.
+- Opening the App address without its token explains how to recover instead of hanging on reconnecting.
+- Starting a new conversation clears the old one, and the next message still works.
+- Readiness names every missing rendering component (including the browser) and points at `facet setup` / `facet install defaults`.
 
 The suite runs the real `facet-app`, `facet`, Compa kernel, hook and policy.
 Only the external OpenAI-compatible model and image-provider HTTP endpoints

@@ -66,8 +66,8 @@ func TestHyperFramesResolvesThePinnedEntry(t *testing.T) {
 	}
 }
 
-// The listing declares what a run needs: node, the pinned CLI and ffmpeg —
-// and no longer npx.
+// The listing declares what a run needs: node, the pinned CLI, ffmpeg and
+// the browser it draws frames with — and no longer npx.
 func TestHyperFramesDeclaresItsRuntime(t *testing.T) {
 	fakeRuntime(t)
 	t.Setenv(hyperframesEnv, "")
@@ -80,7 +80,7 @@ func TestHyperFramesDeclaresItsRuntime(t *testing.T) {
 			t.Fatalf("an absent pinned CLI is reported as %#v", m)
 		}
 	}
-	if strings.Join(names, ",") != "node,hyperframes,ffmpeg" {
+	if strings.Join(names, ",") != "node,hyperframes,ffmpeg,browser" {
 		t.Fatalf("hyperframes_compose declares %v", names)
 	}
 	if summary("hyperframes_compose")["configured"] != false {
