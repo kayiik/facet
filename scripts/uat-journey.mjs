@@ -378,7 +378,7 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     save('hyperframes-render.log', rendered.log);
     assert.equal(rendered.status, 0, `hyperframes_compose render exited ${rendered.status ?? rendered.signal}`);
     assert.equal(rendered.envelope?.ok, true, 'hyperframes_compose render did not succeed');
-    const facts = inspectMedia(output, { minDuration: 0.8, maxDuration: 1.5 });
+    const facts = inspectMedia(output, { minDuration: 0.8, maxDuration: 1.5, audio: false });
     const video = facts.streams.find(stream => stream.codec_type === 'video');
     assert.equal(video.width, 640);
     assert.equal(video.height, 360);
