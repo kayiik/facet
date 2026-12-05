@@ -46,6 +46,7 @@ For hero work, write the composition for this piece; the method is in `guidance/
 
    `describe` with `video_compose` gives the exact `bespoke` fields.
 3. Captions: draw them from the `words` file `subtitle_gen` writes, or burn them afterwards with `ffmpeg_caption_burn`.
+4. Choreography: when annotations and camera moves must stay attached to narration words across re-timing, drive the scene from a choreography plan (`guidance/craft/choreography.md`).
 
 Engine mechanics that bite:
 

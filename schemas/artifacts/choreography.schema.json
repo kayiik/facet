@@ -1,0 +1,141 @@
+{
+  "$id": "https://kayiik.github.io/facet/schemas/artifacts/choreography.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Narration-driven editorial choreography plan. Semantic beats pin targets to narration cues; camera moves frame targets; annotations anchor arrows, brackets and highlights to beats; caption, chapter and presenter overlays are independent lanes. Every time is derived from a cue, so re-timing the narration moves the visuals with it. Consumed by the composer's choreography helpers (remotion-composer/src/lib/choreography.ts) and checked for legibility, collisions, framing, continuity and deterministic seeking before a render.",
+  "properties": {
+    "board_color": {
+      "description": "The surface annotations and transparent overlays sit on, as a CSS colour. Used by the legibility check.",
+      "type": "string"
+    },
+    "height": {
+      "description": "Composition height in pixels; target and overlay coordinates use the same space.",
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "width": {
+      "description": "Composition width in pixels; target and overlay coordinates use the same space.",
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "targets": {
+      "description": "Named rectangles in composition space: paragraphs, table cells, terminal lines, nodes.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "height": { "exclusiveMinimum": 0, "type": "number" },
+          "id": { "minLength": 1, "type": "string" },
+          "width": { "exclusiveMinimum": 0, "type": "number" },
+          "x": { "type": "number" },
+          "y": { "type": "number" }
+        },
+        "required": ["id", "x", "y", "width", "height"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "beats": {
+      "description": "Semantic narration beats, in order. Each names a target and either a cue id or a phrase matched against a cue's anchor word, plus an animation and an optional hold.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "animation": {
+            "description": "How the beat is drawn: focus, highlight, underline, bracket, arrow, pulse or dim.",
+            "enum": ["focus", "highlight", "underline", "bracket", "arrow", "pulse", "dim"],
+            "type": "string"
+          },
+          "cue": {
+            "description": "A cue id. Wins over phrase.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "hold_seconds": {
+            "description": "Keep the beat on screen this long after its anchor word ends.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": { "minLength": 1, "type": "string" },
+          "phrase": {
+            "description": "A word or phrase matched against a cue's anchor_word, ignoring case and punctuation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": { "minLength": 1, "type": "string" }
+        },
+        "required": ["id", "target"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "annotations": {
+      "description": "Marks attached to a beat, and through it to the beat's target. They carry no coordinates: geometry follows the target through every camera move.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": { "minLength": 1, "type": "string" },
+          "color": { "type": "string" },
+          "id": { "minLength": 1, "type": "string" },
+          "kind": { "enum": ["arrow", "bracket", "highlight", "underline"], "type": "string" },
+          "label": { "type": "string" },
+          "side": { "enum": ["left", "right", "top", "bottom"], "type": "string" }
+        },
+        "required": ["id", "beat", "kind"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "overlays": {
+      "description": "Independent overlay lanes. Each lane keeps its own rectangle; a caption appearing never moves the chapter or presenter.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "background": { "type": "string" },
+          "color": { "type": "string" },
+          "font_size_px": { "exclusiveMinimum": 0, "type": "number" },
+          "kind": { "enum": ["caption", "chapter", "presenter"], "type": "string" },
+          "rect": {
+            "additionalProperties": false,
+            "properties": {
+              "height": { "exclusiveMinimum": 0, "type": "number" },
+              "width": { "exclusiveMinimum": 0, "type": "number" },
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            },
+            "required": ["x", "y", "width", "height"],
+            "type": "object"
+          },
+          "text": { "type": "string" }
+        },
+        "required": ["kind", "rect"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "camera": {
+      "description": "Camera moves. Each frames one target, starting at its cue (or start_sec), easing in over duration_seconds, then holding until the next move.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "cue": { "minLength": 1, "type": "string" },
+          "duration_seconds": { "exclusiveMinimum": 0, "type": "number" },
+          "id": { "minLength": 1, "type": "string" },
+          "phrase": { "minLength": 1, "type": "string" },
+          "start_sec": { "minimum": 0, "type": "number" },
+          "target": { "minLength": 1, "type": "string" },
+          "zoom": { "exclusiveMinimum": 0, "type": "number" }
+        },
+        "required": ["id", "target"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": "1.0",
+      "description": "Record format version.",
+      "type": "string"
+    }
+  },
+  "required": ["version", "width", "height", "targets", "beats"],
+  "title": "Facet narration-driven choreography",
+  "type": "object"
+}
