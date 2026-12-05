@@ -39,11 +39,18 @@ func TestValidateCanvasManifest(t *testing.T) {
 }
 
 func TestCanvasSeededRNG(t *testing.T) {
+	if got := CanvasHashSeed("demo", 12); got != 3572042439 {
+		t.Fatalf("CanvasHashSeed(%q, 12) = %d, want 3572042439 (FNV-1a parity with Node/browser)", "demo", got)
+	}
 	r1 := NewCanvasSeededRNG("demo", 12)
 	r2 := NewCanvasSeededRNG("demo", 12)
 	r3 := NewCanvasSeededRNG("demo", 13)
+	wantGolden := []float64{0.12095704255625606, 0.3890987716149539, 0.22692494234070182}
 	for i := 0; i < 16; i++ {
 		v1, v2, v3 := r1(), r2(), r3()
+		if i < len(wantGolden) && v1 != wantGolden[i] {
+			t.Fatalf("golden parity mismatch at step %d: got %.17g, want %.17g", i, v1, wantGolden[i])
+		}
 		if v1 != v2 {
 			t.Fatalf("seeded RNG diverged at step %d: %v != %v", i, v1, v2)
 		}

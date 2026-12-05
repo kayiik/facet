@@ -2,8 +2,6 @@ package toolbox
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,11 +73,24 @@ func ResolveCanvasSlice(totalFrames int, fromFrame, toFrame *int) (int, int, err
 	return start, end, nil
 }
 
+// CanvasHashSeed computes the 32-bit FNV-1a seed hash for (seed, frame),
+// matching both Node's hashSeed and the Chromium harness's hashSeed32 in
+// scripts/canvas-runner.mjs.
+func CanvasHashSeed(seed string, frame int) uint32 {
+	s := seed + ":" + strconv.Itoa(frame)
+	var h uint32 = 2166136261
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= 16777619
+	}
+	return h
+}
+
 // NewCanvasSeededRNG returns a deterministic Mulberry32 PRNG in [0, 1) seeded
-// from (seed, frame) via SHA-256, matching scripts/canvas-runner.mjs.
+// from (seed, frame) via 32-bit FNV-1a, matching scripts/canvas-runner.mjs and
+// the Chromium render harness.
 func NewCanvasSeededRNG(seed string, frame int) func() float64 {
-	sum := sha256.Sum256([]byte(seed + ":" + strconv.Itoa(frame)))
-	state := binary.LittleEndian.Uint32(sum[:4])
+	state := CanvasHashSeed(seed, frame)
 	return func() float64 {
 		state += 0x6d2b79f5
 		t := state

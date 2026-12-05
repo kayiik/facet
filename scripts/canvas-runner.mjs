@@ -56,11 +56,26 @@ export function validateManifest(meta) {
 }
 
 export function hashSeed(seed, frame = 0) {
-  const h = crypto.createHash("sha256");
-  h.update(String(seed ?? 0));
-  h.update(":");
-  h.update(String(frame));
-  return h.digest().readUInt32LE(0);
+  const str = String(seed ?? 0) + ":" + String(frame);
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function resolveEntryPath(recipeDir, entryRel = "recipe.mjs") {
+  const rootAbs = path.resolve(recipeDir);
+  if (typeof entryRel !== "string" || entryRel.trim() === "") {
+    throw new Error("recipe entry path must be a non-empty relative path");
+  }
+  const entryAbs = path.resolve(rootAbs, entryRel);
+  if (entryAbs === rootAbs || !entryAbs.startsWith(rootAbs + path.sep)) {
+    throw new Error(`recipe entry escapes recipe_dir: ${entryRel}`);
+  }
+  const relPosix = path.relative(rootAbs, entryAbs).split(path.sep).join("/");
+  return { rootAbs, entryAbs, relPosix };
 }
 
 /**
@@ -500,8 +515,8 @@ function buildStoppedClockPreload() {
 }
 
 function startRecipeServer(recipeDir, entryRelPath) {
-  const rootAbs = path.resolve(recipeDir);
-  const entryUrl = "/" + entryRelPath.split(path.sep).join("/");
+  const { rootAbs, relPosix } = resolveEntryPath(recipeDir, entryRelPath);
+  const entryUrl = "/" + relPosix;
   const harnessHTML = buildHarnessHTML(entryUrl);
 
   return new Promise((resolve, reject) => {
@@ -647,7 +662,9 @@ async function captureFramesPass({
   browserPath,
   origin,
   frames,
+  selectFrames,
   config,
+  onReady,
   onFrameBuffer,
 }) {
   const chrome = launchChromium(browserPath);
@@ -708,9 +725,17 @@ async function captureFramesPass({
     }
     await loaded;
 
-    // Wait briefly for module script to register __facetReady.
+    // Wait briefly for module script to register __facetReady (or fail early on top-level violation).
     let ready = false;
     for (let i = 0; i < 100; i++) {
+      if (networkViolations.length > 0) {
+        throw new Error(
+          `External network request blocked during load: ${networkViolations.join(", ")}`
+        );
+      }
+      if (consoleErrors.length > 0) {
+        throw new Error(`Recipe load error: ${consoleErrors[0]}`);
+      }
       ready = await evalChecked(cdp, "Boolean(window.__facetReady)");
       if (ready) break;
       await new Promise((r) => setTimeout(r, 25));
@@ -718,6 +743,16 @@ async function captureFramesPass({
     if (!ready) {
       const href = await evalChecked(cdp, "location.href");
       throw new Error(`Harness did not initialize (href=${href}, consoleErrors=${JSON.stringify(consoleErrors)}, networkViolations=${JSON.stringify(networkViolations)})`);
+    }
+
+    if (networkViolations.length > 0) {
+      throw new Error(
+        `External network request blocked during load: ${networkViolations.join(", ")}`
+      );
+    }
+    const initViolations = await evalChecked(cdp, "window.__facetViolations || []");
+    if (Array.isArray(initViolations) && initViolations.length > 0) {
+      throw new Error(initViolations[0]);
     }
 
     const meta = await evalChecked(
@@ -733,8 +768,13 @@ async function captureFramesPass({
       mobile: false,
     });
 
+    const targetFrames = selectFrames ? selectFrames(validated) : frames;
+    if (onReady) {
+      await onReady(validated, targetFrames);
+    }
+
     const hashes = [];
-    for (const frame of frames) {
+    for (const frame of targetFrames) {
       await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
         throw new Error(
@@ -832,55 +872,45 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath }) {
 // High-level runner orchestration
 // ---------------------------------------------------------------------------
 
-async function loadMetaLocally(entryAbsPath) {
-  const mod = await import(pathToFileURL(entryAbsPath).href);
-  if (!mod || typeof mod.renderFrame !== "function") {
-    throw new Error("recipe must export renderFrame(ctx, frameOpts)");
-  }
-  return validateManifest(mod.meta);
-}
-
 export async function runCanvasComposition(opts) {
-  const recipeDir = path.resolve(opts.recipeDir);
-  const entryRel = opts.entry || "recipe.mjs";
-  const entryAbs = path.resolve(recipeDir, entryRel);
+  const { rootAbs: recipeDir, entryAbs, relPosix } = resolveEntryPath(
+    opts.recipeDir,
+    opts.entry || "recipe.mjs"
+  );
   if (!fs.existsSync(entryAbs)) {
     throw new Error(`recipe entry not found: ${entryAbs}`);
   }
 
-  const baseMeta = await loadMetaLocally(entryAbs);
-  const effectiveMeta = validateManifest({
-    ...baseMeta,
-    width: opts.width ?? baseMeta.width,
-    height: opts.height ?? baseMeta.height,
-    fps: opts.fps ?? baseMeta.fps,
-    duration: opts.duration ?? baseMeta.duration,
-    seed: opts.seed !== undefined ? opts.seed : baseMeta.seed,
-  });
-
-  const slice = resolveSliceBounds(effectiveMeta.totalFrames, opts.fromFrame, opts.toFrame);
   const config = {
-    width: effectiveMeta.width,
-    height: effectiveMeta.height,
-    fps: effectiveMeta.fps,
-    duration: effectiveMeta.duration,
-    seed: effectiveMeta.seed,
+    width: opts.width,
+    height: opts.height,
+    fps: opts.fps,
+    duration: opts.duration,
+    seed: opts.seed,
     props: opts.props || {},
     cues: opts.cues || [],
   };
 
-  const { server, origin } = await startRecipeServer(recipeDir, entryRel);
+  const { server, origin } = await startRecipeServer(recipeDir, relPosix);
   try {
     let determinismResult = null;
+    let effectiveMeta = null;
+    let slice = null;
+
     if (opts.determinismCheck || opts.validateOnly) {
-      const checkFrames = Array.from(
-        new Set([slice.fromFrame, Math.floor((slice.fromFrame + slice.toFrame) / 2)])
-      );
+      let checkFrames = null;
       const pass1 = await captureFramesPass({
         browserPath: opts.browserPath,
         origin,
-        frames: checkFrames,
         config,
+        selectFrames: (meta) => {
+          effectiveMeta = meta;
+          slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
+          checkFrames = Array.from(
+            new Set([slice.fromFrame, Math.floor((slice.fromFrame + slice.toFrame) / 2)])
+          );
+          return checkFrames;
+        },
       });
       const pass2 = await captureFramesPass({
         browserPath: opts.browserPath,
@@ -924,27 +954,33 @@ export async function runCanvasComposition(opts) {
       }
     }
 
-    const frames = [];
-    for (let f = slice.fromFrame; f <= slice.toFrame; f++) frames.push(f);
-
-    const enc = startFFmpegEncoder({
-      ffmpegPath: opts.ffmpegPath || "ffmpeg",
-      fps: effectiveMeta.fps,
-      outputPath: opts.outputPath,
-      audioPath: opts.audioPath || "",
-    });
+    let enc = null;
     let pass;
     try {
       pass = await captureFramesPass({
         browserPath: opts.browserPath,
         origin,
-        frames,
         config,
+        selectFrames: (meta) => {
+          effectiveMeta = meta;
+          slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
+          const frames = [];
+          for (let f = slice.fromFrame; f <= slice.toFrame; f++) frames.push(f);
+          return frames;
+        },
+        onReady: (meta) => {
+          enc = startFFmpegEncoder({
+            ffmpegPath: opts.ffmpegPath || "ffmpeg",
+            fps: meta.fps,
+            outputPath: opts.outputPath,
+            audioPath: opts.audioPath || "",
+          });
+        },
         onFrameBuffer: (buf) => enc.writeFrame(buf),
       });
       await enc.finish();
     } catch (err) {
-      enc.kill();
+      if (enc) enc.kill();
       throw err;
     }
 

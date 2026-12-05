@@ -10,6 +10,7 @@ import {
   createSeededRng,
   hashSeed,
   resolveSliceBounds,
+  resolveEntryPath,
   runCanvasComposition,
 } from "./canvas-runner.mjs";
 
@@ -174,6 +175,93 @@ test("negative control: recipe attempting external network request fails validat
       }
       assert.match(msg, /External network request blocked/);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hashSeed and createSeededRng match Go/browser FNV-1a Mulberry32 golden vector", () => {
+  const h = hashSeed("demo", 12);
+  assert.equal(h, 3572042439);
+  const rng = createSeededRng(h);
+  assert.deepEqual([rng(), rng(), rng()], [
+    0.12095704255625606,
+    0.3890987716149539,
+    0.22692494234070182,
+  ]);
+});
+
+test("resolveEntryPath confines entry to recipeDir and normalizes separators", () => {
+  const base = path.resolve(os.tmpdir(), "facet-entry-test");
+  const norm = resolveEntryPath(base, "./sub/recipe.mjs");
+  assert.equal(norm.relPosix, "sub/recipe.mjs");
+  assert.equal(norm.entryAbs, path.join(base, "sub", "recipe.mjs"));
+
+  assert.throws(() => resolveEntryPath(base, "../../outside.mjs"), /escapes recipe_dir/);
+  assert.throws(() => resolveEntryPath(base, path.resolve(base, "..", "other.mjs")), /escapes recipe_dir/);
+  assert.throws(() => resolveEntryPath(base, "."), /escapes recipe_dir/);
+  assert.throws(() => resolveEntryPath(base, ""), /non-empty/);
+});
+
+test("top-level browser globals work without Node import and top-level violations are blocked", { skip: !browserPath }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-toplevel-"));
+  try {
+    // 1. Recipe touching window.document at top level in a plain .js file (no Node import possible).
+    fs.writeFileSync(
+      path.join(dir, "browser_only.js"),
+      `const docTitle = window.document.title;
+       export const meta = { width: 160, height: 90, fps: 10, duration: 0.2, name: docTitle };
+       export function renderFrame(ctx, { width, height }) {
+         ctx.fillStyle = "#224466";
+         ctx.fillRect(0, 0, width, height);
+       }
+`,
+      "utf8"
+    );
+    try {
+      const res = await runCanvasComposition({
+        recipeDir: dir,
+        entry: "./browser_only.js",
+        browserPath,
+        validateOnly: true,
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.determinism_check.passed, true);
+    } catch (err) {
+      if (String(err?.message || "").includes("ERR_BLOCKED_BY_ADMINISTRATOR")) {
+        t.skip("Chromium enterprise policy blocks loopback navigation in this environment");
+        return;
+      }
+      throw err;
+    }
+
+    // 2. Top-level Math.random() must fail inside Chromium sandbox.
+    fs.writeFileSync(
+      path.join(dir, "top_rand.mjs"),
+      `const bad = Math.random();
+       export const meta = { width: 160, height: 90, fps: 10, duration: 0.2 };
+       export function renderFrame(ctx) { ctx.fillRect(bad * 10, 0, 10, 10); }
+`,
+      "utf8"
+    );
+    await assert.rejects(
+      () => runCanvasComposition({ recipeDir: dir, entry: "top_rand.mjs", browserPath, validateOnly: true }),
+      /Math\.random\(\) is forbidden/
+    );
+
+    // 3. Top-level external fetch() must fail inside Chromium sandbox.
+    fs.writeFileSync(
+      path.join(dir, "top_net.mjs"),
+      `fetch("https://example.com/top.json").catch(() => {});
+       export const meta = { width: 160, height: 90, fps: 10, duration: 0.2 };
+       export function renderFrame(ctx) { ctx.fillRect(0, 0, 10, 10); }
+`,
+      "utf8"
+    );
+    await assert.rejects(
+      () => runCanvasComposition({ recipeDir: dir, entry: "top_net.mjs", browserPath, validateOnly: true }),
+      /External network request blocked/
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
