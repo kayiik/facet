@@ -1070,7 +1070,7 @@ $("pin-form").addEventListener("submit", async (e) => {
   $("pin-status").textContent = "Saving…";
   $("pin-save").disabled = true;
   try {
-    const body = { ...room.pending, ref: roomRef(), note, crop: captureCrop(room.pending) };
+    const body = { ...room.pending, ref: roomRef(), note, crop: captureCrop(room.pending), session };
     const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/pins", body);
     $("pin-status").textContent = data.sent_to_kernel
       ? "Pin saved and sent to the agent."
@@ -1177,6 +1177,12 @@ function setCompareMode(mode) {
   const newB = mode === "side" ? $("take-b-video") : $("wipe-b-video");
   if (isFinite(oldA.currentTime)) newA.currentTime = oldA.currentTime;
   if (isFinite(oldB.currentTime)) newB.currentTime = oldB.currentTime;
+  // Only the visible pair ever plays: pause the pair the switch just hid,
+  // so its audio does not double the visible pair's.
+  const hiddenA = mode === "side" ? $("wipe-a-video") : $("take-a-video");
+  const hiddenB = mode === "side" ? $("wipe-b-video") : $("take-b-video");
+  hiddenA.pause();
+  hiddenB.pause();
 }
 $("compare-mode-side").addEventListener("click", () => setCompareMode("side"));
 $("compare-mode-wipe").addEventListener("click", () => setCompareMode("wipe"));
@@ -1185,7 +1191,11 @@ $("wipe-slider").addEventListener("input", (e) => {
 });
 
 $("compare-play").addEventListener("click", () => {
-  for (const video of takeVideos()) video.play().catch(() => {});
+  // Play only the visible pair: the hidden pair's audio would double it.
+  const active = room.compareMode === "wipe"
+    ? [$("wipe-a-video"), $("wipe-b-video")]
+    : [$("take-a-video"), $("take-b-video")];
+  for (const video of active) video.play().catch(() => {});
 });
 $("compare-pause").addEventListener("click", () => {
   for (const video of takeVideos()) video.pause();

@@ -775,6 +775,22 @@ func TestSaveKnobsValidatesAgainstTheSchema(t *testing.T) {
 	}
 }
 
+func TestSaveKnobsRejectsInvalidPaletteAgainstDefaultSchema(t *testing.T) {
+	// No recipe schema in the project, so the default schema applies: its
+	// palette enum is warm/cool/neutral/mono, and anything else is refused.
+	project := t.TempDir()
+	if _, err := SaveKnobs(project, map[string]any{"palette": "neon"}); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("SaveKnobs with palette %q against the default schema = %v, want ErrInvalidRequest", "neon", err)
+	}
+	merged, err := SaveKnobs(project, map[string]any{"palette": "mono"})
+	if err != nil {
+		t.Fatalf("SaveKnobs with palette %q against the default schema: %v", "mono", err)
+	}
+	if merged["palette"] != "mono" {
+		t.Fatalf("saved knobs = %v", merged)
+	}
+}
+
 func TestPreviewSliceRunsVideoTrimmer(t *testing.T) {
 	project := t.TempDir()
 	render := filepath.Join(project, "renders", "final.mp4")

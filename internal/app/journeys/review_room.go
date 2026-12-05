@@ -466,7 +466,7 @@ func DefaultPropsSchema() map[string]any {
 				"description": "Playback pace multiplier for the recipe's timing.",
 			},
 			"palette": map[string]any{
-				"type": "string", "title": "Palette", "enum": []string{"warm", "cool", "neutral", "mono"}, "default": "warm",
+				"type": "string", "title": "Palette", "enum": []any{"warm", "cool", "neutral", "mono"}, "default": "warm",
 				"description": "Colour palette for the recipe's scenes.",
 			},
 			"camera_zoom": map[string]any{
@@ -535,6 +535,24 @@ func ValidateKnobValues(schema map[string]any, values map[string]any) (map[strin
 	return cleaned, nil
 }
 
+// enumOptions reads a schema's enum as []any, whether it arrived as JSON
+// ([]any) or was built in Go ([]string), so a default-schema enum is
+// enforced the same way as a recipe file's.
+func enumOptions(spec map[string]any) ([]any, bool) {
+	switch enum := spec["enum"].(type) {
+	case []any:
+		return enum, true
+	case []string:
+		options := make([]any, len(enum))
+		for i, option := range enum {
+			options[i] = option
+		}
+		return options, true
+	default:
+		return nil, false
+	}
+}
+
 func checkKnobValue(key string, spec map[string]any, value any) (any, error) {
 	kind, _ := spec["type"].(string)
 	switch kind {
@@ -557,7 +575,7 @@ func checkKnobValue(key string, spec map[string]any, value any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: knob %q must be text", ErrInvalidRequest, key)
 		}
-		if enum, ok := spec["enum"].([]any); ok {
+		if enum, ok := enumOptions(spec); ok {
 			allowed := false
 			for _, option := range enum {
 				if option == text {
@@ -576,7 +594,7 @@ func checkKnobValue(key string, spec map[string]any, value any) (any, error) {
 	default:
 		return nil, fmt.Errorf("%w: knob %q has a type the drawer cannot draw", ErrInvalidRequest, key)
 	}
-	if enum, ok := spec["enum"].([]any); ok && kind != "string" {
+	if enum, ok := enumOptions(spec); ok && kind != "string" {
 		allowed := false
 		for _, option := range enum {
 			if option == value {

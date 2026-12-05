@@ -445,6 +445,21 @@ func (s *Server) mediaFile(ref string) (journeys.Media, journeys.Location, error
 	return m, journeys.Location{Slug: parts[1], Dir: m.Project, Ref: parts[0] + "/" + parts[1]}, nil
 }
 
+// checkRefProject verifies the media reference a request names belongs to
+// the project the URL names, so a pin or slice cannot be made on another
+// project's media through this project's route. A mismatch is a bad
+// request, like the other /api/projects/{slug}/... handlers report.
+func (s *Server) checkRefProject(r *http.Request, loc journeys.Location) error {
+	expected, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	if loc.Dir != expected.Dir {
+		return fmt.Errorf("%w: the media reference is not in project %q", journeys.ErrInvalidRequest, r.PathValue("slug"))
+	}
+	return nil
+}
+
 // probe inspects a video, audio or image file with media_probe.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
@@ -624,6 +639,9 @@ func (s *Server) createPin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := s.checkRefProject(r, loc); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(m.ContentType, "video/") {
 		return fmt.Errorf("%w: pins are made on a video frame", journeys.ErrUnsupportedMedia)
 	}
@@ -747,6 +765,9 @@ func (s *Server) previewSlice(w http.ResponseWriter, r *http.Request) error {
 	}
 	m, loc, err := s.mediaFile(req.Ref)
 	if err != nil {
+		return err
+	}
+	if err := s.checkRefProject(r, loc); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(m.ContentType, "video/") {

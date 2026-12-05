@@ -164,11 +164,18 @@ test("A/B takes compare across modes and the winner survives a reload", async ({
     .toMatch(/^inset\(0(px)? 0(px)? 0(px)? 30%\)$/);
 
   await page.getByRole("button", { name: "Play both", exact: true }).click();
+  // Split wipe is the visible pair, so it plays; the hidden side-by-side
+  // pair stays paused, or its audio would double the wipe pair's.
   await page.waitForFunction(() => {
-    const a = document.querySelector("#take-a-video");
-    const b = document.querySelector("#take-b-video");
+    const a = document.querySelector("#wipe-a-video");
+    const b = document.querySelector("#wipe-b-video");
     return a && b && !a.paused && !b.paused;
   }, { timeout: 15_000 });
+  expect(await page.evaluate(() => {
+    const a = document.querySelector("#take-a-video");
+    const b = document.querySelector("#take-b-video");
+    return a.paused && b.paused;
+  })).toBe(true);
   await page.getByRole("button", { name: "Pause both", exact: true }).click();
 
   await page.locator("#room-takes-list li", { hasText: "take-002" }).getByRole("button", { name: "Choose winner" }).click();
