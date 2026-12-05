@@ -16,6 +16,16 @@ assert.equal(lock.version, manifest.version);
 assert.equal(lock.packages[''].version, manifest.version);
 assert.deepEqual(lock.packages[''].bin, manifest.bin);
 assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
+
+// The plugin marketplace is versioned from package.json, never pinned by
+// hand: its version and its git ref follow the release (synced by
+// scripts/sync-marketplace.py, which build-release.py runs before packaging).
+const marketplace = read('.claude-plugin/marketplace.json');
+assert.equal(marketplace.metadata.version, manifest.version, 'marketplace metadata version follows package.json');
+for (const plugin of marketplace.plugins) {
+  assert.equal(plugin.version, manifest.version, 'marketplace plugin version follows package.json');
+  assert.equal(plugin.source.ref, `v${manifest.version}`, 'marketplace plugin ref names the release tag');
+}
 assert.deepEqual(manifest.bin, { facet: 'bin/facet-cli.js' }, 'npm exposes only the facet launcher');
 
 // Release builds stamp the version with -ldflags "-X main.Version=..."; source
