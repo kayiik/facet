@@ -12,21 +12,25 @@ import (
 )
 
 type hyperframesRequest struct {
-	Operation      string         `json:"operation"`
-	WorkspacePath  string         `json:"workspace_path,omitempty"`
-	OutputPath     string         `json:"output_path,omitempty"`
-	BlockName      string         `json:"block_name,omitempty"`
-	EditDecisions  map[string]any `json:"edit_decisions,omitempty"`
-	AssetManifest  map[string]any `json:"asset_manifest,omitempty"`
-	Playbook       map[string]any `json:"playbook,omitempty"`
-	Profile        string         `json:"profile,omitempty"`
-	Quality        string         `json:"quality,omitempty"`
-	FPS            int            `json:"fps,omitempty"`
-	Strict         bool           `json:"strict,omitempty"`
-	SkipContrast   bool           `json:"skip_contrast,omitempty"`
-	StrictCheck    bool           `json:"strict_check,omitempty"`
-	Snapshots      bool           `json:"snapshots,omitempty"`
-	TimeoutSeconds int            `json:"timeout_seconds,omitempty"`
+	Operation     string         `json:"operation"`
+	WorkspacePath string         `json:"workspace_path,omitempty"`
+	OutputPath    string         `json:"output_path,omitempty"`
+	BlockName     string         `json:"block_name,omitempty"`
+	EditDecisions map[string]any `json:"edit_decisions,omitempty"`
+	AssetManifest map[string]any `json:"asset_manifest,omitempty"`
+	Playbook      map[string]any `json:"playbook,omitempty"`
+	Profile       string         `json:"profile,omitempty"`
+	Quality       string         `json:"quality,omitempty"`
+	FPS           int            `json:"fps,omitempty"`
+	Strict        bool           `json:"strict,omitempty"`
+	SkipContrast  bool           `json:"skip_contrast,omitempty"`
+	StrictCheck   bool           `json:"strict_check,omitempty"`
+	Snapshots     bool           `json:"snapshots,omitempty"`
+	// CuesPath is a cues.json document to inject into the workspace; Pace is
+	// the multiplier the composition applies to cue times (default 1.0).
+	CuesPath       string  `json:"cues_path,omitempty"`
+	Pace           float64 `json:"pace,omitempty"`
+	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
 }
 
 // hyperframesEnv names an explicit HyperFrames CLI entry point
@@ -270,6 +274,32 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 			return nil, nil, failure("command_failed", "unable to create workspace directory", map[string]any{"path": dir, "error": bounded(err.Error())})
 		}
 	}
+	// Cues and pace: the workspace carries the cues.json document itself, a
+	// local props.json with the same cues as a map plus the pace scalar, and
+	// the root composition names both in data attributes so the composition
+	// can read them without guessing at paths.
+	var cues map[string]audioCue
+	pace := 1.0
+	if strings.TrimSpace(r.CuesPath) != "" {
+		var err error
+		cues, err = loadCuesFile(r.CuesPath)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if r.Pace != 0 {
+		if err := checkPace(r.Pace); err != nil {
+			return nil, nil, err
+		}
+		pace = r.Pace
+	}
+	rootAttrs := `data-composition-id="root" data-start="0" data-duration="10" data-width="1920" data-height="1080"`
+	if cues != nil {
+		rootAttrs += ` data-facet-cues="cues.json"`
+	}
+	if r.Pace != 0 {
+		rootAttrs += ` data-facet-pace="` + strconv.FormatFloat(pace, 'g', -1, 64) + `"`
+	}
 	config := map[string]any{
 		"registry": "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry",
 		"paths": map[string]string{
@@ -282,7 +312,7 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 	// The composition loads the locally installed GSAP bundle from
 	// assets/vendor/gsap.min.js so rendering works 100% offline with zero CDN
 	// requests.
-	const htmlSkeleton = `<!DOCTYPE html>
+	htmlSkeleton := `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -290,7 +320,7 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
   <script src="./assets/vendor/gsap.min.js"></script>
 </head>
 <body>
-  <div data-composition-id="root" data-start="0" data-duration="10" data-width="1920" data-height="1080">
+  <div ` + rootAttrs + `>
   </div>
 </body>
 </html>`
@@ -299,6 +329,31 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		if err := os.WriteFile(files[i], content, 0o644); err != nil {
 			return nil, nil, failure("command_failed", "unable to write workspace file", map[string]any{"path": files[i], "error": bounded(err.Error())})
 		}
+	}
+	if cues != nil {
+		cuesList := make([]audioCue, 0, len(cues))
+		for _, c := range cues {
+			cuesList = append(cuesList, c)
+		}
+		// Keep the file deterministic: sort by id, not map order.
+		sortCues(cuesList)
+		cuesPath := filepath.Join(workspace, "cues.json")
+		if err := writeCuesFile(cuesPath, cuesList); err != nil {
+			return nil, nil, failure("command_failed", "unable to write workspace cues file", map[string]any{"path": cuesPath, "error": bounded(err.Error())})
+		}
+		files = append(files, cuesPath)
+	}
+	if cues != nil || r.Pace != 0 {
+		props := map[string]any{"pace": pace}
+		if cues != nil {
+			props["cues"] = cuesPropsMap(cues)
+		}
+		propsData, _ := json.MarshalIndent(props, "", "  ")
+		propsPath := filepath.Join(workspace, "props.json")
+		if err := os.WriteFile(propsPath, append(propsData, '\n'), 0o644); err != nil {
+			return nil, nil, failure("command_failed", "unable to write workspace props file", map[string]any{"path": propsPath, "error": bounded(err.Error())})
+		}
+		files = append(files, propsPath)
 	}
 	var warnings []string
 	if gsapSrc := hyperframesGSAP(); gsapSrc != "" {

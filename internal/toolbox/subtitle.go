@@ -36,7 +36,12 @@ type subtitleGenRequest struct {
 	MaxWordsPerCue  int                 `json:"max_words_per_cue,omitempty"`
 	HighlightStyle  string              `json:"highlight_style,omitempty"`
 	Corrections     map[string]string   `json:"corrections,omitempty"`
-	TimeoutSeconds  int                 `json:"timeout_seconds,omitempty"`
+	// Beats pins visual beats to narration words: each beat's id (usually a
+	// scene_plan scene id) and the anchor word whose timing it takes.
+	// When beats are given, subtitle_gen also writes cues.json.
+	Beats          []cueBeat `json:"beats,omitempty"`
+	CuesPath       string    `json:"cues_path,omitempty"`
+	TimeoutSeconds int       `json:"timeout_seconds,omitempty"`
 }
 
 type captionBurnRequest struct {
@@ -108,11 +113,26 @@ func doSubtitleGenContext(ctx context.Context, op string, data []byte) (any, []s
 	}
 
 	if op == "estimate" {
-		return estimateResult([]string{"parse_segments", "format_cues", "write_subtitles"}), nil, nil
+		steps := []string{"parse_segments", "format_cues", "write_subtitles"}
+		if len(r.Beats) > 0 {
+			steps = append(steps, "write_cues")
+		}
+		return estimateResult(steps), nil, nil
 	}
 
 	segments := applyWordCorrections(r.Segments, r.Corrections)
 	cues := buildSubtitleCues(segments, maxWords, maxChars)
+
+	// Beats pin visual beats to the narration's words; the cues file is the
+	// contract the composers resolve cuts against.
+	var audioCues []audioCue
+	if len(r.Beats) > 0 {
+		var err error
+		audioCues, err = buildAudioCues(segments, r.Beats)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 
 	var content string
 	ext := "." + fmtType
@@ -138,11 +158,26 @@ func doSubtitleGenContext(ctx context.Context, op string, data []byte) (any, []s
 		return nil, nil, failure("command_failed", "unable to write subtitle file", nil)
 	}
 
-	return map[string]any{
+	result := map[string]any{
 		"format":    fmtType,
 		"cue_count": len(cues),
 		"output":    outPath,
-	}, nil, nil
+	}
+	if len(r.Beats) > 0 {
+		cuesPath := r.CuesPath
+		if cuesPath == "" {
+			cuesPath = filepath.Join(filepath.Dir(outPath), "cues.json")
+		}
+		if err := os.MkdirAll(filepath.Dir(cuesPath), 0755); err != nil {
+			return nil, nil, failure("command_failed", "unable to create cues output directory", nil)
+		}
+		if err := writeCuesFile(cuesPath, audioCues); err != nil {
+			return nil, nil, failure("command_failed", "unable to write cues file", nil)
+		}
+		result["cues_output"] = cuesPath
+		result["audio_cue_count"] = len(audioCues)
+	}
+	return result, nil, nil
 }
 
 func doFFmpegCaptionBurn(op string, data []byte) (any, []string, error) {

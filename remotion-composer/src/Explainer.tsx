@@ -30,6 +30,7 @@ import { ScreenshotScene } from "./components/ScreenshotScene";
 import type { ScreenshotStep } from "./components/ScreenshotScene";
 import { ProviderChip } from "./components/ProviderChip";
 import { resolveAsset } from "./lib/resolveAsset";
+import { resolveCue, resolveCueEnd, type CueMap } from "./lib/cues";
 import type { ParticleType } from "./components/ParticleOverlay";
 import { resolveTheme, type ThemeConfig } from "./themes";
 import { TransitionFrame, type TransitionKind } from "./transitions";
@@ -194,6 +195,9 @@ interface Cut {
   source?: string;
   in_seconds: number;
   out_seconds: number;
+  // Audio-marker cue id: the cut starts and ends at the cue's times, scaled
+  // by pace, falling back to in/out_seconds when the cue is missing.
+  cue?: string;
   type?: string;
   // "image" or "video" when the source's extension doesn't say which it is.
   media_kind?: "image" | "video";
@@ -320,6 +324,10 @@ export interface ExplainerProps {
   overlays?: Overlay[];
   captions?: CaptionsConfig;
   audio?: AudioConfig;
+  // Audio-marker cues by beat id, and the pace scalar applied to them
+  // (default 1.0). A cut naming a cue renders at the cue's times.
+  cues?: CueMap;
+  pace?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -908,7 +916,7 @@ function isFullFrame(cut: Cut): boolean {
 }
 
 export const Explainer: React.FC<ExplainerProps> = (props) => {
-  const { cuts, overlays, captions, audio } = props;
+  const { cuts, overlays, captions, audio, cues, pace } = props;
   const { fps, durationInFrames, width, height } = useVideoConfig();
   const portrait = height > width;
 
@@ -932,8 +940,10 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
 
       {/* Layer 1: Visual scenes, each animating in over the one before it */}
       {cuts.map((cut, i) => {
-        const from = Math.round(cut.in_seconds * fps);
-        const end = Math.round(cut.out_seconds * fps);
+        // A cut naming a cue renders at the cue's times, scaled by pace;
+        // without a cue (or with a missing one) the authored times stand.
+        const from = Math.round(resolveCue(cues, cut.cue, cut.in_seconds, pace ?? 1) * fps);
+        const end = Math.round(resolveCueEnd(cues, cut.cue, cut.out_seconds, pace ?? 1) * fps);
         const prev = i > 0 ? cuts[i - 1] : undefined;
         const enterKind = prev?.transition;
         const enterFrames =
