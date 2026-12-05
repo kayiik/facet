@@ -420,7 +420,14 @@ func npmCI(ctx context.Context, dir string, opts Options) error {
 	opts.logf("  Installing npm packages with Node.js %s (npm ci; this can take a few minutes)", strings.TrimPrefix(firstLine(node, "--version"), "v"))
 	cmd := exec.CommandContext(ctx, node, npm, "ci", "--no-audit", "--no-fund", "--loglevel=error")
 	cmd.Dir = dir
-	cmd.Env = append(withPath(os.Environ(), filepath.Dir(node)), "npm_config_update_notifier=false")
+	env := append(withPath(os.Environ(), filepath.Dir(node)), "npm_config_update_notifier=false")
+	if os.Getenv("ONNXRUNTIME_NODE_INSTALL_CUDA") == "" {
+		// onnxruntime-node (pulled in by HyperFrames) tries to download a CUDA
+		// GPU archive on Linux x64 even without nvcc, and older upstream
+		// release assets can 404. Default to CPU unless the caller opts in.
+		env = append(env, "ONNXRUNTIME_NODE_INSTALL_CUDA=skip")
+	}
+	cmd.Env = env
 	started := time.Now()
 	done := make(chan struct{})
 	defer close(done)
