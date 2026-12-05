@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -385,5 +387,207 @@ func TestEventsReplayIsCapped(t *testing.T) {
 	}
 	if seen[0] != "n=50" || seen[len(seen)-1] != fmt.Sprintf("n=%d", replayLimit+49) {
 		t.Errorf("replay = %q..%q, want the last %d events", seen[0], seen[len(seen)-1], replayLimit)
+	}
+}
+
+// --- Director's Review Room (#38) ------------------------------------------
+
+// pinPNG is a 1x1 transparent PNG, base64-encoded, as the window's canvas
+// crop arrives.
+const pinPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII="
+
+func TestReviewRoomPinsReachTheKernel(t *testing.T) {
+	fx := startProjects(t, fakeToolsList)
+	pinBody := `{"ref":"projects/demo/renders/final.mp4","x":0.1,"y":0.2,"w":0.3,"h":0.4,"timestamp_sec":1.5,"frame":45,"aspect":"16:9","note":"Fix the typo.","crop":"data:image/png;base64,` + pinPNG + `"}`
+
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/pins", strings.NewReader(pinBody), map[string]string{"Content-Type": "application/json"}); code != http.StatusUnauthorized {
+		t.Errorf("pin without a token: %d, want 401", code)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/pins", strings.NewReader(pinBody), authed("Origin", "https://evil.example")); code != http.StatusForbidden {
+		t.Errorf("pin from a foreign origin: %d, want 403", code)
+	}
+	bad := strings.Replace(pinBody, `"x":0.1`, `"x":2`, 1)
+	if code, _, body := do(t, "POST", fx.base+"/api/projects/demo/pins", strings.NewReader(bad), authed()); code != http.StatusBadRequest {
+		t.Errorf("pin outside the frame: %d %s, want 400", code, body)
+	}
+	code, _, body := do(t, "POST", fx.base+"/api/projects/demo/pins", strings.NewReader(pinBody), authed())
+	if code != http.StatusCreated {
+		t.Fatalf("pin: %d %s, want 201", code, body)
+	}
+	var saved struct {
+		Pin struct {
+			ID       string  `json:"id"`
+			Artifact string  `json:"artifact"`
+			X        float64 `json:"x"`
+			Note     string  `json:"note"`
+			Crop     string  `json:"crop"`
+			URL      string  `json:"url"`
+		} `json:"pin"`
+		Sent bool `json:"sent_to_kernel"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatalf("pin response: %v\n%s", err, body)
+	}
+	if saved.Pin.ID == "" || saved.Pin.Artifact != "renders/final.mp4" || saved.Pin.X != 0.1 || saved.Pin.Note != "Fix the typo." || !saved.Sent {
+		t.Fatalf("pin response = %+v", saved)
+	}
+	if _, err := os.Stat(filepath.Join(fx.demo, "review", "pins", saved.Pin.ID+".json")); err != nil {
+		t.Fatalf("pin record was not saved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fx.demo, "review", "pins", saved.Pin.ID+".png")); err != nil {
+		t.Fatalf("pin crop was not saved: %v", err)
+	}
+	// The crop serves as project media, under the token.
+	code, _, _ = do(t, "GET", fx.base+saved.Pin.URL+"?t="+testToken, nil, nil)
+	if code != http.StatusOK {
+		t.Errorf("pin crop media: %d, want 200", code)
+	}
+	code, _, body = do(t, "GET", fx.base+"/api/projects/demo/pins", nil, authed())
+	if code != http.StatusOK || !strings.Contains(string(body), saved.Pin.ID) {
+		t.Errorf("pin list: %d %s", code, body)
+	}
+	// The pin message reached the kernel turn: a reconnect replays it as
+	// the person's message.
+	req, _ := http.NewRequest("GET", fx.base+"/api/events?t="+testToken, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	found := false
+	r := bufio.NewReader(resp.Body)
+	deadline := time.Now().Add(5 * time.Second)
+	for !found && time.Now().Before(deadline) {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("event stream ended: %v", err)
+		}
+		if strings.Contains(line, "[review pin "+saved.Pin.ID+"]") && strings.Contains(line, "Fix the typo.") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the pin message was not replayed as the person's message to the kernel")
+	}
+}
+
+func TestReviewRoomTakesAndWinnerPersist(t *testing.T) {
+	fx := startProjects(t, fakeToolsList)
+	writeFile(t, filepath.Join(fx.demo, "takes", "take-001.mp4"), "first take")
+	writeFile(t, filepath.Join(fx.demo, "takes", "take-002.mp4"), "second take")
+	writeFile(t, filepath.Join(fx.demo, "takes", "take-002.json"), `{"recipe":"animated-explainer","props":{"pace":1.2},"qa":{"review_status":"pass"}}`)
+
+	code, _, body := do(t, "GET", fx.base+"/api/projects/demo/takes", nil, authed())
+	if code != http.StatusOK {
+		t.Fatalf("takes: %d %s", code, body)
+	}
+	var listed struct {
+		Takes []struct {
+			ID     string         `json:"id"`
+			File   string         `json:"file"`
+			URL    string         `json:"url"`
+			Recipe string         `json:"recipe"`
+			Props  map[string]any `json:"props"`
+		} `json:"takes"`
+		Winner *struct {
+			Take string `json:"take"`
+		} `json:"winner"`
+	}
+	if err := json.Unmarshal(body, &listed); err != nil || len(listed.Takes) != 2 || listed.Takes[1].Recipe != "animated-explainer" || listed.Takes[1].Props["pace"] != 1.2 || listed.Winner != nil {
+		t.Fatalf("takes = %+v, %v\n%s", listed, err, body)
+	}
+	code, _, _ = do(t, "GET", fx.base+listed.Takes[0].URL+"?t="+testToken, nil, nil)
+	if code != http.StatusOK {
+		t.Errorf("take media: %d, want 200", code)
+	}
+	code, _, body = do(t, "POST", fx.base+"/api/projects/demo/takes/winner", strings.NewReader(`{"take":"take-002"}`), authed())
+	if code != http.StatusOK || !strings.Contains(string(body), `"take":"take-002"`) {
+		t.Fatalf("winner: %d %s, want 200 naming take-002", code, body)
+	}
+	// The winner survives a fresh read of the project, as a reload does.
+	code, _, body = do(t, "GET", fx.base+"/api/projects/demo", nil, authed())
+	if code != http.StatusOK || !strings.Contains(string(body), `"take":"take-002"`) {
+		t.Errorf("project after choosing a winner: %d %s", code, body)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/takes/winner", strings.NewReader(`{"take":"take-009"}`), authed()); code != http.StatusNotFound {
+		t.Errorf("winner for a missing take: %d, want 404", code)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/takes/winner", strings.NewReader(`{"take":"../take-001"}`), authed()); code != http.StatusBadRequest {
+		t.Errorf("winner escaping the project: %d, want 400", code)
+	}
+}
+
+// trimmerList is the tools list with video_trimmer, the direct tool a slice
+// preview runs, added to the fake facet's tools.
+var trimmerList = strings.Replace(fakeToolsList, `{"name":"output_review"`,
+	`{"name":"video_trimmer","capability":"video trimming","configured":true,"cost":{"currency":"USD","amount":0,"known":true},
+  "dependencies":[{"name":"ffmpeg","available":true,"path":"ffmpeg","type":"binary","resolution":"satisfied"}],
+  "may_charge":false,"network":false,"external_write":true},
+ {"name":"output_review"`, 1)
+
+func TestReviewRoomKnobsAndSlice(t *testing.T) {
+	fx := startProjects(t, trimmerList)
+	code, _, body := do(t, "GET", fx.base+"/api/projects/demo/knobs", nil, authed())
+	if code != http.StatusOK {
+		t.Fatalf("knobs: %d %s", code, body)
+	}
+	var knobs struct {
+		Schema map[string]any `json:"schema"`
+		Custom bool           `json:"custom"`
+		Values map[string]any `json:"values"`
+	}
+	if err := json.Unmarshal(body, &knobs); err != nil {
+		t.Fatalf("knobs: %v\n%s", err, body)
+	}
+	properties, _ := knobs.Schema["properties"].(map[string]any)
+	for _, key := range []string{"pace", "palette", "camera_zoom", "safe_band"} {
+		if _, ok := properties[key]; !ok {
+			t.Errorf("knob schema has no %s knob", key)
+		}
+	}
+	if knobs.Custom || knobs.Values["pace"] != float64(1) || knobs.Values["palette"] != "warm" {
+		t.Errorf("knobs = %+v", knobs)
+	}
+	code, _, body = do(t, "POST", fx.base+"/api/projects/demo/knobs", strings.NewReader(`{"values":{"pace":1.5}}`), authed())
+	if code != http.StatusOK || !strings.Contains(string(body), `"pace":1.5`) {
+		t.Fatalf("save knobs: %d %s, want 200 with pace 1.5", code, body)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/knobs", strings.NewReader(`{"values":{"pace":9}}`), authed()); code != http.StatusBadRequest {
+		t.Errorf("knob out of range: %d, want 400", code)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/knobs", strings.NewReader(`{"values":{"zoom":2}}`), authed()); code != http.StatusBadRequest {
+		t.Errorf("unknown knob: %d, want 400", code)
+	}
+
+	code, _, body = do(t, "POST", fx.base+"/api/projects/demo/preview-slice", strings.NewReader(`{"ref":"projects/demo/renders/final.mp4","from":0,"to":3}`), authed())
+	if code != http.StatusOK {
+		t.Fatalf("slice: %d %s, want 200", code, body)
+	}
+	var sliced struct {
+		Slice struct {
+			File     string  `json:"file"`
+			URL      string  `json:"url"`
+			From     float64 `json:"from"`
+			To       float64 `json:"to"`
+			Duration float64 `json:"duration"`
+		} `json:"slice"`
+		Envelope struct {
+			OK bool `json:"ok"`
+		} `json:"envelope"`
+	}
+	if err := json.Unmarshal(body, &sliced); err != nil || !sliced.Envelope.OK || sliced.Slice.Duration != 3 || sliced.Slice.From != 0 || sliced.Slice.To != 3 {
+		t.Fatalf("slice = %+v, %v\n%s", sliced, err, body)
+	}
+	if _, err := os.Stat(filepath.Join(fx.demo, sliced.Slice.File)); err != nil {
+		t.Fatalf("slice file was not written: %v", err)
+	}
+	if len(fx.facet.runs("video_trimmer")) != 1 {
+		t.Errorf("video_trimmer ran %d times, want 1", len(fx.facet.runs("video_trimmer")))
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/preview-slice", strings.NewReader(`{"ref":"projects/demo/renders/final.mp4","from":3,"to":0}`), authed()); code != http.StatusBadRequest {
+		t.Errorf("backwards slice: %d, want 400", code)
+	}
+	if code, _, _ := do(t, "POST", fx.base+"/api/projects/demo/preview-slice", strings.NewReader(`{"ref":"projects/demo/assets/clip.mp4","from":0,"to":3}`), authed()); code != http.StatusOK {
+		t.Errorf("slice of an asset clip: %d, want 200 (any video in the project cuts)", code)
 	}
 }

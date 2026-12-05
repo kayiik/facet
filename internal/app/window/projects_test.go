@@ -99,6 +99,16 @@ func (f *fakeFacet) exec(_ context.Context, dir string, args ...string) ([]byte,
 				"gates":        []any{map[string]any{"name": "profile", "status": "pass"}, map[string]any{"name": "duration", "status": "pass"}},
 				"samples":      []any{map[string]any{"path": frame, "timestamp": 1.0, "width": 320, "height": 240}},
 				"output_facts": map[string]any{"input": req["input"]}}
+		case "video_trimmer":
+			// video_trimmer cuts the slice the request names.
+			if err := os.MkdirAll(filepath.Dir(req["output_path"].(string)), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(req["output_path"].(string), []byte("slice bytes"), 0o644); err != nil {
+				return nil, err
+			}
+			result = map[string]any{"operation": "cut", "input": req["input_path"], "output": req["output_path"],
+				"start_seconds": req["start_seconds"], "end_seconds": req["end_seconds"]}
 		default:
 			return nil, fmt.Errorf("unexpected tool %s", args[2])
 		}

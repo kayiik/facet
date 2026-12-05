@@ -156,6 +156,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/probe", s.api(s.probe))
 	mux.HandleFunc("POST /api/review", s.api(s.review))
 	mux.HandleFunc("POST /api/decision", s.api(s.decision))
+	mux.HandleFunc("POST /api/projects/{slug}/pins", s.api(s.createPin))
+	mux.HandleFunc("GET /api/projects/{slug}/pins", s.api(s.listPins))
+	mux.HandleFunc("GET /api/projects/{slug}/takes", s.api(s.listTakes))
+	mux.HandleFunc("POST /api/projects/{slug}/takes/winner", s.api(s.selectWinner))
+	mux.HandleFunc("GET /api/projects/{slug}/knobs", s.api(s.getKnobs))
+	mux.HandleFunc("POST /api/projects/{slug}/knobs", s.api(s.saveKnobs))
+	mux.HandleFunc("POST /api/projects/{slug}/preview-slice", s.api(s.previewSlice))
 	mux.HandleFunc("GET /api/readiness", s.api(s.readiness))
 	return s.guard(mux)
 }

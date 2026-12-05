@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kayiik/facet/internal/app/journeys"
+	"github.com/kayiik/facet/internal/app/kernel"
 	"github.com/kayiik/facet/internal/app/toolkit"
 )
 
@@ -223,10 +224,18 @@ type projectView struct {
 	InWorkspace bool                     `json:"in_workspace"`
 	// Renders are the videos in renders/, the files a review is about;
 	// Files are the project's other artifacts.
-	Renders   []journeys.MediaFile `json:"renders"`
-	Files     []journeys.MediaFile `json:"files"`
-	Review    *reviewEvidence      `json:"review,omitempty"`
-	MaxUpload int64                `json:"max_upload"`
+	Renders []journeys.MediaFile `json:"renders"`
+	Files   []journeys.MediaFile `json:"files"`
+	Review  *reviewEvidence      `json:"review,omitempty"`
+	// Pins, Takes and Winner are the Review Room's state: frame-pinned
+	// edit notes, the takes to compare, and the take the person chose.
+	Pins        []pinView            `json:"pins"`
+	Takes       []takeView           `json:"takes"`
+	Winner      *journeys.TakeWinner `json:"winner,omitempty"`
+	PropsSchema map[string]any       `json:"props_schema,omitempty"`
+	PropsCustom bool                 `json:"props_custom"`
+	KnobValues  map[string]any       `json:"knob_values,omitempty"`
+	MaxUpload   int64                `json:"max_upload"`
 }
 
 func (s *Server) projectDetails(w http.ResponseWriter, r *http.Request) error {
@@ -254,8 +263,55 @@ func (s *Server) projectDetails(w http.ResponseWriter, r *http.Request) error {
 	if details.ReviewReport != nil {
 		view.Review = s.evidenceOf(loc, details.ReviewReport)
 	}
+	view.Pins, view.Takes, view.Winner, view.PropsSchema, view.PropsCustom, view.KnobValues = s.reviewRoomOf(loc)
 	writeJSON(w, http.StatusOK, view)
 	return nil
+}
+
+// pinView is a saved pin with its crop's media URL, so the page can show it.
+type pinView struct {
+	journeys.Pin
+	URL string `json:"url"`
+}
+
+// takeView is a take with its video's media URL, so the page can play it.
+type takeView struct {
+	journeys.Take
+	URL string `json:"url"`
+}
+
+// reviewRoomOf reads the Review Room's state for a project: its pins, takes,
+// winning take, recipe knob schema and saved knob values. A missing folder
+// is empty state, not an error; a folder that leads out of the project is
+// left out, like review evidence.
+func (s *Server) reviewRoomOf(loc journeys.Location) ([]pinView, []takeView, *journeys.TakeWinner, map[string]any, bool, map[string]any) {
+	pins := []pinView{}
+	if saved, err := journeys.ListPins(loc.Dir); err == nil {
+		for _, pin := range saved {
+			view := pinView{Pin: pin}
+			if ref, ok := loc.MediaRef(pin.Crop); ok {
+				view.URL = journeys.MediaURL(mediaRoute, ref)
+			}
+			pins = append(pins, view)
+		}
+	}
+	takes := []takeView{}
+	if listed, err := journeys.ListTakes(loc.Dir); err == nil {
+		for _, take := range listed {
+			view := takeView{Take: take}
+			if ref, ok := loc.MediaRef(take.File); ok {
+				view.URL = journeys.MediaURL(mediaRoute, ref)
+			}
+			takes = append(takes, view)
+		}
+	}
+	winner, _ := journeys.ReadWinner(loc.Dir)
+	schema, custom, err := journeys.LoadPropsSchema(loc.Dir)
+	if err != nil {
+		schema, custom = journeys.DefaultPropsSchema(), false
+	}
+	values, _ := journeys.KnobValues(loc.Dir)
+	return pins, takes, winner, schema, custom, values
 }
 
 func isVideo(name string) bool {
@@ -387,6 +443,21 @@ func (s *Server) mediaFile(ref string) (journeys.Media, journeys.Location, error
 	// A reference that resolved begins with its kind and project.
 	parts := strings.SplitN(ref, "/", 3)
 	return m, journeys.Location{Slug: parts[1], Dir: m.Project, Ref: parts[0] + "/" + parts[1]}, nil
+}
+
+// checkRefProject verifies the media reference a request names belongs to
+// the project the URL names, so a pin or slice cannot be made on another
+// project's media through this project's route. A mismatch is a bad
+// request, like the other /api/projects/{slug}/... handlers report.
+func (s *Server) checkRefProject(r *http.Request, loc journeys.Location) error {
+	expected, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	if loc.Dir != expected.Dir {
+		return fmt.Errorf("%w: the media reference is not in project %q", journeys.ErrInvalidRequest, r.PathValue("slug"))
+	}
+	return nil
 }
 
 // probe inspects a video, audio or image file with media_probe.
@@ -531,6 +602,190 @@ func (s *Server) readiness(w http.ResponseWriter, r *http.Request) error {
 		out["version_error"] = err.Error()
 	} else {
 		out["version"] = version
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// --- Director's Review Room -------------------------------------------------
+
+// createPin saves a frame-pinned edit note and its annotated crop, then
+// posts the structured pin message straight into the active Compa kernel
+// turn, so the agent can act on the exact frame. The pin is saved even
+// when no kernel runs: the note is kept, and sent_to_kernel reports that
+// the agent did not hear it yet.
+func (s *Server) createPin(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Ref          string  `json:"ref"`
+		X            float64 `json:"x"`
+		Y            float64 `json:"y"`
+		W            float64 `json:"w"`
+		H            float64 `json:"h"`
+		TimestampSec float64 `json:"timestamp_sec"`
+		Frame        int64   `json:"frame"`
+		Aspect       string  `json:"aspect"`
+		Note         string  `json:"note"`
+		Crop         string  `json:"crop"`
+		Session      string  `json:"session"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	session := sessionRequest{Session: req.Session}
+	if err := session.validate(false); err != nil {
+		return err
+	}
+	m, loc, err := s.mediaFile(req.Ref)
+	if err != nil {
+		return err
+	}
+	if err := s.checkRefProject(r, loc); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(m.ContentType, "video/") {
+		return fmt.Errorf("%w: pins are made on a video frame", journeys.ErrUnsupportedMedia)
+	}
+	pin, err := journeys.SavePin(m.Project, journeys.PinRequest{
+		Path: m.Name, X: req.X, Y: req.Y, W: req.W, H: req.H,
+		TimestampSec: req.TimestampSec, Frame: req.Frame, Aspect: req.Aspect,
+		Note: req.Note, Crop: req.Crop,
+	})
+	if err != nil {
+		return err
+	}
+	// SavePin recorded the artifact as the resolved file; the request
+	// named it by its media reference, which is the same file.
+	_ = loc
+	view := pinView{Pin: *pin}
+	if ref, ok := loc.MediaRef(pin.Crop); ok {
+		view.URL = journeys.MediaURL(mediaRoute, ref)
+	}
+	sent := false
+	if k := s.host.Kernel(); k != nil {
+		message := journeys.PinMessage(pin)
+		if err := k.Send(r.Context(), session.Session, message); err == nil {
+			sent = true
+			// The engine does not echo the pin; the window keeps it, so a
+			// reloaded page shows the note went to the agent.
+			s.Publish(kernel.Event{Kind: EventUserMessage, At: time.Now(), Session: session.Session, Text: message})
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"pin": view, "sent_to_kernel": sent})
+	return nil
+}
+
+// listPins returns the project's saved pins, with each crop's media URL.
+func (s *Server) listPins(w http.ResponseWriter, r *http.Request) error {
+	loc, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	pins, _, _, _, _, _ := s.reviewRoomOf(loc)
+	writeJSON(w, http.StatusOK, map[string]any{"pins": pins})
+	return nil
+}
+
+// listTakes returns the project's takes, with each video's media URL, and
+// the winning take when one was chosen.
+func (s *Server) listTakes(w http.ResponseWriter, r *http.Request) error {
+	loc, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	_, takes, winner, _, _, _ := s.reviewRoomOf(loc)
+	writeJSON(w, http.StatusOK, map[string]any{"takes": takes, "winner": winner})
+	return nil
+}
+
+// selectWinner records the take the person chose in the A/B comparison.
+func (s *Server) selectWinner(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Take string `json:"take"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	loc, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	winner, err := journeys.SelectTake(loc.Dir, req.Take, "")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"winner": winner})
+	return nil
+}
+
+// getKnobs returns the active recipe's knob schema and the saved knob
+// values, merged over the schema's defaults.
+func (s *Server) getKnobs(w http.ResponseWriter, r *http.Request) error {
+	loc, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	_, _, _, schema, custom, values := s.reviewRoomOf(loc)
+	writeJSON(w, http.StatusOK, map[string]any{"schema": schema, "custom": custom, "values": values})
+	return nil
+}
+
+// saveKnobs validates the knob values against the recipe schema and stores
+// them, so the next render starts from what the person set.
+func (s *Server) saveKnobs(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Values map[string]any `json:"values"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	loc, err := journeys.LocateProject(s.opts(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	values, err := journeys.SaveKnobs(loc.Dir, req.Values)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"values": values})
+	return nil
+}
+
+// previewSlice cuts a 3-second slice around the current frame with the
+// Toolkit's video_trimmer, directly and without spending an LLM turn. A
+// slice the tool could not finish is reported in the envelope, not as an
+// error, like a technical review.
+func (s *Server) previewSlice(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Ref  string  `json:"ref"`
+		From float64 `json:"from"`
+		To   float64 `json:"to"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	m, loc, err := s.mediaFile(req.Ref)
+	if err != nil {
+		return err
+	}
+	if err := s.checkRefProject(r, loc); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(m.ContentType, "video/") {
+		return fmt.Errorf("%w: slices are cut from a video", journeys.ErrUnsupportedMedia)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	slice, envelope, err := journeys.PreviewSlice(ctx, m.Project, journeys.SliceRequest{Path: m.Name, From: req.From, To: req.To})
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"envelope": envelope}
+	if slice != nil {
+		url := ""
+		if ref, ok := loc.MediaRef(slice.File); ok {
+			url = journeys.MediaURL(mediaRoute, ref)
+		}
+		out["slice"] = map[string]any{"file": slice.File, "url": url, "from": slice.From, "to": slice.To, "duration": slice.Duration}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

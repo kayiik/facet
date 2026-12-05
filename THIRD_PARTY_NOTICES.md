@@ -39,6 +39,13 @@ the user's local runtime directory; GSAP source is not committed into or
 redistributed by this AGPL-3.0 repository. GSAP is governed by the GSAP Standard
 "no charge" license (<https://gsap.com/standard-license>).
 
+The App window bundles [Tweakpane](https://github.com/cocopon/tweakpane)
+4.0.5 locally under `internal/app/window/web/vendor/` (`tweakpane.min.js`,
+SHA-256 `0cde7776e6d8a6cd32d128d21e3f203b7e152adc5a5ea8a9b86ff78c0276696c`),
+so the Review Room's knob drawer works with no network. Tweakpane is MIT
+licensed (Copyright (c) 2016 cocopon); its full license text is vendored
+beside it as `tweakpane.LICENSE.txt`.
+
 Media, fonts, provider SDKs, and other assets supplied by a user or fetched from
 a provider retain their original rights and attribution requirements. Do not
 ship an imported asset without preserving its applicable notice.
