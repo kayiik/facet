@@ -29,9 +29,18 @@ Understand the client before anything is made. A vague brief produces a generic 
 5. **Choose the pipeline and the stance.** Match the request by production method (where the material comes from and how it is transformed) using `pipelines_list`; read the choice with `pipeline_describe`; ask when two fit. The stance follows the video's main job; the pipeline gives a default.
 6. **Restate the brief** in two or three sentences: what, for whom, where, how long, how it should feel, what the viewer takes away. Invite correction.
 
+## Autonomy mode
+
+Ask at intake how the operator wants the production to run, and record it as `autonomy_mode` in the brief. The default is `studio`; offer `fast` only as the quicker alternative, never assume it.
+
+- `studio` (default): full staged approvals — brief → proposal → script → scene plan → assets → compose → review. Each approval point stops and ends the turn, as in `skills/facet/SKILL.md`.
+- `fast`: a single pass from the prompt and the selected recipe to a first rendered draft, then an `output_review` QA report. It pauses ONLY for paid-tool spend approvals (any tool whose `MayCharge` is true) and for final review of the draft.
+
+`fast` never skips paid-tool consent: a paid call is announced and approved first in both modes, and the `facet hook claude` gate and the Facet App paid-tool approval dialog ask in both modes. If the operator has not said paid steps are welcome, `fast` still stops for each paid approval — choosing `fast` is not consent to spend.
+
 ## The records
 
-`brief` (`artifacts/brief.json`): title; a working hook; key points as concrete claims, not topics; the core message, one sentence the viewer remembers tomorrow; call to action; tone; style direction; target audience; target platform; target duration; reference material. Inferred and unknown answers are marked, never invented.
+`brief` (`artifacts/brief.json`): title; a working hook; key points as concrete claims, not topics; the core message, one sentence the viewer remembers tomorrow; call to action; tone; style direction; target audience; target platform; target duration; reference material; `autonomy_mode` (`studio` unless the operator chose `fast`). Inferred and unknown answers are marked, never invented.
 
 `source_media_review` (`artifacts/source_media_review.json`): one entry per file, marked reviewed, with its technical probe, content summary, transcript summary when there is one, representative frames, quality risks and what it is usable for; then an overall summary and the planning implications (what the material supports, what it cannot carry, what is missing).
 

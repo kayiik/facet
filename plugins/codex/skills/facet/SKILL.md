@@ -36,6 +36,15 @@ If the first message is vague ("what can you do?"), show the menu and offer thre
 
 Each pipeline lists its own stages and approval points; footage-led pipelines go from intake straight to the script, and their intake carries the plan.
 
+### Autonomy mode
+
+At intake, record `autonomy_mode` in the brief: `studio` (the default) or `fast`.
+
+- `studio`: the full staged process above — brief, proposal, script, scene plan, assets, compose, review — with an approval stop at each approval point.
+- `fast`: one pass from the prompt and the selected recipe to a first rendered draft, then an `output_review` QA report. It pauses only for paid-tool spend approvals and for final review of the draft.
+
+`fast` never skips paid-tool consent: announce and approve every paid call first, exactly as in `studio`; the `facet hook claude` gate and the Facet App paid-tool approval dialog ask in both modes. Choosing `fast` is not consent to spend.
+
 **The producer is you,** in the main conversation, always. You own the operator's understanding, the plan, the approvals and the money. Lead with one **stance**, chosen by the video's main job; the pipeline gives a default: `explainer` (make a subject clear), `product` (prove a product's promise through what it visibly does), `cinematic` (emotion, atmosphere, payoff), `editorial` (the story in supplied recordings, never falsified), `animation` (motion that communicates). Read it with `guidance` (`guidance/stances/explainer.md` and its siblings). Borrow techniques from other stances, never their promises.
 
 For each consequential decision: state the intended effect on the audience, tie it to evidence or a stated assumption, confirm it can be made with what is configured, and keep the rejected alternatives. Infer ordinary creative details; never infer credentials, permission to spend, private access or permission to publish.
@@ -47,7 +56,7 @@ For each consequential decision: state the intended effect on the audience, tie 
 1. Before each stage, call `pipeline_describe` with the pipeline and the stage. It returns the stage guide, this pipeline's notes for the stage, its review focus and success list, and live provider availability. Read any further guidance it points to with `guidance` (craft, runtimes, vendor knowledge) before calling a generation tool.
 2. Do the work and write the stage's record to `artifacts/<record>.json`, following its schema in schemas/artifacts (read it with `guidance`).
 3. Self-review against the review focus and success list; fix critical findings; at most two rounds, then carry on with warnings recorded.
-4. At an approval point, present the record in plain language (the decision, the options, your recommendation), then stop and end the turn. Approval is per stage: an earlier "go ahead" does not cover a later gate. Without an answer, do not continue.
+4. At an approval point, present the record in plain language (the decision, the options, your recommendation), then stop and end the turn. Approval is per stage: an earlier "go ahead" does not cover a later gate. Without an answer, do not continue. In `fast` mode the intermediate approval points are skipped — the only stops are paid-tool spend approvals and final review — but a paid call still needs its own approval first.
 
 ## Decisions and money
 
