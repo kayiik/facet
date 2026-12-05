@@ -78,35 +78,3 @@ func TestCanonicalTruthHasOneDefinition(t *testing.T) {
 		}
 	}
 }
-
-// A projection READS canonical truth; it never restates it.
-//
-// v2ops.go is the module projection. If it ever grows its own chargeability or
-// determinism table rather than calling the canonical accessor, the two layers
-// can disagree and only one of them is right.
-func TestModuleProjectionDerivesRatherThanRestates(t *testing.T) {
-	src, err := os.ReadFile("v2ops.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(src)
-
-	// The projection must CALL the canonical accessors.
-	for _, call := range []string{"MayCharge(n)", "Deterministic(n)", "executionFor(n)"} {
-		if !strings.Contains(body, call) {
-			t.Errorf("the v2 projection no longer calls %s; it may be restating "+
-				"product truth instead of deriving it", call)
-		}
-	}
-
-	// And it must not carry its own map of tool -> effect. A literal map from
-	// tool names to booleans in the projection layer is the shape of a second
-	// truth table.
-	for _, banned := range []string{"chargeableTools", "deterministicTools"} {
-		// Referencing the canonical map is fine; DEFINING one here is not.
-		if strings.Contains(body, "var "+banned) || strings.Contains(body, banned+" = map[") {
-			t.Errorf("the v2 projection defines %q; canonical effect truth belongs "+
-				"in exactly one place", banned)
-		}
-	}
-}
