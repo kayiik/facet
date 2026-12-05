@@ -3,6 +3,7 @@ package toolbox
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -130,18 +131,24 @@ func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input str
 }
 
 func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cues []float64) string {
-	durations, _, err := runCommandDirOutput(ctx, timeout, "", "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "compact=p=0:nk=1", input)
-	if err != nil {
+	durations, _, err := runCommandDirOutput(ctx, timeout, "", "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", input)
+	var report struct {
+		Streams []struct {
+			CodecType string `json:"codec_type"`
+			Duration  string `json:"duration"`
+		} `json:"streams"`
+	}
+	if err != nil || json.Unmarshal(durations, &report) != nil {
 		return "unable to measure stream durations"
 	}
 	var video, audio float64
-	for _, line := range strings.Split(string(durations), "\n") {
-		kind, value, _ := strings.Cut(line, "|")
+	var foundVideo, foundAudio bool
+	for _, stream := range report.Streams {
 		switch {
-		case kind == "video" && video == 0:
-			video = parseFloat(value)
-		case kind == "audio" && audio == 0:
-			audio = parseFloat(value)
+		case stream.CodecType == "video" && !foundVideo:
+			video, foundVideo = parseFloat(stream.Duration), true
+		case stream.CodecType == "audio" && !foundAudio:
+			audio, foundAudio = parseFloat(stream.Duration), true
 		}
 	}
 	if video <= 0 || audio <= 0 || math.Abs(video-audio) > .150+1e-9 {
