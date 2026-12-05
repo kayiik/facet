@@ -630,3 +630,16 @@ func TestSoraVideoLiveHTTP(t *testing.T) {
 		t.Fatalf("output video content mismatch: %s, err: %v", string(data), err)
 	}
 }
+
+// Wikimedia takes both output variants: an image search and a video search
+// share one request shape.
+func TestWikimediaRequestShape(t *testing.T) {
+	for _, kind := range []string{"image", "video"} {
+		if err := ValidateRequestShape(
+			"wikimedia",
+			[]byte(`{"query":"ocean","kind":"`+kind+`","output_path":"stock.bin"}`),
+		); err != nil {
+			t.Errorf("wikimedia %s request shape: %v", kind, err)
+		}
+	}
+}

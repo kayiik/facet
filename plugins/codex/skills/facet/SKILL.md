@@ -70,7 +70,7 @@ Call Facet's tools through MCP, or in a shell with `facet tools run <tool> --inp
 - **Cuts follow the voice:** in `edit_decisions`, a cut can take `lines: ["l3","l4"]` instead of seconds.
 - **Captions:** in the composition, `captions` with the `timing_path`, `words_per_page`, `highlight_color` and `position`; as files, `subtitle_gen` from the `timing_path` (`layout` `horizontal` or `vertical`) and `ffmpeg_caption_burn` for burned subtitles.
 - **Sound:** music is lowered under the narration (`duck_under_narration: true`) with every engine; `audio_mix` handles music sections, effect cues, target duration and `loudness_target` (−14 LUFS by default).
-- **Render:** `video_compose` takes the edit decisions with `render_runtime`, `composition_mode`, `renderer_family`, `delivery_promise`, the cuts, `captions`, `audio`, a `theme` (a style id) and the frame size; atelier work passes `bespoke` (a project-relative entry and composition id) for Remotion, or a HyperFrames workspace. It normalises loudness after rendering.
+- **Render:** `video_compose` takes the edit decisions with `render_runtime`, `composition_mode`, `renderer_family`, `delivery_promise`, the cuts, `captions`, `audio`, a `theme` (a style id) and the frame size; atelier work passes `bespoke` (a project-relative entry and composition id) for Remotion, or renders a HyperFrames workspace with `hyperframes_compose`. `video_compose` normalises loudness after rendering.
 
 ## Review and delivery
 
