@@ -1,8 +1,10 @@
 package recipes
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,19 +17,20 @@ import (
 	"testing"
 )
 
-// mockRegistry is a loopback registry: an index.json plus one zip archive
-// per pack, built in memory. serveBad, when set, serves a corrupted archive
+// mockRegistry is a loopback registry: an index.json plus one archive per
+// pack, built in memory. serveBad, when set, serves a corrupted archive
 // for the named pack, so the pin no longer matches.
 type mockRegistry struct {
-	t        *testing.T
-	index    Index
-	archives map[string][]byte
-	serveBad map[string]bool
+	t            *testing.T
+	index        Index
+	archives     map[string][]byte
+	archiveNames map[string]string
+	serveBad     map[string]bool
 }
 
 func newMockRegistry(t *testing.T) *mockRegistry {
 	t.Helper()
-	m := &mockRegistry{t: t, archives: map[string][]byte{}, serveBad: map[string]bool{}}
+	m := &mockRegistry{t: t, archives: map[string][]byte{}, archiveNames: map[string]string{}, serveBad: map[string]bool{}}
 	m.index = Index{SchemaVersion: 1, Packs: []Pack{
 		{
 			ID: "editorial-explainer", Version: "0.1.0", Title: "Editorial Explainer",
@@ -44,9 +47,24 @@ func newMockRegistry(t *testing.T) *mockRegistry {
 				{ID: "kinetic-title", Pack: "launch-kinetic", Version: "0.2.0", Title: "Kinetic Title", Summary: "Big type that punches in.", Contract: ContractHyperFrames, Tags: []string{"kinetic", "title"}, Shapes: []string{"hero_title"}, DefaultFPS: 30, License: "Apache-2.0"},
 			},
 		},
+		{
+			// A tar.gz pack served behind a signed-URL query string: the
+			// install must strip the query and keep the full .tar.gz suffix.
+			ID: "art-motion", Version: "0.1.0", Title: "Art Motion",
+			Summary: "Ink-on-paper walkers.", License: "MIT",
+			Recipes: []Summary{
+				{ID: "ink-walker", Pack: "art-motion", Version: "0.1.0", Title: "Ink Walker", Summary: "A walker drawn in ink.", Contract: ContractRemotion, Tags: []string{"art", "ink"}, Shapes: []string{"image"}, DefaultFPS: 30, License: "MIT"},
+			},
+		},
 	}}
 	for _, p := range m.index.Packs {
+		if p.ID == "art-motion" {
+			m.archives[p.ID] = m.buildTarArchive(p)
+			m.archiveNames[p.ID] = p.ID + ".tar.gz"
+			continue
+		}
 		m.archives[p.ID] = m.buildArchive(p)
+		m.archiveNames[p.ID] = p.ID + ".zip"
 	}
 	return m
 }
@@ -87,11 +105,56 @@ func (m *mockRegistry) buildArchive(p Pack) []byte {
 	return buf.Bytes()
 }
 
+// buildTarArchive builds the same pack layout as buildArchive, as a tar.gz.
+func (m *mockRegistry) buildTarArchive(p Pack) []byte {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	for _, r := range p.Recipes {
+		recipe := Recipe{
+			SchemaVersion: 1, ID: r.ID, Pack: p.ID, Version: p.Version,
+			Title: r.Title, Summary: r.Summary, Contract: r.Contract,
+			Entry: "src/index.js", Tags: r.Tags, Shapes: r.Shapes,
+			DefaultFPS: r.DefaultFPS, License: r.License, Preview: r.Preview,
+			Attribution: "Test fixture",
+		}
+		data, err := json.MarshalIndent(recipe, "", "  ")
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		for _, file := range []struct {
+			name string
+			body []byte
+		}{
+			{r.ID + "/recipe.json", data},
+			{r.ID + "/src/index.js", []byte("// " + r.ID + "\n")},
+		} {
+			if err := w.WriteHeader(&tar.Header{Name: file.name, Mode: 0o644, Size: int64(len(file.body))}); err != nil {
+				m.t.Fatal(err)
+			}
+			if _, err := w.Write(file.body); err != nil {
+				m.t.Fatal(err)
+			}
+		}
+	}
+	if err := w.Close(); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		m.t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 // finalize fills in archive URLs and pins after the server URL is known.
 func (m *mockRegistry) finalize(serverURL string) {
 	for i := range m.index.Packs {
 		p := &m.index.Packs[i]
-		p.ArchiveURL = serverURL + "/packs/" + p.ID + ".zip"
+		p.ArchiveURL = serverURL + "/packs/" + m.archiveNames[p.ID]
+		if p.ID == "art-motion" {
+			// A signed-URL query string: the install must strip it.
+			p.ArchiveURL += "?token=test-token"
+		}
 		sum := sha256.Sum256(m.archives[p.ID])
 		p.SHA256 = hex.EncodeToString(sum[:])
 		p.SizeBytes = int64(len(m.archives[p.ID]))
@@ -104,16 +167,22 @@ func (m *mockRegistry) handler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.index)
 	case strings.HasPrefix(r.URL.Path, "/packs/"):
-		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/packs/"), ".zip")
-		archive, ok := m.archives[id]
+		name := strings.TrimPrefix(r.URL.Path, "/packs/")
+		var archive []byte
+		var ok bool
+		for id, file := range m.archiveNames {
+			if file == name {
+				archive, ok = m.archives[id], true
+				if m.serveBad[id] {
+					archive = []byte("this is not the pinned archive")
+				}
+			}
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		if m.serveBad[id] {
-			archive = []byte("this is not the pinned archive")
-		}
-		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(archive)
 	default:
 		http.NotFound(w, r)
@@ -318,6 +387,94 @@ func TestInstallVerifyAndRemove(t *testing.T) {
 // TestInstallRejectsChecksumMismatch is the negative control: the registry
 // pins one SHA-256 and the server answers with different bytes. Nothing may
 // be installed.
+func TestPackValidateRejectsTraversal(t *testing.T) {
+	good := Pack{
+		ID: "launch-kinetic", Version: "0.2.0", Title: "Launch Kinetic",
+		Summary: "x", ArchiveURL: "https://example.test/pack.zip",
+		SHA256: strings.Repeat("a", 64), SizeBytes: 10, License: "MIT",
+		Recipes: []Summary{{ID: "kinetic-title", Contract: ContractHyperFrames}},
+	}
+	if err := good.Validate(); err != nil {
+		t.Fatalf("a good pack failed validation: %v", err)
+	}
+	bad := func(mut func(*Pack)) Pack {
+		p := good
+		mut(&p)
+		return p
+	}
+	for name, p := range map[string]Pack{
+		"pack id with a slash":     bad(func(p *Pack) { p.ID = "evil/pack" }),
+		"pack id with a backslash": bad(func(p *Pack) { p.ID = `evil\pack` }),
+		"pack id with ..":          bad(func(p *Pack) { p.ID = ".." }),
+		"empty pack id":            bad(func(p *Pack) { p.ID = "" }),
+		"version with a slash":     bad(func(p *Pack) { p.Version = "1.0/x" }),
+		"version with ..":          bad(func(p *Pack) { p.Version = ".." }),
+		"empty recipe id":          bad(func(p *Pack) { p.Recipes[0].ID = "" }),
+		"recipe id with a slash":   bad(func(p *Pack) { p.Recipes[0].ID = "a/b" }),
+		"recipe id with ..":        bad(func(p *Pack) { p.Recipes[0].ID = "../escape" }),
+	} {
+		if err := p.Validate(); err == nil {
+			t.Errorf("%s: Validate passed, want rejection", name)
+		}
+	}
+}
+
+func TestArchiveFileNameStripsQuery(t *testing.T) {
+	pack := &Pack{ID: "launch-kinetic", Version: "0.2.0"}
+	for url, want := range map[string]string{
+		"https://example.test/packs/launch-kinetic.zip?token=secret": "launch-kinetic.zip",
+		"https://example.test/packs/art-motion.tar.gz?token=secret":  "art-motion.tar.gz",
+		"https://example.test/packs/pack.zip":                        "pack.zip",
+		"https://example.test/":                                      "launch-kinetic-0.2.0.zip",
+		"::not a url::":                                              "launch-kinetic-0.2.0.zip",
+	} {
+		if got := archiveFileName(url, pack); got != want {
+			t.Errorf("archiveFileName(%q) = %q, want %q", url, got, want)
+		}
+	}
+}
+
+func TestKeptArchiveName(t *testing.T) {
+	for in, want := range map[string]string{
+		"/tmp/stage/launch-kinetic.zip": "archive.zip",
+		"/tmp/stage/art-motion.tar.gz":  "archive.tar.gz",
+		"/tmp/stage/pack.tgz":           "archive.tgz",
+	} {
+		if got := keptArchiveName(in); got != want {
+			t.Errorf("keptArchiveName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestInstallTarGzPackBehindQueryURL installs the tar.gz pack whose archive
+// URL carries a signed-URL query string: the download must strip the query
+// and the kept archive must keep the full .tar.gz suffix.
+func TestInstallTarGzPackBehindQueryURL(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	res, err := client.Install(ctx, "art-motion", InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Pack != "art-motion" || len(res.Recipes) != 1 || res.Recipes[0] != "ink-walker" {
+		t.Fatalf("install = %+v, want art-motion with ink-walker", res)
+	}
+	if _, err := os.Stat(filepath.Join(res.Dir, "archive.tar.gz")); err != nil {
+		t.Fatalf("kept archive is not archive.tar.gz: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(res.Dir, "ink-walker", "recipe.json")); err != nil {
+		t.Fatalf("installed recipe.json is missing: %v", err)
+	}
+	ver, err := Verify("art-motion", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ver.OK {
+		t.Fatalf("verify = %+v, want ok", ver)
+	}
+}
+
 func TestInstallRejectsChecksumMismatch(t *testing.T) {
 	client, m := setupMock(t)
 	ctx := context.Background()

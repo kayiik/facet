@@ -10,8 +10,10 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -129,8 +131,10 @@ func (c *Client) Install(ctx context.Context, id string, opts InstallOptions) (*
 		return nil, err
 	}
 	// Keep the verified archive beside the unpacked files, so verify can
-	// re-check the install against its pin without downloading again.
-	archiveName := "archive" + filepath.Ext(archive)
+	// re-check the install against its pin without downloading again. The
+	// kept name preserves the archive's full suffix: ".tar.gz" is not an
+	// extension filepath.Ext understands.
+	archiveName := keptArchiveName(archive)
 	if err := os.Rename(archive, filepath.Join(tree, archiveName)); err != nil {
 		return nil, err
 	}
@@ -203,14 +207,38 @@ func validatePackTree(tree string, pack *Pack) ([]string, error) {
 	return found, nil
 }
 
+// keptArchiveName is the name the verified archive is kept under in the
+// install dir. A ".tar.gz" archive keeps its full suffix, so verify and
+// unpack can still tell it from a zip.
+func keptArchiveName(downloaded string) string {
+	if strings.HasSuffix(downloaded, ".tar.gz") {
+		return "archive.tar.gz"
+	}
+	if strings.HasSuffix(downloaded, ".tgz") {
+		return "archive.tgz"
+	}
+	return "archive" + filepath.Ext(downloaded)
+}
+
+// archiveFileName is the local filename for pack's archive. The URL's path
+// is used, not the raw URL: a signed release or CDN URL carries a query
+// string (…/pack.zip?token=…), and the query is not part of the filename —
+// leaving it in would make unpack reject the archive's extension.
+func archiveFileName(archiveURL string, pack *Pack) string {
+	fallback := pack.ID + "-" + pack.Version + ".zip"
+	if u, err := url.Parse(archiveURL); err == nil {
+		if name := path.Base(u.Path); name != "" && name != "." && name != "/" {
+			return name
+		}
+	}
+	return fallback
+}
+
 // downloadVerified fetches pack's archive into dir and returns its path once
 // its SHA-256 matches the pin. A mismatch deletes the file and installs
 // nothing.
 func (c *Client) downloadVerified(ctx context.Context, pack *Pack, dir string) (string, error) {
-	name := filepath.Base(pack.ArchiveURL)
-	if name == "" || name == "." || name == "/" {
-		name = pack.ID + "-" + pack.Version + ".zip"
-	}
+	name := archiveFileName(pack.ArchiveURL, pack)
 	dest := filepath.Join(dir, name)
 	var last error
 	for attempt := 1; attempt <= 3; attempt++ {

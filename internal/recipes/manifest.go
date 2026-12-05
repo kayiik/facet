@@ -100,7 +100,7 @@ func (r Recipe) Validate() error {
 	if !r.Contract.valid() {
 		return fmt.Errorf("recipe %q has contract %q, want one of remotion, hyperframes, canvas-frame", r.ID, r.Contract)
 	}
-	if strings.ContainsAny(r.ID, "/\\") || strings.Contains(r.ID, "..") {
+	if !plainName(r.ID) {
 		return fmt.Errorf("recipe %q has an id that is not a plain name", r.ID)
 	}
 	return nil
@@ -155,10 +155,24 @@ func (p Pack) Validate() error {
 	if p.SizeBytes < 0 {
 		return fmt.Errorf("pack %q has a negative size_bytes", p.ID)
 	}
+	// Pack ids, versions and recipe ids become directory names under
+	// ~/.facet/recipes/ and under the unpack tree, so a registry entry
+	// that smuggles in a separator or ".." could walk out of them. The
+	// index is fetched from a URL the operator can point anywhere, so
+	// the names are checked here, before any of them touches a path.
+	if !plainName(p.ID) {
+		return fmt.Errorf("pack %q has an id that is not a plain name", p.ID)
+	}
+	if !plainName(p.Version) {
+		return fmt.Errorf("pack %q has a version %q that is not a plain name", p.ID, p.Version)
+	}
 	if len(p.Recipes) == 0 {
 		return fmt.Errorf("pack %q lists no recipes", p.ID)
 	}
 	for _, r := range p.Recipes {
+		if !plainName(r.ID) {
+			return fmt.Errorf("pack %q lists recipe %q, which is not a plain name", p.ID, r.ID)
+		}
 		if r.Pack != "" && r.Pack != p.ID {
 			return fmt.Errorf("pack %q lists recipe %q from pack %q", p.ID, r.ID, r.Pack)
 		}
@@ -170,6 +184,13 @@ func (p Pack) Validate() error {
 		}
 	}
 	return nil
+}
+
+// plainName reports whether s is safe to use as one path element: non-empty,
+// with no separator and no "..". A version such as "0.1.0" passes; single
+// dots are fine, only a doubled dot climbs.
+func plainName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/\\") && !strings.Contains(s, "..")
 }
 
 func isHex(s string) bool {
