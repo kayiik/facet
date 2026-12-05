@@ -126,7 +126,10 @@ def main():
                             cwd=ROOT, text=True)
     if synced.returncode != 0:
         raise SystemExit("Could not sync the plugin marketplace version from package.json")
-    if run("git", "status", "--porcelain", "--", ".claude-plugin/marketplace.json"):
+    if run("git", "status", "--porcelain", "--",
+           ".claude-plugin/marketplace.json",
+           ".github/plugin/marketplace.json",
+           ".agents/plugins/marketplace.json"):
         raise SystemExit(f"marketplace.json was out of sync with package.json and has been synced to {version}; "
                          "commit it and build again")
     if run("git", "status", "--porcelain"):

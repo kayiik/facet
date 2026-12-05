@@ -103,18 +103,37 @@ jobs:
         run: go vet ./...
       - name: Build the App
         run: go build -o "${{ runner.temp }}" ./cmd/facet-app
-      # Reuse this job's real binaries and verified kernel. This is a small,
-      # explicitly requested smoke run, not another every-push browser matrix.
+      # Reuse this job's real binaries and verified kernel. Run automatically on
+      # pull requests touching App code/tests/CI, and on manual workflow_dispatch.
+      - name: Detect App browser smoke trigger
+        id: app_smoke
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[].filename' | grep -Eq '^(internal/app/|cmd/facet-app/|tests/app/|playwright\.config\.mjs|package\.json|package-lock\.json|\.github/workflows/ci\.yml)$'; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=false" >> "$GITHUB_OUTPUT"
       - name: Install the App smoke browser
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: steps.app_smoke.outputs.run == 'true'
         run: npx playwright install chromium --with-deps --only-shell
       - name: App browser smoke (local model and provider only)
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: steps.app_smoke.outputs.run == 'true'
         env:
           FACET_APP_BINARY: ${{ runner.temp }}/facet-app
         run: npm run test:app
       - name: Keep App browser failure evidence
-        if: failure() && github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: failure() && steps.app_smoke.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: app-browser-failure
@@ -137,6 +156,8 @@ jobs:
         run: python -m unittest discover -s scripts -p test_release_contract.py -v
       - name: Website staging tests
         run: python -m unittest discover -s scripts -p test_stage_site.py -v
+      - name: Marketplace sync tests
+        run: python -m unittest discover -s scripts -p test_sync_marketplace.py -v
       - name: npm content and version checks (not binary distribution)
         run: node scripts/release-package-smoke.mjs
 
