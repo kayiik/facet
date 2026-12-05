@@ -205,6 +205,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "silence_cutter/remove", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("trimmed.mp4"), "mode": "remove", "silence_threshold_db": -30}), artifacts: 1},
 		{name: "silence_cutter/speed_up", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("faster.mp4"), "mode": "speed_up", "silence_threshold_db": -30}), artifacts: 1},
 		{name: "silence_cutter/mark", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("silences.json"), "mode": "mark", "silence_threshold_db": -30}), artifacts: 1},
+		{name: "canvas_compose/doctor", tool: "canvas_compose", request: req(map[string]any{"operation": "doctor"}), artifacts: 0},
 		{name: "hyperframes_compose/doctor", tool: "hyperframes_compose", request: req(map[string]any{"operation": "doctor"}), artifacts: 0},
 		{name: "hyperframes_compose/scaffold_workspace", tool: "hyperframes_compose", request: req(map[string]any{"operation": "scaffold_workspace", "workspace_path": out("hf-scaffold")}), artifacts: 2},
 		{name: "hyperframes_compose/lint", tool: "hyperframes_compose", setup: func(t *testing.T) { fakeHyperFrames(t, f.video) }, request: req(map[string]any{"operation": "lint", "workspace_path": f.dir}), artifacts: 0},

@@ -1,0 +1,1035 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency stopped-clock Chromium CDP runner for Facet's `canvas-frame`
+ * deterministic composition runtime.
+ *
+ * Recipe contract:
+ *   export const meta = { width, height, fps, duration, seed? };
+ *   export async function init(ctx, opts) { ... }        // optional
+ *   export function renderFrame(ctx, frameOpts) { ... }  // required
+ *
+ * Works offline on Node 18+ using only Node built-in modules, Chromium CDP, and
+ * FFmpeg. Never allows external network requests or Math.random().
+ */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+// ---------------------------------------------------------------------------
+// Manifest validation, seeded RNG, and slice bounds (exported for unit tests)
+// ---------------------------------------------------------------------------
+
+export function validateManifest(meta) {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    throw new Error("canvas-frame manifest must be an object");
+  }
+  const { width, height, fps, duration } = meta;
+  if (!Number.isInteger(width) || width <= 0 || width > 7680) {
+    throw new Error(`manifest width must be an integer in 1..7680, got ${width}`);
+  }
+  if (!Number.isInteger(height) || height <= 0 || height > 4320) {
+    throw new Error(`manifest height must be an integer in 1..4320, got ${height}`);
+  }
+  if (typeof fps !== "number" || !Number.isFinite(fps) || fps <= 0 || fps > 240) {
+    throw new Error(`manifest fps must be a finite number in (0, 240], got ${fps}`);
+  }
+  if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || duration > 3600) {
+    throw new Error(`manifest duration must be a finite number in (0, 3600], got ${duration}`);
+  }
+  const totalFrames = Math.max(1, Math.round(duration * fps));
+  return {
+    id: typeof meta.id === "string" ? meta.id : "",
+    name: typeof meta.name === "string" ? meta.name : "",
+    width,
+    height,
+    fps,
+    duration,
+    seed: meta.seed !== undefined ? meta.seed : 0,
+    totalFrames,
+  };
+}
+
+export function hashSeed(seed, frame = 0) {
+  const h = crypto.createHash("sha256");
+  h.update(String(seed ?? 0));
+  h.update(":");
+  h.update(String(frame));
+  return h.digest().readUInt32LE(0);
+}
+
+/**
+ * Mulberry32 deterministic PRNG returning floats in [0, 1).
+ */
+export function createSeededRng(seed) {
+  let state = (typeof seed === "number" && Number.isFinite(seed))
+    ? (seed >>> 0)
+    : hashSeed(seed, 0);
+  return function rng() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function resolveSliceBounds(totalFrames, fromFrame, toFrame) {
+  if (!Number.isInteger(totalFrames) || totalFrames <= 0) {
+    throw new Error(`totalFrames must be a positive integer, got ${totalFrames}`);
+  }
+  const start = fromFrame === undefined || fromFrame === null ? 0 : fromFrame;
+  const end = toFrame === undefined || toFrame === null ? totalFrames - 1 : toFrame;
+  if (!Number.isInteger(start) || start < 0 || start >= totalFrames) {
+    throw new Error(`from_frame ${start} out of bounds [0, ${totalFrames - 1}]`);
+  }
+  if (!Number.isInteger(end) || end < 0 || end >= totalFrames) {
+    throw new Error(`to_frame ${end} out of bounds [0, ${totalFrames - 1}]`);
+  }
+  if (start > end) {
+    throw new Error(`from_frame (${start}) cannot exceed to_frame (${end})`);
+  }
+  return { fromFrame: start, toFrame: end, count: end - start + 1 };
+}
+
+// ---------------------------------------------------------------------------
+// Minimal RFC 6455 WebSocket client over node:net (Node 18+ zero-dependency)
+// ---------------------------------------------------------------------------
+
+class RawCDPClient {
+  constructor(wsUrl) {
+    this.wsUrl = new URL(wsUrl);
+    this.socket = null;
+    this.buffer = Buffer.alloc(0);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.closed = false;
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      const key = crypto.randomBytes(16).toString("base64");
+      const port = Number(this.wsUrl.port) || 80;
+      const host = this.wsUrl.hostname;
+      const reqPath = this.wsUrl.pathname + this.wsUrl.search;
+
+      const sock = net.createConnection({ host, port }, () => {
+        const headers = [
+          `GET ${reqPath} HTTP/1.1`,
+          `Host: ${host}:${port}`,
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Key: ${key}`,
+          "Sec-WebSocket-Version: 13",
+          "\r\n",
+        ].join("\r\n");
+        sock.write(headers);
+      });
+
+      this.socket = sock;
+      let upgraded = false;
+      let headerBuf = Buffer.alloc(0);
+
+      const onError = (err) => {
+        if (!upgraded) reject(err);
+        else this._rejectAll(err);
+      };
+      sock.on("error", onError);
+      sock.on("close", () => {
+        this.closed = true;
+        this._rejectAll(new Error("CDP WebSocket closed"));
+      });
+
+      sock.on("data", (chunk) => {
+        if (!upgraded) {
+          headerBuf = Buffer.concat([headerBuf, chunk]);
+          const idx = headerBuf.indexOf("\r\n\r\n");
+          if (idx === -1) return;
+          const head = headerBuf.subarray(0, idx).toString("utf8");
+          if (!head.startsWith("HTTP/1.1 101")) {
+            reject(new Error(`CDP WebSocket upgrade failed: ${head.split("\r\n")[0]}`));
+            sock.destroy();
+            return;
+          }
+          upgraded = true;
+          const rest = headerBuf.subarray(idx + 4);
+          if (rest.length > 0) this._onData(rest);
+          resolve();
+          return;
+        }
+        this._onData(chunk);
+      });
+    });
+  }
+
+  _rejectAll(err) {
+    for (const { reject } of this.pending.values()) reject(err);
+    this.pending.clear();
+  }
+
+  _onData(chunk) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 2) {
+      const b0 = this.buffer[0];
+      const b1 = this.buffer[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+
+      if (payloadLen === 126) {
+        if (this.buffer.length < 4) return;
+        payloadLen = this.buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (this.buffer.length < 10) return;
+        const hi = this.buffer.readUInt32BE(2);
+        const lo = this.buffer.readUInt32BE(6);
+        payloadLen = hi * 4294967296 + lo;
+        offset = 10;
+      }
+
+      const maskLen = masked ? 4 : 0;
+      if (this.buffer.length < offset + maskLen + payloadLen) return;
+
+      let payload = this.buffer.subarray(offset + maskLen, offset + maskLen + payloadLen);
+      if (masked) {
+        const mask = this.buffer.subarray(offset, offset + 4);
+        const unmasked = Buffer.alloc(payloadLen);
+        for (let i = 0; i < payloadLen; i++) unmasked[i] = payload[i] ^ mask[i & 3];
+        payload = unmasked;
+      }
+      this.buffer = this.buffer.subarray(offset + maskLen + payloadLen);
+
+      if (opcode === 0x08) {
+        this.close();
+        return;
+      }
+      if (opcode === 0x09) {
+        this._sendFrame(0x0a, payload);
+        continue;
+      }
+      if (opcode === 0x01 || opcode === 0x00) {
+        if (opcode === 0x01) {
+          this._fragment = payload;
+        } else if (this._fragment) {
+          this._fragment = Buffer.concat([this._fragment, payload]);
+        }
+        const fin = (b0 & 0x80) !== 0;
+        if (fin && this._fragment) {
+          const text = this._fragment.toString("utf8");
+          this._fragment = null;
+          this._handleMessage(text);
+        }
+      }
+    }
+  }
+
+  _handleMessage(text) {
+    let msg;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (msg.id && this.pending.has(msg.id)) {
+      const { resolve, reject } = this.pending.get(msg.id);
+      this.pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
+      } else {
+        resolve(msg.result);
+      }
+      return;
+    }
+    if (msg.method) {
+      const handlers = this.listeners.get(msg.method);
+      if (handlers) {
+        for (const fn of handlers) {
+          try { fn(msg.params || {}); } catch { /* ignore listener errors */ }
+        }
+      }
+    }
+  }
+
+  _sendFrame(opcode, payloadBuf) {
+    if (this.closed || !this.socket) return;
+    const len = payloadBuf.length;
+    let header;
+    if (len < 126) {
+      header = Buffer.alloc(2);
+      header[0] = 0x80 | opcode;
+      header[1] = 0x80 | len;
+    } else if (len < 65536) {
+      header = Buffer.alloc(4);
+      header[0] = 0x80 | opcode;
+      header[1] = 0x80 | 126;
+      header.writeUInt16BE(len, 2);
+    } else {
+      header = Buffer.alloc(10);
+      header[0] = 0x80 | opcode;
+      header[1] = 0x80 | 127;
+      header.writeUInt32BE(Math.floor(len / 4294967296), 2);
+      header.writeUInt32BE(len >>> 0, 6);
+    }
+    const mask = crypto.randomBytes(4);
+    const masked = Buffer.alloc(len);
+    for (let i = 0; i < len; i++) masked[i] = payloadBuf[i] ^ mask[i & 3];
+    this.socket.write(Buffer.concat([header, mask, masked]));
+  }
+
+  send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error(`CDP client closed before ${method}`));
+        return;
+      }
+      const id = this.nextId++;
+      this.pending.set(id, { resolve, reject });
+      this._sendFrame(0x01, Buffer.from(JSON.stringify({ id, method, params }), "utf8"));
+    });
+  }
+
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    try { this.socket?.end(); } catch { /* ignore */ }
+    try { this.socket?.destroy(); } catch { /* ignore */ }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Static loopback HTTP server (127.0.0.1:0, zero external network)
+// ---------------------------------------------------------------------------
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+};
+
+function buildHarnessHTML(entryRelUrl) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="facet-canvas"></canvas>
+<script type="module">
+  import * as recipe from ${JSON.stringify(entryRelUrl)};
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function hashSeed32(seed, frame) {
+    const str = String(seed ?? 0) + ":" + String(frame);
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  window.__facetState = {
+    initialized: false,
+    meta: null,
+    ctx: null,
+    canvas: null,
+    props: {},
+    cues: [],
+    seed: 0,
+    totalFrames: 1,
+  };
+
+  window.__facetBootstrap = async function(config) {
+    if (!recipe || typeof recipe.renderFrame !== "function") {
+      throw new Error("recipe must export renderFrame(ctx, frameOpts)");
+    }
+    if (!recipe.meta || typeof recipe.meta !== "object") {
+      throw new Error("recipe must export meta object");
+    }
+    const meta = recipe.meta;
+    const width = Number(config.width || meta.width);
+    const height = Number(config.height || meta.height);
+    const fps = Number(config.fps || meta.fps);
+    const duration = Number(config.duration || meta.duration);
+    const totalFrames = Math.max(1, Math.round(duration * fps));
+    const seed = config.seed !== undefined && config.seed !== null ? config.seed : (meta.seed ?? 0);
+
+    const canvas = document.getElementById("facet-canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+    const ctx = canvas.getContext("2d");
+
+    window.__facetState = {
+      initialized: true,
+      meta: { ...meta, width, height, fps, duration },
+      ctx,
+      canvas,
+      props: config.props || {},
+      cues: config.cues || [],
+      seed,
+      totalFrames,
+    };
+
+    window.__facetSetClockMs(0);
+    if (typeof recipe.init === "function") {
+      const initRng = mulberry32(hashSeed32(seed, -1));
+      await recipe.init(ctx, {
+        width,
+        height,
+        fps,
+        duration,
+        totalFrames,
+        props: window.__facetState.props,
+        cues: window.__facetState.cues,
+        seed,
+        rng: initRng,
+        canvas,
+        document,
+      });
+    }
+    return window.__facetState.meta;
+  };
+
+  window.__facetRenderFrame = async function(frame) {
+    const st = window.__facetState;
+    const t = frame / st.meta.fps;
+    window.__facetSetClockMs(t * 1000);
+    const rng = mulberry32(hashSeed32(st.seed, frame));
+    await recipe.renderFrame(st.ctx, {
+      frame,
+      t,
+      duration: st.meta.duration,
+      fps: st.meta.fps,
+      width: st.meta.width,
+      height: st.meta.height,
+      props: st.props,
+      cues: st.cues,
+      rng,
+      canvas: st.canvas,
+    });
+    return { frame, t };
+  };
+
+  window.__facetReady = true;
+</script>
+</body>
+</html>`;
+}
+
+function buildStoppedClockPreload() {
+  return `(() => {
+    let frozenMs = 0;
+    window.__facetSetClockMs = (ms) => { frozenMs = Number(ms) || 0; };
+    window.__facetViolations = [];
+
+    const OrigDate = Date;
+    function FrozenDate(...args) {
+      if (!(this instanceof FrozenDate)) {
+        return new OrigDate(frozenMs).toString();
+      }
+      if (args.length === 0) return new OrigDate(frozenMs);
+      return new OrigDate(...args);
+    }
+    FrozenDate.prototype = OrigDate.prototype;
+    FrozenDate.now = () => frozenMs;
+    FrozenDate.parse = OrigDate.parse;
+    FrozenDate.UTC = OrigDate.UTC;
+    window.Date = FrozenDate;
+
+    if (window.performance) {
+      try {
+        Object.defineProperty(window.performance, "now", {
+          configurable: true,
+          value: () => frozenMs,
+        });
+      } catch {}
+    }
+
+    // Freeze wall-clock timers so animations only advance when stepped.
+    window.requestAnimationFrame = () => 0;
+    window.cancelAnimationFrame = () => {};
+    window.setInterval = () => 0;
+    window.clearInterval = () => {};
+    window.setTimeout = () => 0;
+    window.clearTimeout = () => {};
+
+    // Forbid Math.random() so recipes must use injected seeded rng().
+    Math.random = function() {
+      const msg = "Math.random() is forbidden in canvas-frame recipes; use the injected seeded rng() instead";
+      window.__facetViolations.push(msg);
+      throw new Error(msg);
+    };
+  })();`;
+}
+
+function startRecipeServer(recipeDir, entryRelPath) {
+  const rootAbs = path.resolve(recipeDir);
+  const entryUrl = "/" + entryRelPath.split(path.sep).join("/");
+  const harnessHTML = buildHarnessHTML(entryUrl);
+
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+      if (reqUrl.pathname === "/__facet_host__.html") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(harnessHTML);
+        return;
+      }
+      const rel = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
+      const target = path.resolve(rootAbs, rel);
+      if (target !== rootAbs && !target.startsWith(rootAbs + path.sep)) {
+        res.writeHead(403);
+        res.end("Forbidden");
+        return;
+      }
+      fs.readFile(target, (err, data) => {
+        if (err) {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
+        }
+        const ext = path.extname(target).toLowerCase();
+        res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+        res.end(data);
+      });
+    });
+
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port, origin: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Chromium launcher & CDP session helpers
+// ---------------------------------------------------------------------------
+
+function launchChromium(browserPath) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
+  const args = [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-sync",
+    "--metrics-recording-only",
+    "--mute-audio",
+    "--no-first-run",
+    "--no-proxy-server",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "about:blank",
+  ];
+
+  const childEnv = { ...process.env };
+  for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
+    delete childEnv[k];
+  }
+  const proc = spawn(browserPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
+  let stderr = "";
+
+  const wsUrlPromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out waiting for Chromium CDP endpoint. stderr: ${stderr.slice(-800)}`));
+    }, 20000);
+
+    const onData = (chunk) => {
+      const text = chunk.toString("utf8");
+      stderr += text;
+      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    };
+    proc.stderr.on("data", onData);
+    proc.stdout.on("data", onData);
+    proc.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chromium exited early with code ${code}. stderr: ${stderr.slice(-800)}`));
+    });
+  });
+
+  const cleanup = () => {
+    try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  };
+
+  return { proc, wsUrlPromise, cleanup };
+}
+
+async function getPageWsUrl(browserWsUrl) {
+  const u = new URL(browserWsUrl);
+  const listUrl = `http://${u.hostname}:${u.port}/json/list`;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const data = await new Promise((resolve, reject) => {
+        http.get(listUrl, (res) => {
+          let body = "";
+          res.on("data", (c) => (body += c));
+          res.on("end", () => {
+            try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
+          });
+        }).on("error", reject);
+      });
+      const page = Array.isArray(data) && data.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+      if (page) return page.webSocketDebuggerUrl;
+    } catch { /* retry briefly */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("No page target found in Chromium");
+}
+
+async function evalChecked(cdp, expression) {
+  const res = await cdp.send("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (res.exceptionDetails) {
+    const desc =
+      res.exceptionDetails.exception?.description ||
+      res.exceptionDetails.text ||
+      "Uncaught recipe exception";
+    throw new Error(desc);
+  }
+  return res.result?.value;
+}
+
+async function captureFramesPass({
+  browserPath,
+  origin,
+  frames,
+  config,
+  onFrameBuffer,
+}) {
+  const chrome = launchChromium(browserPath);
+  let cdp = null;
+  const networkViolations = [];
+  const consoleErrors = [];
+
+  try {
+    const browserWs = await chrome.wsUrlPromise;
+    const pageWs = await getPageWsUrl(browserWs);
+    cdp = new RawCDPClient(pageWs);
+    await cdp.connect();
+
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Network.enable");
+
+    cdp.on("Fetch.requestPaused", async (params) => {
+      const reqUrl = params.request?.url || "";
+      const allowed =
+        reqUrl.startsWith(origin + "/") ||
+        reqUrl === origin ||
+        reqUrl.startsWith("data:") ||
+        reqUrl.startsWith("blob:") ||
+        reqUrl === "about:blank";
+      if (!allowed) {
+        networkViolations.push(reqUrl);
+        try {
+          await cdp.send("Fetch.failRequest", {
+            requestId: params.requestId,
+            errorReason: "BlockedByClient",
+          });
+        } catch { /* ignore */ }
+        return;
+      }
+      try {
+        await cdp.send("Fetch.continueRequest", { requestId: params.requestId });
+      } catch { /* ignore */ }
+    });
+
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      const desc =
+        params.exceptionDetails?.exception?.description ||
+        params.exceptionDetails?.text ||
+        "Runtime exception";
+      consoleErrors.push(desc);
+    });
+
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: buildStoppedClockPreload(),
+    });
+
+    const loaded = new Promise((resolve) => cdp.on("Page.loadEventFired", resolve));
+    const navRes = await cdp.send("Page.navigate", { url: `${origin}/__facet_host__.html` });
+    if (navRes?.errorText) {
+      throw new Error(`Page.navigate failed: ${navRes.errorText}`);
+    }
+    await loaded;
+
+    // Wait briefly for module script to register __facetReady.
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      ready = await evalChecked(cdp, "Boolean(window.__facetReady)");
+      if (ready) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    if (!ready) {
+      const href = await evalChecked(cdp, "location.href");
+      throw new Error(`Harness did not initialize (href=${href}, consoleErrors=${JSON.stringify(consoleErrors)}, networkViolations=${JSON.stringify(networkViolations)})`);
+    }
+
+    const meta = await evalChecked(
+      cdp,
+      `window.__facetBootstrap(${JSON.stringify(config)})`
+    );
+    const validated = validateManifest(meta);
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: validated.width,
+      height: validated.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    const hashes = [];
+    for (const frame of frames) {
+      await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
+      if (networkViolations.length > 0) {
+        throw new Error(
+          `External network request blocked during render: ${networkViolations.join(", ")}`
+        );
+      }
+      const violations = await evalChecked(cdp, "window.__facetViolations || []");
+      if (Array.isArray(violations) && violations.length > 0) {
+        throw new Error(violations[0]);
+      }
+      const shot = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+      });
+      const pngBuf = Buffer.from(shot.data, "base64");
+      const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
+      const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
+      hashes.push({ frame, sha256, md5 });
+      if (onFrameBuffer) {
+        await onFrameBuffer(pngBuf, frame);
+      }
+    }
+
+    if (networkViolations.length > 0) {
+      throw new Error(
+        `External network request blocked during render: ${networkViolations.join(", ")}`
+      );
+    }
+    if (consoleErrors.length > 0) {
+      throw new Error(`Recipe runtime error: ${consoleErrors[0]}`);
+    }
+
+    return { meta: validated, hashes };
+  } finally {
+    cdp?.close();
+    chrome.cleanup();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// FFmpeg video encoding + optional audio muxing
+// ---------------------------------------------------------------------------
+
+function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath }) {
+  fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
+  const args = [
+    "-y",
+    "-loglevel", "error",
+    "-f", "image2pipe",
+    "-vcodec", "png",
+    "-framerate", String(fps),
+    "-i", "pipe:0",
+  ];
+  if (audioPath) {
+    args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest");
+  }
+  args.push(
+    "-c:v", "libx264",
+    "-pix_fmt", "yuv420p",
+    "-movflags", "+faststart",
+    outputPath
+  );
+
+  const proc = spawn(ffmpegPath, args, { stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  proc.stderr.on("data", (c) => (stderr += c.toString("utf8")));
+
+  const done = new Promise((resolve, reject) => {
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`));
+    });
+  });
+
+  const writeFrame = (buf) =>
+    new Promise((resolve, reject) => {
+      if (!proc.stdin.write(buf)) {
+        proc.stdin.once("drain", resolve);
+        proc.stdin.once("error", reject);
+      } else {
+        resolve();
+      }
+    });
+
+  const finish = async () => {
+    proc.stdin.end();
+    await done;
+  };
+
+  return { writeFrame, finish, kill: () => { try { proc.kill("SIGKILL"); } catch {} } };
+}
+
+// ---------------------------------------------------------------------------
+// High-level runner orchestration
+// ---------------------------------------------------------------------------
+
+async function loadMetaLocally(entryAbsPath) {
+  const mod = await import(pathToFileURL(entryAbsPath).href);
+  if (!mod || typeof mod.renderFrame !== "function") {
+    throw new Error("recipe must export renderFrame(ctx, frameOpts)");
+  }
+  return validateManifest(mod.meta);
+}
+
+export async function runCanvasComposition(opts) {
+  const recipeDir = path.resolve(opts.recipeDir);
+  const entryRel = opts.entry || "recipe.mjs";
+  const entryAbs = path.resolve(recipeDir, entryRel);
+  if (!fs.existsSync(entryAbs)) {
+    throw new Error(`recipe entry not found: ${entryAbs}`);
+  }
+
+  const baseMeta = await loadMetaLocally(entryAbs);
+  const effectiveMeta = validateManifest({
+    ...baseMeta,
+    width: opts.width ?? baseMeta.width,
+    height: opts.height ?? baseMeta.height,
+    fps: opts.fps ?? baseMeta.fps,
+    duration: opts.duration ?? baseMeta.duration,
+    seed: opts.seed !== undefined ? opts.seed : baseMeta.seed,
+  });
+
+  const slice = resolveSliceBounds(effectiveMeta.totalFrames, opts.fromFrame, opts.toFrame);
+  const config = {
+    width: effectiveMeta.width,
+    height: effectiveMeta.height,
+    fps: effectiveMeta.fps,
+    duration: effectiveMeta.duration,
+    seed: effectiveMeta.seed,
+    props: opts.props || {},
+    cues: opts.cues || [],
+  };
+
+  const { server, origin } = await startRecipeServer(recipeDir, entryRel);
+  try {
+    let determinismResult = null;
+    if (opts.determinismCheck || opts.validateOnly) {
+      const checkFrames = Array.from(
+        new Set([slice.fromFrame, Math.floor((slice.fromFrame + slice.toFrame) / 2)])
+      );
+      const pass1 = await captureFramesPass({
+        browserPath: opts.browserPath,
+        origin,
+        frames: checkFrames,
+        config,
+      });
+      const pass2 = await captureFramesPass({
+        browserPath: opts.browserPath,
+        origin,
+        frames: checkFrames,
+        config,
+      });
+      const comparisons = [];
+      for (let i = 0; i < checkFrames.length; i++) {
+        const a = pass1.hashes[i];
+        const b = pass2.hashes[i];
+        const match = a.sha256 === b.sha256 && a.md5 === b.md5;
+        comparisons.push({
+          frame: a.frame,
+          sha256: a.sha256,
+          md5: a.md5,
+          pass2_sha256: b.sha256,
+          pass2_md5: b.md5,
+          match,
+        });
+        if (!match) {
+          throw new Error(
+            `Determinism check failed on frame ${a.frame}: pass1=${a.sha256} != pass2=${b.sha256}`
+          );
+        }
+      }
+      determinismResult = { passed: true, frames: comparisons };
+      if (opts.validateOnly) {
+        return {
+          ok: true,
+          operation: "validate",
+          width: effectiveMeta.width,
+          height: effectiveMeta.height,
+          fps: effectiveMeta.fps,
+          duration: effectiveMeta.duration,
+          total_frames: effectiveMeta.totalFrames,
+          from_frame: slice.fromFrame,
+          to_frame: slice.toFrame,
+          determinism_check: determinismResult,
+        };
+      }
+    }
+
+    const frames = [];
+    for (let f = slice.fromFrame; f <= slice.toFrame; f++) frames.push(f);
+
+    const enc = startFFmpegEncoder({
+      ffmpegPath: opts.ffmpegPath || "ffmpeg",
+      fps: effectiveMeta.fps,
+      outputPath: opts.outputPath,
+      audioPath: opts.audioPath || "",
+    });
+    let pass;
+    try {
+      pass = await captureFramesPass({
+        browserPath: opts.browserPath,
+        origin,
+        frames,
+        config,
+        onFrameBuffer: (buf) => enc.writeFrame(buf),
+      });
+      await enc.finish();
+    } catch (err) {
+      enc.kill();
+      throw err;
+    }
+
+    const result = {
+      ok: true,
+      operation: "render",
+      output: opts.outputPath,
+      width: effectiveMeta.width,
+      height: effectiveMeta.height,
+      fps: effectiveMeta.fps,
+      duration: effectiveMeta.duration,
+      total_frames: effectiveMeta.totalFrames,
+      from_frame: slice.fromFrame,
+      to_frame: slice.toFrame,
+      rendered_frames: pass.hashes.length,
+      frame_hashes: pass.hashes,
+    };
+    if (determinismResult) {
+      result.determinism_check = determinismResult;
+    }
+    return result;
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// CLI entry point
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const opts = {
+    recipeDir: "",
+    entry: "recipe.mjs",
+    outputPath: "",
+    audioPath: "",
+    browserPath: "",
+    ffmpegPath: "ffmpeg",
+    determinismCheck: false,
+    validateOnly: false,
+    props: {},
+    cues: [],
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`missing value for ${arg}`);
+      return argv[++i];
+    };
+    switch (arg) {
+      case "--recipe-dir": opts.recipeDir = next(); break;
+      case "--entry": opts.entry = next(); break;
+      case "--output": opts.outputPath = next(); break;
+      case "--audio": opts.audioPath = next(); break;
+      case "--browser": opts.browserPath = next(); break;
+      case "--ffmpeg": opts.ffmpegPath = next(); break;
+      case "--from-frame": opts.fromFrame = Number(next()); break;
+      case "--to-frame": opts.toFrame = Number(next()); break;
+      case "--width": opts.width = Number(next()); break;
+      case "--height": opts.height = Number(next()); break;
+      case "--fps": opts.fps = Number(next()); break;
+      case "--duration": opts.duration = Number(next()); break;
+      case "--seed": opts.seed = next(); break;
+      case "--props": opts.props = JSON.parse(next()); break;
+      case "--cues": opts.cues = JSON.parse(next()); break;
+      case "--determinism-check": opts.determinismCheck = true; break;
+      case "--validate-only": opts.validateOnly = true; break;
+      default:
+        throw new Error(`unknown flag: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  try {
+    const opts = parseArgs(process.argv.slice(2));
+    if (!opts.recipeDir) throw new Error("--recipe-dir is required");
+    if (!opts.browserPath) throw new Error("--browser is required");
+    if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
+    const result = await runCanvasComposition(opts);
+    process.stdout.write(JSON.stringify(result) + "\n");
+  } catch (err) {
+    process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
+    process.exit(1);
+  }
+}

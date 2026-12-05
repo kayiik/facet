@@ -1,0 +1,180 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+import {
+  validateManifest,
+  createSeededRng,
+  hashSeed,
+  resolveSliceBounds,
+  runCanvasComposition,
+} from "./canvas-runner.mjs";
+
+function findBinary(candidates) {
+  for (const name of candidates) {
+    try {
+      const out = execFileSync("which", [name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (out) return out;
+    } catch { /* ignore */ }
+  }
+  return "";
+}
+
+test("validateManifest accepts valid manifest and computes totalFrames", () => {
+  const m = validateManifest({ width: 1280, height: 720, fps: 30, duration: 2.5, seed: 42 });
+  assert.equal(m.width, 1280);
+  assert.equal(m.height, 720);
+  assert.equal(m.fps, 30);
+  assert.equal(m.duration, 2.5);
+  assert.equal(m.totalFrames, 75);
+  assert.equal(m.seed, 42);
+});
+
+test("validateManifest rejects invalid dimensions, fps, and duration", () => {
+  assert.throws(() => validateManifest(null), /manifest must be an object/);
+  assert.throws(() => validateManifest({ width: 0, height: 720, fps: 30, duration: 1 }), /width/);
+  assert.throws(() => validateManifest({ width: 1280, height: -1, fps: 30, duration: 1 }), /height/);
+  assert.throws(() => validateManifest({ width: 1280, height: 720, fps: 0, duration: 1 }), /fps/);
+  assert.throws(() => validateManifest({ width: 1280, height: 720, fps: 30, duration: 0 }), /duration/);
+});
+
+test("createSeededRng is deterministic and distinct across seeds", () => {
+  const a1 = createSeededRng(hashSeed("scene-1", 5));
+  const a2 = createSeededRng(hashSeed("scene-1", 5));
+  const b = createSeededRng(hashSeed("scene-1", 6));
+  const seq1 = Array.from({ length: 8 }, () => a1());
+  const seq2 = Array.from({ length: 8 }, () => a2());
+  const seqB = Array.from({ length: 8 }, () => b());
+  assert.deepEqual(seq1, seq2);
+  assert.notDeepEqual(seq1, seqB);
+  for (const v of seq1) {
+    assert.ok(v >= 0 && v < 1);
+  }
+});
+
+test("resolveSliceBounds defaults and validates bounds", () => {
+  assert.deepEqual(resolveSliceBounds(60, undefined, undefined), { fromFrame: 0, toFrame: 59, count: 60 });
+  assert.deepEqual(resolveSliceBounds(60, 10, 20), { fromFrame: 10, toFrame: 20, count: 11 });
+  assert.throws(() => resolveSliceBounds(60, -1, 10), /out of bounds/);
+  assert.throws(() => resolveSliceBounds(60, 0, 60), /out of bounds/);
+  assert.throws(() => resolveSliceBounds(60, 25, 10), /cannot exceed/);
+});
+
+const browserPath = findBinary(["chromium", "chromium-browser", "google-chrome"]);
+const ffmpegPath = findBinary(["ffmpeg"]);
+
+test("offline render + determinism regression produces byte-identical frame hashes", { skip: !browserPath || !ffmpegPath }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-ok-"));
+  try {
+    const recipeSrc = `
+      export const meta = { id: "fixture-ok", width: 320, height: 180, fps: 10, duration: 0.4, seed: "demo-seed" };
+      export async function init(ctx, opts) {
+        ctx.textBaseline = "top";
+      }
+      export function renderFrame(ctx, { frame, t, duration, width, height, props, rng }) {
+        ctx.fillStyle = "#101820";
+        ctx.fillRect(0, 0, width, height);
+        const jitter = Math.floor(rng() * 10);
+        const x = Math.floor((t / duration) * (width - 40)) + jitter;
+        ctx.fillStyle = props.accent || "#f2aa4c";
+        ctx.fillRect(x, 60, 32, 32);
+      }
+    `;
+    fs.writeFileSync(path.join(dir, "recipe.mjs"), recipeSrc, "utf8");
+
+    const out1 = path.join(dir, "render1.mp4");
+    const out2 = path.join(dir, "render2.mp4");
+
+    let r1;
+    try {
+      r1 = await runCanvasComposition({
+        recipeDir: dir,
+        outputPath: out1,
+        browserPath,
+        ffmpegPath,
+        determinismCheck: true,
+        props: { accent: "#00d4ff" },
+      });
+    } catch (err) {
+      if (String(err?.message || "").includes("ERR_BLOCKED_BY_ADMINISTRATOR")) {
+        t.skip("Chromium enterprise policy blocks loopback navigation in this environment");
+        return;
+      }
+      throw err;
+    }
+    const r2 = await runCanvasComposition({
+      recipeDir: dir,
+      outputPath: out2,
+      browserPath,
+      ffmpegPath,
+      props: { accent: "#00d4ff" },
+    });
+
+    assert.equal(r1.ok, true);
+    assert.equal(r1.rendered_frames, 4);
+    assert.equal(r1.determinism_check.passed, true);
+    assert.ok(fs.existsSync(out1) && fs.statSync(out1).size > 0);
+    assert.ok(fs.existsSync(out2) && fs.statSync(out2).size > 0);
+    assert.deepEqual(r1.frame_hashes, r2.frame_hashes);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("negative control: recipe calling Math.random() fails validation", { skip: !browserPath }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-rand-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "recipe.mjs"),
+      `export const meta = { width: 160, height: 90, fps: 10, duration: 0.2 };
+       export function renderFrame(ctx) {
+         ctx.fillRect(Math.random() * 50, 10, 20, 20);
+       }\n`,
+      "utf8"
+    );
+    try {
+      await runCanvasComposition({ recipeDir: dir, browserPath, validateOnly: true });
+      assert.fail("expected validation failure");
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (msg.includes("ERR_BLOCKED_BY_ADMINISTRATOR")) {
+        t.skip("Chromium enterprise policy blocks loopback navigation in this environment");
+        return;
+      }
+      assert.match(msg, /Math\.random\(\) is forbidden/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("negative control: recipe attempting external network request fails validation", { skip: !browserPath }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-net-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "recipe.mjs"),
+      `export const meta = { width: 160, height: 90, fps: 10, duration: 0.2 };
+       export async function renderFrame(ctx) {
+         try { await fetch("https://example.com/pixel.png"); } catch {}
+         ctx.fillRect(0, 0, 10, 10);
+       }\n`,
+      "utf8"
+    );
+    try {
+      await runCanvasComposition({ recipeDir: dir, browserPath, validateOnly: true });
+      assert.fail("expected validation failure");
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (msg.includes("ERR_BLOCKED_BY_ADMINISTRATOR")) {
+        t.skip("Chromium enterprise policy blocks loopback navigation in this environment");
+        return;
+      }
+      assert.match(msg, /External network request blocked/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

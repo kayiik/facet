@@ -28,6 +28,7 @@ const maxDiagnostic = 8192
 var names = []string{
 	"audio_mix",
 	"audio_probe",
+	"canvas_compose",
 	"color_grade",
 	"direct_clip_search",
 	"edge_tts",
@@ -270,6 +271,7 @@ var deterministicTools = map[string]bool{
 	"video_trimmer": true,
 	"color_grade":   true,
 	"subtitle_gen":  true,
+	"canvas_compose": true,
 	"video_compose": true,
 	"media_probe":   true,
 	"audio_probe":   true,
@@ -702,6 +704,8 @@ func summary(name string) map[string]any {
 		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency(), browserDependency())
 	case "ffmpeg_caption_burn":
 		deps = append(deps, dependency("ffmpeg"))
+	case "canvas_compose":
+		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
 	case "hyperframes_compose":
 		// HyperFrames runs from the pinned install under the runtime's
 		// dependencies with node; there is no unpinned npx fallback.
@@ -812,6 +816,7 @@ var capabilities = map[string]string{
 	"gflow_image":         "Google Flow Imagen 4 / Nano Banana 2 image generation",
 	"gflow_video":         "Google Flow Veo 3.1 cinematic video generation and 4K upsampling",
 	"hyperframes_compose": "HTML/CSS/GSAP video composition",
+	"canvas_compose":      "Deterministic offline Canvas/SVG/WebGL video composition via stopped-clock Chromium CDP",
 	"image_selector":      "image provider discovery, facts, and explainable ranking",
 	"kling_video":         "cloud AI video generation via Kling",
 	"media_probe":         "media inspection",
@@ -960,6 +965,24 @@ var schemas = map[string]any{
 	"silence_cutter": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "mode": map[string]any{"enum": []string{"remove", "speed_up", "mark"}, "default": "remove"},
 		"silence_threshold_db": map[string]any{"type": "number", "default": -35}, "min_silence_duration": map[string]any{"type": "number", "default": 0.5}, "padding_seconds": map[string]any{"type": "number", "default": 0.08},
+	}},
+	"canvas_compose": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
+		"operation":         map[string]any{"enum": []string{"doctor", "validate", "render"}},
+		"recipe_dir":        map[string]any{"type": "string"},
+		"entry":             map[string]any{"type": "string"},
+		"output_path":       map[string]any{"type": "string"},
+		"audio_path":        map[string]any{"type": "string"},
+		"width":             map[string]any{"type": "integer", "minimum": 1},
+		"height":            map[string]any{"type": "integer", "minimum": 1},
+		"fps":               map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"duration":          map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"seed":              map[string]any{"type": "string"},
+		"props":             map[string]any{"type": "object"},
+		"cues":              map[string]any{"type": "array"},
+		"from_frame":        map[string]any{"type": "integer", "minimum": 0},
+		"to_frame":          map[string]any{"type": "integer", "minimum": 0},
+		"determinism_check": map[string]any{"type": "boolean"},
+		"timeout_seconds":   map[string]any{"type": "integer", "minimum": 1},
 	}},
 	"hyperframes_compose": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
 		"operation":      map[string]any{"enum": []string{"doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"}},
@@ -1150,6 +1173,22 @@ var resultSchemas = map[string]any{
 		"speech_segments":          describedSchema(objectArraySchema([]string{"start", "end"}, map[string]any{"start": numberSchema(), "end": numberSchema(), "speed": numberSchema()}), "mark"),
 		"total_duration":           describedSchema(numberSchema(), "mark"),
 		"silence_duration_seconds": describedSchema(numberSchema(), "mark"),
+	}),
+	"canvas_compose": objectSchema([]string{"operation"}, map[string]any{
+		"operation":         enumSchema("doctor", "validate", "render"),
+		"ok":                booleanSchema(),
+		"runtime_check":     describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
+		"output":            describedSchema(stringSchema(), "render: the rendered video"),
+		"width":             integerSchema(),
+		"height":            integerSchema(),
+		"fps":               numberSchema(),
+		"duration":          numberSchema(),
+		"total_frames":      integerSchema(),
+		"from_frame":        integerSchema(),
+		"to_frame":          integerSchema(),
+		"rendered_frames":   integerSchema(),
+		"frame_hashes":      describedSchema(objectArraySchema([]string{"frame", "sha256", "md5"}, map[string]any{"frame": integerSchema(), "sha256": stringSchema(), "md5": stringSchema()}), "per-frame SHA-256 and MD5 receipts"),
+		"determinism_check": describedSchema(map[string]any{"type": "object"}, "validate and render with determinism_check: pass/fail and frame comparisons"),
 	}),
 	"hyperframes_compose": objectSchema([]string{"operation"}, map[string]any{
 		"operation":     enumSchema("doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"),
@@ -1362,6 +1401,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFFmpegCaptionBurnContext(ctx, op, data)
 	case "silence_cutter":
 		return doSilenceCutterContext(ctx, op, data)
+	case "canvas_compose":
+		return doCanvasComposeContext(ctx, op, data)
 	case "hyperframes_compose":
 		return doHyperFramesComposeContext(ctx, op, data)
 	case "audio_mix":
