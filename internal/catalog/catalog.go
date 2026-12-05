@@ -27,7 +27,7 @@ var (
 	Categories = []string{"generated", "animation", "cinematic", "documentary", "footage", "screen", "avatar", "localization", "hybrid", "repurpose"}
 	StartsFrom = []string{"topic", "product", "website", "footage", "audio", "track", "reference", "script", "brief"}
 	// Capabilities are what tools provide and what pipeline stages need.
-	Capabilities     = []string{"voice", "image_stock", "image_generation", "video_stock", "video_generation", "music", "sfx", "transcription", "capture", "avatar", "composition", "editing", "audio", "captions", "analysis", "review", "studio_checks"}
+	Capabilities     = []string{"voice", "image_stock", "image_generation", "video_stock", "video_generation", "music", "sfx", "transcription", "capture", "avatar", "composition", "editing", "audio", "captions", "analysis", "review", "studio_checks", "recipes"}
 	RendererFamilies = []string{"explainer-data", "explainer-teacher", "product-reveal", "screen-demo", "animation-first", "cinematic-trailer", "documentary-montage", "presenter"}
 	Runtimes         = []string{"remotion", "hyperframes", "ffmpeg"}
 	Modes            = []string{"templated", "atelier"}

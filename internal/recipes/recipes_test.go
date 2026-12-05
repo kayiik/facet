@@ -1,0 +1,462 @@
+package recipes
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// mockRegistry is a loopback registry: an index.json plus one zip archive
+// per pack, built in memory. serveBad, when set, serves a corrupted archive
+// for the named pack, so the pin no longer matches.
+type mockRegistry struct {
+	t        *testing.T
+	index    Index
+	archives map[string][]byte
+	serveBad map[string]bool
+}
+
+func newMockRegistry(t *testing.T) *mockRegistry {
+	t.Helper()
+	m := &mockRegistry{t: t, archives: map[string][]byte{}, serveBad: map[string]bool{}}
+	m.index = Index{SchemaVersion: 1, Packs: []Pack{
+		{
+			ID: "editorial-explainer", Version: "0.1.0", Title: "Editorial Explainer",
+			Summary: "Step-pipeline decks and spatial-board maps.", License: "MIT",
+			Recipes: []Summary{
+				{ID: "step-pipeline", Pack: "editorial-explainer", Version: "0.1.0", Title: "Step Pipeline Deck", Summary: "A deck that walks through steps.", Contract: ContractRemotion, Tags: []string{"explainer", "steps"}, Shapes: []string{"text_card"}, DefaultFPS: 30, License: "MIT", Preview: Preview{Kind: "image", URL: "https://example.test/preview/step-pipeline.png", Width: 640, Height: 360}},
+				{ID: "rough-map", Pack: "editorial-explainer", Version: "0.1.0", Title: "Rough.js Map", Summary: "A hand-drawn spatial board map.", Contract: ContractCanvasFrame, Tags: []string{"explainer", "map"}, Shapes: []string{"image"}, DefaultFPS: 30, License: "MIT"},
+			},
+		},
+		{
+			ID: "launch-kinetic", Version: "0.2.0", Title: "Launch Kinetic",
+			Summary: "Kinetic typography for launch reels.", License: "Apache-2.0",
+			Recipes: []Summary{
+				{ID: "kinetic-title", Pack: "launch-kinetic", Version: "0.2.0", Title: "Kinetic Title", Summary: "Big type that punches in.", Contract: ContractHyperFrames, Tags: []string{"kinetic", "title"}, Shapes: []string{"hero_title"}, DefaultFPS: 30, License: "Apache-2.0"},
+			},
+		},
+	}}
+	for _, p := range m.index.Packs {
+		m.archives[p.ID] = m.buildArchive(p)
+	}
+	return m
+}
+
+func (m *mockRegistry) buildArchive(p Pack) []byte {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, r := range p.Recipes {
+		recipe := Recipe{
+			SchemaVersion: 1, ID: r.ID, Pack: p.ID, Version: p.Version,
+			Title: r.Title, Summary: r.Summary, Contract: r.Contract,
+			Entry: "src/index.js", Tags: r.Tags, Shapes: r.Shapes,
+			DefaultFPS: r.DefaultFPS, License: r.License, Preview: r.Preview,
+			Attribution: "Test fixture",
+		}
+		data, err := json.MarshalIndent(recipe, "", "  ")
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		fw, err := w.Create(r.ID + "/recipe.json")
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		if _, err := fw.Write(data); err != nil {
+			m.t.Fatal(err)
+		}
+		fw, err = w.Create(r.ID + "/src/index.js")
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		if _, err := fw.Write([]byte("// " + r.ID + "\n")); err != nil {
+			m.t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		m.t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// finalize fills in archive URLs and pins after the server URL is known.
+func (m *mockRegistry) finalize(serverURL string) {
+	for i := range m.index.Packs {
+		p := &m.index.Packs[i]
+		p.ArchiveURL = serverURL + "/packs/" + p.ID + ".zip"
+		sum := sha256.Sum256(m.archives[p.ID])
+		p.SHA256 = hex.EncodeToString(sum[:])
+		p.SizeBytes = int64(len(m.archives[p.ID]))
+	}
+}
+
+func (m *mockRegistry) handler(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/index.json":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m.index)
+	case strings.HasPrefix(r.URL.Path, "/packs/"):
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/packs/"), ".zip")
+		archive, ok := m.archives[id]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if m.serveBad[id] {
+			archive = []byte("this is not the pinned archive")
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write(archive)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func setupMock(t *testing.T) (*Client, *mockRegistry) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("FACET_HOME", home)
+	m := newMockRegistry(t)
+	server := httptest.NewServer(http.HandlerFunc(m.handler))
+	t.Cleanup(server.Close)
+	m.finalize(server.URL)
+	client := &Client{RegistryURL: server.URL + "/index.json", Version: "test"}
+	return client, m
+}
+
+func TestSearchFindsByTitleSummaryAndTag(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	found, err := client.Search(ctx, SearchOptions{Query: "kinetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "kinetic-title" {
+		t.Fatalf("search kinetic = %v, want [kinetic-title]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Query: "steps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "step-pipeline" {
+		t.Fatalf("search steps = %v, want [step-pipeline]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Query: "explainer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 {
+		t.Fatalf("search explainer = %v, want 2 recipes", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Tags: []string{"map"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "rough-map" {
+		t.Fatalf("search tag map = %v, want [rough-map]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Contract: ContractCanvasFrame})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "rough-map" {
+		t.Fatalf("search contract canvas-frame = %v, want [rough-map]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Query: "nothing matches this"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 0 {
+		t.Fatalf("search no-match = %v, want none", ids(found))
+	}
+}
+
+func ids(found []Summary) []string {
+	var out []string
+	for _, r := range found {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+func TestDescribeRecipeAndPack(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	d, err := client.Describe(ctx, "step-pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != "recipe" || d.Recipe == nil || d.Recipe.Contract != ContractRemotion {
+		t.Fatalf("describe step-pipeline = %+v, want a remotion recipe", d)
+	}
+	if d.Pack.ID != "editorial-explainer" || d.Installed {
+		t.Fatalf("describe step-pipeline pack = %s installed=%v, want editorial-explainer false", d.Pack.ID, d.Installed)
+	}
+
+	d, err = client.Describe(ctx, "launch-kinetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != "pack" || len(d.Recipes) != 1 || d.Recipes[0].ID != "kinetic-title" {
+		t.Fatalf("describe launch-kinetic = %+v, want a pack with kinetic-title", d)
+	}
+
+	if _, err := client.Describe(ctx, "no-such-recipe"); err == nil {
+		t.Fatal("describe of an unknown id succeeded")
+	} else if _, ok := err.(*PackNotFound); !ok {
+		t.Fatalf("describe unknown id: err = %v, want PackNotFound", err)
+	}
+}
+
+func TestInstallVerifyAndRemove(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	res, err := client.Install(ctx, "editorial-explainer", InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Pack != "editorial-explainer" || res.Version != "0.1.0" || len(res.Recipes) != 2 {
+		t.Fatalf("install = %+v, want editorial-explainer 0.1.0 with 2 recipes", res)
+	}
+	if _, err := os.Stat(filepath.Join(res.Dir, "step-pipeline", "recipe.json")); err != nil {
+		t.Fatalf("installed recipe.json is missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(res.Dir, "archive.zip")); err != nil {
+		t.Fatalf("kept archive is missing: %v", err)
+	}
+	// The installed recipe.json is the full manifest, not the index summary.
+	full, err := ReadInstalledRecipe(res.Dir, "rough-map")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Contract != ContractCanvasFrame || full.Entry != "src/index.js" || full.Attribution == "" {
+		t.Fatalf("installed rough-map = %+v, want the full manifest", full)
+	}
+
+	// Installing again without --force reports already installed, and does
+	// not touch the directory.
+	again, err := client.Install(ctx, "editorial-explainer", InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.AlreadyInstalled || again.Dir != res.Dir {
+		t.Fatalf("second install = %+v, want already-installed at %s", again, res.Dir)
+	}
+
+	installed, err := ListInstalled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(installed) != 1 || installed[0].Pack != "editorial-explainer" {
+		t.Fatalf("list installed = %+v, want [editorial-explainer]", installed)
+	}
+
+	// Describe now reports installed, and info reads the full manifest.
+	d, err := client.Describe(ctx, "step-pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Installed || d.InstallDir != res.Dir || d.Recipe.Entry != "src/index.js" {
+		t.Fatalf("describe after install = installed=%v dir=%q entry=%q", d.Installed, d.InstallDir, d.Recipe.Entry)
+	}
+
+	ver, err := Verify("editorial-explainer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ver.OK {
+		t.Fatalf("verify = %+v, want ok", ver)
+	}
+
+	// Corrupting the kept archive must fail verify.
+	archive := filepath.Join(res.Dir, "archive.zip")
+	if err := os.WriteFile(archive, []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ver, err = Verify("editorial-explainer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ver.OK || len(ver.Problems) == 0 {
+		t.Fatalf("verify after tampering = %+v, want not ok", ver)
+	}
+
+	dir, err := Remove("editorial-explainer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != res.Dir {
+		t.Fatalf("remove = %q, want %q", dir, res.Dir)
+	}
+	if _, err := os.Stat(res.Dir); !os.IsNotExist(err) {
+		t.Fatalf("install dir still exists after remove: %v", err)
+	}
+	if _, err := Remove("editorial-explainer", ""); err == nil {
+		t.Fatal("removing an uninstalled pack succeeded")
+	}
+	if _, err := Verify("editorial-explainer", ""); err == nil {
+		t.Fatal("verifying an uninstalled pack succeeded")
+	}
+}
+
+// TestInstallRejectsChecksumMismatch is the negative control: the registry
+// pins one SHA-256 and the server answers with different bytes. Nothing may
+// be installed.
+func TestInstallRejectsChecksumMismatch(t *testing.T) {
+	client, m := setupMock(t)
+	ctx := context.Background()
+	m.serveBad["launch-kinetic"] = true
+
+	_, err := client.Install(ctx, "launch-kinetic", InstallOptions{})
+	if err == nil {
+		t.Fatal("install with a mismatched archive succeeded")
+	}
+	if !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("install mismatch: err = %v, want a SHA-256 complaint", err)
+	}
+	installed, err := ListInstalled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(installed) != 0 {
+		t.Fatalf("list installed = %+v, want none after a rejected install", installed)
+	}
+	if _, err := os.Stat(InstallDir("launch-kinetic", "0.2.0")); !os.IsNotExist(err) {
+		t.Fatalf("install dir exists after a rejected install: %v", err)
+	}
+}
+
+func TestInstallByRecipeIDAndVersion(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	// A recipe id installs the pack that carries it.
+	res, err := client.Install(ctx, "kinetic-title", InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Pack != "launch-kinetic" || res.Version != "0.2.0" {
+		t.Fatalf("install kinetic-title = %+v, want launch-kinetic 0.2.0", res)
+	}
+
+	// A wrong version is not found.
+	if _, err := client.Install(ctx, "launch-kinetic", InstallOptions{Version: "9.9.9"}); err == nil {
+		t.Fatal("install of a missing version succeeded")
+	}
+}
+
+func TestInstallRejectsUnlistedRecipe(t *testing.T) {
+	client, m := setupMock(t)
+	ctx := context.Background()
+	// Rebuild the launch-kinetic archive with an extra recipe the index
+	// never lists: the pack must not install.
+	pack := m.index.Packs[1]
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	fw, err := w.Create("kinetic-title/recipe.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(Recipe{SchemaVersion: 1, ID: "kinetic-title", Pack: pack.ID, Version: pack.Version, Title: "Kinetic Title", Summary: "x", Contract: ContractHyperFrames, Entry: "src/index.js", License: "Apache-2.0"})
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	fw, err = w.Create("sneaky/recipe.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ = json.Marshal(Recipe{SchemaVersion: 1, ID: "sneaky", Pack: pack.ID, Version: pack.Version, Title: "Sneaky", Summary: "x", Contract: ContractHyperFrames, Entry: "src/index.js", License: "MIT"})
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m.archives[pack.ID] = buf.Bytes()
+	sum := sha256.Sum256(buf.Bytes())
+	m.index.Packs[1].SHA256 = hex.EncodeToString(sum[:])
+	m.index.Packs[1].SizeBytes = int64(len(buf.Bytes()))
+
+	if _, err := client.Install(ctx, "launch-kinetic", InstallOptions{}); err == nil {
+		t.Fatal("install of a pack with an unlisted recipe succeeded")
+	} else if !strings.Contains(err.Error(), "does not list") {
+		t.Fatalf("install unlisted recipe: err = %v", err)
+	}
+}
+
+func TestRegistryURLResolution(t *testing.T) {
+	if got := RegistryURL("https://example.test/index.json"); got != "https://example.test/index.json" {
+		t.Fatalf("flag URL = %q", got)
+	}
+	t.Setenv("FACET_RECIPES_REGISTRY_URL", "https://env.test/index.json")
+	if got := RegistryURL(""); got != "https://env.test/index.json" {
+		t.Fatalf("env URL = %q", got)
+	}
+	if got := RegistryURL("https://flag.test/index.json"); got != "https://flag.test/index.json" {
+		t.Fatalf("flag over env = %q", got)
+	}
+	t.Setenv("FACET_RECIPES_REGISTRY_URL", "")
+	if got := RegistryURL(""); got != DefaultRegistryURL {
+		t.Fatalf("default URL = %q", got)
+	}
+}
+
+func TestCLIEndToEndAgainstMockRegistry(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+
+	// list is empty before any install.
+	if code := listCLI(nil, false, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "No recipe packs") {
+		t.Fatalf("list empty: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+
+	// search prints a clean table and nothing on stderr.
+	if code := searchCLI(ctx, client, []string{"kinetic"}, "", "", 0, false, &stdout, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), "kinetic-title") {
+		t.Fatalf("search: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+
+	// info as JSON parses and names the recipe.
+	if code := infoCLI(ctx, client, []string{"step-pipeline"}, true, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("info --json: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+		t.Fatalf("info --json is not JSON: %v\n%s", err, stdout.String())
+	}
+	if envelope["ok"] != true || envelope["operation"] != "recipes_info" {
+		t.Fatalf("info --json envelope = %v", envelope)
+	}
+	stdout.Reset()
+
+	// install, verify and remove through the CLI functions.
+	if code := installCLI(ctx, client, []string{"launch-kinetic"}, "", false, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("install: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := verifyCLI([]string{"launch-kinetic"}, false, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := removeCLI([]string{"launch-kinetic"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("remove: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}

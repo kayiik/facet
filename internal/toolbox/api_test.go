@@ -43,7 +43,7 @@ func TestEffectsForAgreesWithEveryPublishedSurface(t *testing.T) {
 		}
 	}
 	sort.Strings(readOnly)
-	want := []string{"audio_probe", "image_selector", "media_probe", "music_library", "plan_check", "script_check", "video_selector"}
+	want := []string{"audio_probe", "image_selector", "media_probe", "music_library", "plan_check", "recipe_describe", "recipe_search", "script_check", "video_selector"}
 	if !reflect.DeepEqual(readOnly, want) {
 		t.Fatalf("read-only tools = %v, want %v", readOnly, want)
 	}

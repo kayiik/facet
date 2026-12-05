@@ -16,6 +16,7 @@ import (
 	"github.com/kayiik/facet/internal/hook"
 	"github.com/kayiik/facet/internal/mcpserver"
 	"github.com/kayiik/facet/internal/planning"
+	"github.com/kayiik/facet/internal/recipes"
 	"github.com/kayiik/facet/internal/toolbox"
 	"github.com/kayiik/facet/internal/wire"
 )
@@ -39,6 +40,7 @@ Commands:
   components         Show the components Facet's tools run on, and which are missing
   install <name>...  Install components beside facet (pinned, checksum-verified)
   remove <name>...   Remove components facet install installed
+  recipes <op> ...   Search, describe and install recipe packs from the marketplace
   setup              Ask which components to install, and install them
   mcp                Serve Facet's tools to an agent over MCP (stdio)
   wire               Wire Facet into an agentic CLI at user or project scope
@@ -103,6 +105,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	case "components", "install", "remove", "setup":
 		return components.CLI(args, os.Stdin, stdout, stderr, Version)
+
+	case "recipes":
+		return recipes.CLI(args, os.Stdin, stdout, stderr, Version)
 
 	case "mcp":
 		fs := flag.NewFlagSet("mcp", flag.ExitOnError)

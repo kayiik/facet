@@ -91,6 +91,10 @@ var toolMeta = map[string]Meta{
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},
 	"hyperframes_compose": {Capabilities: []string{"composition"}, Knowledge: []string{kHyperRT, vHyper}},
 
+	"recipe_search":   {Capabilities: []string{"recipes"}},
+	"recipe_describe": {Capabilities: []string{"recipes"}},
+	"recipe_install":  {Capabilities: []string{"recipes"}},
+
 	"source_edit":    {Capabilities: []string{"editing"}, Knowledge: []string{kEditing, kFFmpegRT}},
 	"video_trimmer":  {Capabilities: []string{"editing"}, Knowledge: []string{kEditing, kFFmpegRT}},
 	"video_stitch":   {Capabilities: []string{"editing"}, Knowledge: []string{kEditing, kFFmpegRT}},
