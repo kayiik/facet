@@ -122,7 +122,7 @@ func TestWireCompaEditsItsConfigurationAndRemovesExactly(t *testing.T) {
 	original, _ := os.ReadFile(c.config)
 
 	out := mustRun(t, "compa")
-	for _, want := range []string{"compa (user) -> " + c.workspace, "turn MCP on", "MCP call limit 600 s", "ask before each of 8 paid tools", "Restart Service", "/approve"} {
+	for _, want := range []string{"compa (user) -> " + c.workspace, "turn MCP on", "MCP call limit 600 s", fmt.Sprintf("ask before each of %d paid tools", len(paidTools())), "Restart Service", "/approve"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -148,7 +148,8 @@ func TestWireCompaEditsItsConfigurationAndRemovesExactly(t *testing.T) {
 		t.Fatalf("tools.mcp = %v", dig(doc, "tools", "mcp"))
 	}
 	rules := compaRuleList(t, doc)
-	if len(rules) != 10 {
+	paidCount := len(paidTools())
+	if len(rules) != paidCount+2 {
 		t.Fatalf("rules = %v", rules)
 	}
 	for i, tool := range paidTools() {
@@ -156,8 +157,8 @@ func TestWireCompaEditsItsConfigurationAndRemovesExactly(t *testing.T) {
 			t.Errorf("rule %d = %v, want an ask rule for %s first", i, rules[i], tool)
 		}
 	}
-	if rules[8]["source"] != "module:*" || rules[9]["tool"] != "install_skill" {
-		t.Errorf("the default rules moved: %v", rules[8:])
+	if rules[paidCount]["source"] != "module:*" || rules[paidCount+1]["tool"] != "install_skill" {
+		t.Errorf("the default rules moved: %v", rules[paidCount:])
 	}
 
 	status := mustRun(t, "--status")

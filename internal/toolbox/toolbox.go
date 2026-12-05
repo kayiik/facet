@@ -35,6 +35,7 @@ var names = []string{
 	"ffmpeg_caption_burn",
 	"flux_image",
 	"frame_sample",
+	"gflow_audio",
 	"gflow_image",
 	"gflow_video",
 	"hyperframes_compose",
@@ -193,8 +194,8 @@ func executionFor(tool string) Execution {
 		// though it runs a local binary.
 		provider = "hyperframes"
 		network = true
-	case "gflow_video", "gflow_image":
-		provider = "google_flow"
+	case "gflow_audio", "gflow_video", "gflow_image":
+		provider = "gflow"
 		network = true
 	}
 	zero := 0.0
@@ -215,6 +216,7 @@ func executionFor(tool string) Execution {
 // amount is known. Every surface — the listing, describe, the envelope and
 // EffectsFor — derives it from this set rather than restating it.
 var chargeableTools = map[string]bool{
+	"gflow_audio":    true,
 	"gflow_video":    true,
 	"gflow_image":    true,
 	"openai_image":   true,
@@ -729,8 +731,12 @@ func summary(name string) map[string]any {
 		deps = append(deps, envAnyDependency("FAL_KEY", "KLING_API_KEY"))
 	case "piper_tts":
 		deps = append(deps, dependency("piper"))
-	case "gflow_video", "gflow_image":
-		deps = append(deps, dependency("gflow"))
+	case "gflow_audio", "gflow_video", "gflow_image":
+		if name != "gflow_audio" && os.Getenv("FACET_GFLOW_URL") != "" {
+			deps = append(deps, envDependency("FLOW_API_TOKEN"))
+		} else {
+			deps = append(deps, dependency("gflow"))
+		}
 	case "edge_tts", "subtitle_gen", "wikimedia", "image_selector", "video_selector":
 		// pure go / public api / selector logic
 	}
@@ -809,8 +815,9 @@ var capabilities = map[string]string{
 	"elevenlabs_tts":      "cloud text-to-speech synthesis",
 	"flux_image":          "cloud AI image generation via FLUX",
 	"frame_sample":        "review frame extraction",
-	"gflow_image":         "Google Flow Imagen 4 / Nano Banana 2 image generation",
-	"gflow_video":         "Google Flow Veo 3.1 cinematic video generation and 4K upsampling",
+	"gflow_audio":         "Music generation with the selected gflow adapter",
+	"gflow_image":         "Image generation with the selected gflow adapter",
+	"gflow_video":         "Video generation with the selected gflow adapter",
 	"hyperframes_compose": "HTML/CSS/GSAP video composition",
 	"image_selector":      "image provider discovery, facts, and explainable ranking",
 	"kling_video":         "cloud AI video generation via Kling",
@@ -1030,14 +1037,15 @@ var schemas = map[string]any{
 		"output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 		"resume_job_id": resumeJobIDSchema,
 	}},
+	"gflow_audio": objectSchema([]string{"prompt"}, map[string]any{"prompt": nonBlankStringSchema(), "provider": stringSchema(), "output_path": stringSchema(), "timeout_seconds": integerSchema()}),
 	"gflow_video": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"prompt"}, "properties": map[string]any{
-		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": map[string]any{"const": "veo-3.1", "default": "veo-3.1"},
+		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": stringSchema(), "provider": stringSchema(),
 		"duration": map[string]any{"enum": []int{4, 6, 8, 10}, "default": 6}, "aspect_ratio": map[string]any{"enum": []string{"landscape", "portrait", "square"}, "default": "landscape"},
 		"resolution": map[string]any{"enum": []string{"720p", "1080p", "4k"}, "default": "1080p"}, "start_frame": map[string]any{"type": "string"}, "end_frame": map[string]any{"type": "string"},
 		"output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 	}},
 	"gflow_image": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"prompt"}, "properties": map[string]any{
-		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": map[string]any{"enum": []string{"narwhal", "harbor_seal", "gem_pix_2"}, "default": "narwhal"},
+		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": stringSchema(), "provider": stringSchema(),
 		"aspect_ratio": map[string]any{"enum": []string{"landscape", "portrait", "square", "4:3", "3:4"}, "default": "landscape"}, "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "default": 1},
 		"reference_image": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 180},
 	}},
@@ -1198,6 +1206,7 @@ var resultSchemas = map[string]any{
 	"flux_image":     objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "aspect_ratio": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "url": stringSchema(), "seed": integerSchema()}),
 	"kling_video":    objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "duration": numberSchema(), "aspect_ratio": stringSchema(), "mode": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "video_url": stringSchema(), "provider_job_id": stringSchema(), "resumed": booleanSchema()}),
 	"sora_video":     objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "duration": numberSchema(), "aspect_ratio": stringSchema(), "resolution": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "video_url": stringSchema(), "provider_job_id": stringSchema(), "resumed": booleanSchema()}),
+	"gflow_audio":    gflowAudioResultSchema(),
 	"gflow_video":    gflowResultSchema(true),
 	"gflow_image":    gflowResultSchema(false),
 	"color_grade":    objectSchema([]string{"input", "output", "profile", "intensity", "filter_graph"}, map[string]any{"input": stringSchema(), "output": stringSchema(), "profile": stringSchema(), "intensity": numberSchema(), "lut_path": stringSchema(), "filter_graph": stringSchema(), "duration": numberSchema(), "output_facts": map[string]any{"type": "object"}}),
@@ -1224,10 +1233,18 @@ func ttsResultSchema(voiceField string) map[string]any {
 	return objectSchema([]string{"provider", "model", voiceField, "format", "text_length", "audio_duration_seconds", "output"}, properties)
 }
 
+func gflowAudioResultSchema() map[string]any {
+	props := gflowResultSchema(false)["properties"].(map[string]any)
+	delete(props, "mock")
+	delete(props, "aspect_ratio")
+	delete(props, "model")
+	return objectSchema([]string{"provider", "prompt", "output", "outputs"}, props)
+}
+
 func gflowResultSchema(video bool) map[string]any {
 	properties := map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "aspect_ratio": stringSchema(), "output": stringSchema(), "mock": map[string]any{"type": "boolean"},
 		"outputs": map[string]any{"type": "array", "minItems": 1, "items": objectSchema([]string{"id", "type", "mime_type", "output", "source_file", "sha256"}, map[string]any{
-			"id": stringSchema(), "type": map[string]any{"enum": []string{"image", "video"}}, "mime_type": stringSchema(), "output": stringSchema(), "source_file": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
+			"id": stringSchema(), "type": map[string]any{"enum": []string{"image", "video", "audio"}}, "mime_type": stringSchema(), "output": stringSchema(), "source_file": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
 		})}}
 	if video {
 		properties["duration"], properties["resolution"] = map[string]any{"type": "number"}, stringSchema()
@@ -1392,6 +1409,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doKlingVideoContext(ctx, op, data)
 	case "sora_video":
 		return doSoraVideoContext(ctx, op, data)
+	case "gflow_audio":
+		return doGFlowAudioContext(ctx, op, data)
 	case "gflow_video":
 		return doGFlowVideoContext(ctx, op, data)
 	case "gflow_image":

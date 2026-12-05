@@ -1,12 +1,15 @@
 package toolbox
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +46,15 @@ func init() {
 	kind := os.Args[1]
 	ext := ".png"
 	mime := "image/png"
+	if mode == "album" {
+		count = 2
+	}
+	if mode == "partial" {
+		count--
+	}
+	if kind == "audio" {
+		ext, mime = ".mp3", "audio/mpeg"
+	}
 	if kind == "video" {
 		ext, mime = ".mp4", "video/mp4"
 	}
@@ -109,7 +121,14 @@ func init() {
 		fmt.Print(strings.Repeat(".", gflowStdoutLimit+1))
 	}
 	fmt.Fprintln(os.Stderr, "ordinary progress is not JSON")
-	_ = json.NewEncoder(os.Stdout).Encode(media)
+	if kind == "audio" {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"assets": media})
+	} else {
+		_ = json.NewEncoder(os.Stdout).Encode(media)
+	}
+	if mode == "partial" {
+		os.Exit(1)
+	}
 	if mode == "trailing-json" {
 		fmt.Print(`[]`)
 	}
@@ -121,6 +140,7 @@ func init() {
 
 func fakeGFlow(t *testing.T, mode string) string {
 	t.Helper()
+	t.Setenv("FACET_GFLOW_URL", "")
 	dir := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
@@ -171,21 +191,17 @@ func providerRequest(t *testing.T, value map[string]any) []byte {
 }
 
 func TestGFlowDirectoryResponse(t *testing.T) {
-	for _, kind := range []string{"image", "video", "progress"} {
+	for _, kind := range []string{"image", "video"} {
 		t.Run(kind, func(t *testing.T) {
-			mode := "success"
-			if kind == "progress" {
-				kind, mode = "video", "progress"
-			}
-			log := fakeGFlow(t, mode)
+			log := fakeGFlow(t, "success")
 			dir := t.TempDir()
 			out := filepath.Join(dir, "final.mp4")
-			request := map[string]any{"prompt": "--literal prompt", "output_path": out}
+			request := map[string]any{"prompt": "--literal prompt", "output_path": out, "model": "adapter-model", "provider": "adapter"}
 			fn := doGFlowVideo
 			count := 1
 			if kind == "image" {
 				fn, count = doGFlowImage, 2
-				request["count"], request["model"], request["reference_image"] = 2, "gem_pix_2", "ref-id"
+				request["count"], request["reference_image"] = 2, "ref-id"
 			} else {
 				request["start_frame"], request["end_frame"] = "start-id", "end-id"
 			}
@@ -215,6 +231,11 @@ func TestGFlowDirectoryResponse(t *testing.T) {
 			}
 			var args []string
 			_ = json.Unmarshal(calls, &args)
+			for _, part := range []string{`"-P","adapter"`, `"-m","adapter-model"`, `"--json"`} {
+				if !strings.Contains(string(calls), part) {
+					t.Fatalf("missing %s in %s", part, calls)
+				}
+			}
 			if args[len(args)-2] != "--" || args[len(args)-1] != "--literal prompt" {
 				t.Fatalf("prompt not preserved: %v", args)
 			}
@@ -237,7 +258,7 @@ func TestGFlowDirectoryResponse(t *testing.T) {
 }
 
 func TestGFlowFailureNeverMocksOrRetries(t *testing.T) {
-	for _, mode := range []string{"fail", "malformed", "escape", "directory", "empty", "wrong-type", "missing-id", "missing-file", "timeout", "prose", "trailing-json", "trailing-dots", "overflow", "pipe-exit", "pipe-timeout"} {
+	for _, mode := range []string{"fail", "malformed", "escape", "directory", "empty", "wrong-type", "missing-id", "missing-file", "timeout", "progress", "prose", "trailing-json", "trailing-dots", "overflow", "pipe-exit", "pipe-timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			log := fakeGFlow(t, mode)
 			dir := t.TempDir()
@@ -358,7 +379,7 @@ func TestGFlowEstimateAndValidation(t *testing.T) {
 		if err != nil || value.(map[string]any)["estimated_cost"] != nil || value.(map[string]any)["cost_known"] != false {
 			t.Fatalf("real cost must be unknown: %v %v", value, err)
 		}
-		for _, field := range []string{"timeout_seconds", "aspect_ratio", "model"} {
+		for _, field := range []string{"timeout_seconds", "aspect_ratio"} {
 			r := map[string]any{"prompt": "test", field: "invalid"}
 			if field == "timeout_seconds" {
 				r[field] = -1
@@ -404,5 +425,129 @@ func TestGFlowRelativeResponse(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "final.png")
 	if _, _, err := doGFlowImage("run", providerRequest(t, map[string]any{"prompt": "test", "output_path": out})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGFlowPartialSave(t *testing.T) {
+	log := fakeGFlow(t, "partial")
+	t.Setenv("GFLOW_PROVIDER", "")
+	out := filepath.Join(t.TempDir(), "cover.png")
+	value, warnings, err := doGFlowImage("run", providerRequest(t, map[string]any{"prompt": "cover", "count": 3, "output_path": out}))
+	if err != nil || len(warnings) == 0 {
+		t.Fatalf("partial save: %v %v", warnings, err)
+	}
+	assets := value.(map[string]any)["outputs"].([]gflowOutput)
+	if len(assets) != 2 {
+		t.Fatalf("unexpected outputs: %v", assets)
+	}
+	for _, asset := range assets {
+		if _, err := os.Stat(asset.Output); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(out), "cover-3.png")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected third output: %v", err)
+	}
+	calls, _ := os.ReadFile(log)
+	if strings.Count(string(calls), "\n") != 1 || !strings.Contains(string(calls), `"-P","flow"`) || !strings.Contains(string(calls), `"-m","narwhal"`) {
+		t.Fatalf("unexpected invocations: %s", calls)
+	}
+}
+
+func TestGFlowServeContract(t *testing.T) {
+	for _, kind := range []string{"image", "video", "mismatch", "failed"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("GFLOW_PROVIDER", "adapter")
+			t.Setenv("FLOW_API_TOKEN", "fixture-token")
+			var posts int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer fixture-token" {
+					t.Error("missing bearer authentication")
+				}
+				if r.Method == "POST" {
+					posts++
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["model"] != "custom" || body["prompt"] != "test" {
+						t.Errorf("generation payload: %v, %v", body, err)
+					}
+					if kind == "failed" {
+						w.WriteHeader(500)
+						return
+					}
+				}
+				switch r.URL.Path {
+				case "/v1/models":
+					provider := "adapter"
+					if kind == "mismatch" {
+						provider = "other"
+					}
+					fmt.Fprintf(w, `{"data":[{"id":%q}]}`, provider)
+				case "/v1/images/generations":
+					fmt.Fprint(w, `{"data":[{"url":"/v1/files/private-id"}]}`)
+				case "/v1/files/private-id":
+					w.Header().Set("Content-Type", "image/png")
+					fmt.Fprint(w, "image fixture")
+				case "/v1/videos":
+					fmt.Fprint(w, `{"id":"job","status":"queued"}`)
+				case "/v1/videos/job":
+					fmt.Fprint(w, `{"id":"job","status":"completed"}`)
+				case "/v1/videos/job/content":
+					w.Header().Set("Content-Type", "video/mp4")
+					fmt.Fprint(w, "video fixture")
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FACET_GFLOW_URL", server.URL+"/v1")
+			fn := doGFlowImage
+			if kind == "video" {
+				fn = doGFlowVideo
+			}
+			out := filepath.Join(t.TempDir(), "asset")
+			value, _, err := fn("run", providerRequest(t, map[string]any{"prompt": "test", "model": "custom", "output_path": out}))
+			if kind == "mismatch" || kind == "failed" {
+				want := 1
+				if kind == "mismatch" {
+					want = 0
+				}
+				if err == nil || posts != want {
+					t.Fatalf("error=%v posts=%d", err, posts)
+				}
+				return
+			}
+			if err != nil || posts != 1 {
+				t.Fatalf("error=%v posts=%d", err, posts)
+			}
+			content, err := os.ReadFile(out)
+			if err != nil || string(content) != kind+" fixture" {
+				t.Fatalf("download: %s %v", content, err)
+			}
+			data, _ := json.Marshal(value)
+			if strings.Contains(string(data), "private-id") {
+				t.Fatal("file capability leaked into output")
+			}
+		})
+	}
+}
+
+func TestGFlowAudioUsesAdapterCLI(t *testing.T) {
+	log := fakeGFlow(t, "album")
+	t.Setenv("GFLOW_PROVIDER", "")
+	// serve does not implement the audio endpoint.
+	t.Setenv("FACET_GFLOW_URL", "http://127.0.0.1:1")
+	out := filepath.Join(t.TempDir(), "theme.mp3")
+	value, _, err := doGFlowAudioContext(context.Background(), "run", providerRequest(t, map[string]any{"prompt": "piano", "output_path": out}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), `"audio","-P","gemini"`) || !strings.Contains(string(calls), `"--json","--","piano"`) || strings.Contains(string(calls), `"-m"`) {
+		t.Fatalf("audio command: %s", calls)
+	}
+	assets := value.(map[string]any)["outputs"].([]gflowOutput)
+	if len(assets) != 2 || assets[0].MIMEType != "audio/mpeg" || assets[1].Output != filepath.Join(filepath.Dir(out), "theme-2.mp3") {
+		t.Fatalf("music tracks: %+v", assets)
 	}
 }
