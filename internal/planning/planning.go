@@ -52,9 +52,10 @@ func Capabilities() Envelope {
 	return ok("capabilities", map[string]any{
 		"capabilities": reports,
 		"composition_runtimes": map[string]bool{
-			"remotion":    configured["video_compose"],
-			"hyperframes": configured["hyperframes_compose"],
-			"ffmpeg":      configured["source_edit"],
+			"remotion":     configured["video_compose"],
+			"hyperframes":  configured["hyperframes_compose"],
+			"canvas-frame": configured["canvas_compose"],
+			"ffmpeg":       configured["source_edit"],
 		},
 	})
 }

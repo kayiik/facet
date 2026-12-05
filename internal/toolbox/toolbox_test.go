@@ -18,6 +18,7 @@ import (
 var expectedToolNames = []string{
 	"audio_mix",
 	"audio_probe",
+	"canvas_compose",
 	"color_grade",
 	"direct_clip_search",
 	"edge_tts",
@@ -591,6 +592,7 @@ func TestAllToolEstimates(t *testing.T) {
 		"page_capture":        map[string]any{"url": "http://localhost"},
 		"audio_mix":           map[string]any{"video": dummyFile, "source": map[string]any{"gain_db": -1.0}, "duration": "video", "output": outPath},
 		"audio_probe":         map[string]any{"input_path": dummyFile},
+		"canvas_compose":      map[string]any{"operation": "doctor"},
 		"color_grade":         map[string]any{"input_path": dummyFile, "output_path": outPath, "profile": "cinematic_warm"},
 		"direct_clip_search":  map[string]any{"output_dir": dir, "queries": []map[string]any{{"query": "nature"}}},
 		"edge_tts":            map[string]any{"text": "Hello world from Microsoft Edge neural voice"},

@@ -16,6 +16,7 @@
   "tools": [
     "audio_mix",
     "audio_probe",
+    "canvas_compose",
     "color_grade",
     "direct_clip_search",
     "edge_tts",

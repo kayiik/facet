@@ -29,7 +29,7 @@ var (
 	// Capabilities are what tools provide and what pipeline stages need.
 	Capabilities     = []string{"voice", "image_stock", "image_generation", "video_stock", "video_generation", "music", "sfx", "transcription", "capture", "avatar", "composition", "editing", "audio", "captions", "analysis", "review", "studio_checks", "recipes"}
 	RendererFamilies = []string{"explainer-data", "explainer-teacher", "product-reveal", "screen-demo", "animation-first", "cinematic-trailer", "documentary-montage", "presenter"}
-	Runtimes         = []string{"remotion", "hyperframes", "ffmpeg"}
+	Runtimes         = []string{"remotion", "hyperframes", "canvas-frame", "ffmpeg"}
 	Modes            = []string{"templated", "atelier"}
 	// AutonomyModes are the intake autonomy choices. studio is the default:
 	// full staged approvals. fast is a single pass from the prompt and the

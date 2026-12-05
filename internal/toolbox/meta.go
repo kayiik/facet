@@ -90,6 +90,7 @@ var toolMeta = map[string]Meta{
 
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},
 	"hyperframes_compose": {Capabilities: []string{"composition"}, Knowledge: []string{kHyperRT, vHyper}},
+	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{kModes}},
 
 	"recipe_search":   {Capabilities: []string{"recipes"}},
 	"recipe_describe": {Capabilities: []string{"recipes"}},
