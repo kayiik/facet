@@ -25,6 +25,7 @@ import (
 
 	"github.com/kayiik/facet/internal/toolbox"
 	"github.com/kayiik/facet/internal/wire"
+	"github.com/kolonist/edgetts"
 )
 
 // CheckStatus represents the health/discovery status of a component.
@@ -132,7 +133,12 @@ func EnvProbes() []string {
 
 // Run executes every check and prints the formatted report to w.
 func Run(w io.Writer) (*DoctorReport, error) {
-	report := Generate()
+	return RunWithEdgeTTSProbe(w, false)
+}
+
+// RunWithEdgeTTSProbe optionally checks the synthesis WebSocket.
+func RunWithEdgeTTSProbe(w io.Writer, checkEdgeTTS bool) (*DoctorReport, error) {
+	report := generate(checkEdgeTTS)
 	formatDoctorReport(report, w)
 	return report, nil
 }
@@ -140,6 +146,10 @@ func Run(w io.Writer) (*DoctorReport, error) {
 // Generate inspects the environment and produces a structured report.
 // It only reads: nothing is installed, wired, or repaired.
 func Generate() *DoctorReport {
+	return generate(false)
+}
+
+func generate(checkEdgeTTS bool) *DoctorReport {
 	report := &DoctorReport{
 		Wiring:   make([]WiringCheck, 0),
 		Legacy:   make([]LegacyCheck, 0),
@@ -163,7 +173,11 @@ func Generate() *DoctorReport {
 	report.Runtimes = append(report.Runtimes, probeProgram("FFprobe", "ffprobe", "-version"))
 	report.Runtimes = append(report.Runtimes, probeProgram("Node", "node", "-v"))
 	report.Runtimes = append(report.Runtimes, probeRemotionComposer())
-	report.Runtimes = append(report.Runtimes, probeEdgeTTS())
+	edge := probeEdgeTTS()
+	if checkEdgeTTS {
+		edge = probeEdgeTTSHandshake(edgetts.Probe)
+	}
+	report.Runtimes = append(report.Runtimes, edge)
 
 	// 2. Agentic CLIs, found on PATH as facet wire finds them.
 	report.CLIs = append(report.CLIs, probeAgentCLI("Claude Code", "claude"))
@@ -381,6 +395,20 @@ func probeEdgeTTS() RuntimeCheck {
 		Details:   "built-in keyless network client ready; service reachability not tested",
 		Available: true,
 	}
+}
+
+func probeEdgeTTSHandshake(probe func(context.Context) error) RuntimeCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	check := probeEdgeTTS()
+	if err := probe(ctx); err != nil {
+		check.Status = StatusWarning
+		check.Available = false
+		check.Details = "service handshake failed; check HTTPS_PROXY, NO_PROXY, and trusted CA certificates"
+	} else {
+		check.Details = "service WebSocket handshake succeeded"
+	}
+	return check
 }
 
 // probeAgentCLI finds an agentic CLI on PATH, where facet wire runs it.
