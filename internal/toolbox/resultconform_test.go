@@ -226,6 +226,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "sora_video", tool: "sora_video", request: req(map[string]any{"prompt": "waves", "mock": true, "output_path": out("sora.mp4")}), artifacts: 1},
 		{name: "gflow_video/mock", tool: "gflow_video", request: req(map[string]any{"prompt": "waves", "mock": true, "output_path": out("gflow-mock.mp4")}), artifacts: 1},
 		{name: "gflow_video/cli", tool: "gflow_video", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "waves", "output_path": out("gflow.mp4")}), artifacts: 1},
+		{name: "gflow_audio/cli", tool: "gflow_audio", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "piano", "output_path": out("music.mp3")}), artifacts: 1},
 		{name: "gflow_image/mock", tool: "gflow_image", request: req(map[string]any{"prompt": "a logo", "mock": true, "output_path": out("gflow-mock.png")}), artifacts: 1},
 		{name: "gflow_image/cli", tool: "gflow_image", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "a logo", "count": 2, "output_path": out("gflow.png")}), artifacts: 2},
 		{name: "color_grade", tool: "color_grade", request: req(map[string]any{"input_path": f.video, "output_path": out("graded.mp4"), "profile": "neutral"}), artifacts: 1},

@@ -23,6 +23,7 @@
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
+    "gflow_audio",
     "gflow_image",
     "gflow_video",
     "hyperframes_compose",
@@ -83,8 +84,8 @@
     },
     {
       "path": "hooks/hooks.json",
-      "bytes": 836,
-      "digest": "sha256:e980becc6699d4041d1fb64a4670b54f35f4e01d4f6fbbd0642f21dc365b640c",
+      "bytes": 897,
+      "digest": "sha256:818f1abe3b7e42775bf2610291217a9d459b7ca01edaa9df5ca93e5b6c03ac4a",
       "kind": "hook"
     },
     {
@@ -94,5 +95,5 @@
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:0639967b07d7f7e13d91b312fc7e97bc93e49f1412c25e0e4e035986a8263bac"
+  "bundle_digest": "sha256:ca50f30f54ba8bbb4856f66cc6ccf4bc1f5dbc192bf92defff6962c6ef779472"
 }

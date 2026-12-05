@@ -202,7 +202,7 @@ func TestAllToolSchemaContracts(t *testing.T) {
 		}
 	}
 	// Keep the repaired request schemas aligned with the actual Go contracts.
-	for name, request := range map[string]any{"media_probe": probeRequest{}, "video_compose": composeRequest{}, "gflow_image": gflowImageRequest{}, "gflow_video": gflowVideoRequest{}} {
+	for name, request := range map[string]any{"media_probe": probeRequest{}, "video_compose": composeRequest{}, "gflow_audio": gflowAudioRequest{}, "gflow_image": gflowImageRequest{}, "gflow_video": gflowVideoRequest{}} {
 		properties := schemas[name].(map[string]any)["properties"].(map[string]any)
 		typ := reflect.TypeOf(request)
 		for i := 0; i < typ.NumField(); i++ {

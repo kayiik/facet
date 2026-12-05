@@ -8,6 +8,7 @@
       "env_vars": [
         "CHROME_PATH",
         "ELEVENLABS_API_KEY",
+        "FACET_GFLOW_URL",
         "FACET_HOME",
         "FACET_HYPERFRAMES",
         "FACET_PIPER_MODEL",
@@ -15,7 +16,9 @@
         "FAL_BASE_URL",
         "FAL_KEY",
         "FAL_QUEUE_BASE_URL",
+        "FLOW_API_TOKEN",
         "FLUX_API_KEY",
+        "GFLOW_PROVIDER",
         "HTTPS_PROXY",
         "HTTP_PROXY",
         "HYPERFRAMES_BROWSER_PATH",
@@ -41,6 +44,9 @@
           "approval_mode": "prompt"
         },
         "flux_image": {
+          "approval_mode": "prompt"
+        },
+        "gflow_audio": {
           "approval_mode": "prompt"
         },
         "gflow_image": {

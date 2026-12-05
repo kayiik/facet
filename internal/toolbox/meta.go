@@ -68,10 +68,11 @@ var toolMeta = map[string]Meta{
 
 	"openai_image": {Capabilities: []string{"image_generation"}, CreditNote: "Uses your OpenAI API credits.", Knowledge: []string{kImageGen}},
 	"flux_image":   {Capabilities: []string{"image_generation"}, CreditNote: "Uses your fal.ai credits.", Knowledge: []string{kImageGen, vFlux}},
-	"gflow_image":  {Capabilities: []string{"image_generation"}, CreditNote: "Uses your Google Flow credits.", Knowledge: []string{kImageGen}},
+	"gflow_audio":  {Capabilities: []string{"music"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kSound, vMusic}},
+	"gflow_image":  {Capabilities: []string{"image_generation"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kImageGen}},
 	"kling_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses your fal.ai credits (Kling).", Knowledge: []string{kVideoGen, vVideoGen}},
 	"sora_video":   {Capabilities: []string{"video_generation"}, CreditNote: "Uses your OpenAI API credits.", Knowledge: []string{kVideoGen, vVideoGen}},
-	"gflow_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses your Google Flow credits (Veo).", Knowledge: []string{kVideoGen, vVideoGen}},
+	"gflow_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kVideoGen, vVideoGen}},
 
 	// Selectors help choose a provider; they provide no capability themselves.
 	"image_selector": {Knowledge: []string{kImageGen}},

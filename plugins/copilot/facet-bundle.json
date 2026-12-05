@@ -23,6 +23,7 @@
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
+    "gflow_audio",
     "gflow_image",
     "gflow_video",
     "hyperframes_compose",

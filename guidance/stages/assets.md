@@ -44,6 +44,8 @@ As the pipeline sets (usually yes). Present the assets scene by scene (a frame o
 
 ## Tools
 
-Voice: `edge_tts`, `piper_tts`, `openai_tts`, `elevenlabs_tts`. Images: `wikimedia`, `image_selector`, `openai_image`, `flux_image`, `gflow_image`. Video: `pexels_video`, `pixabay_video`, `direct_clip_search`, `video_selector`, `kling_video`, `sora_video`, `gflow_video`. Music: `music_library`. Checks: `media_probe`, `audio_probe`, `frame_sample`. Planning: `describe`, `estimate`, `capabilities`, `guidance`.
+Voice: `edge_tts`, `piper_tts`, `openai_tts`, `elevenlabs_tts`. Images: `wikimedia`, `image_selector`, `openai_image`, `flux_image`, `gflow_image`. Video: `pexels_video`, `pixabay_video`, `direct_clip_search`, `video_selector`, `kling_video`, `sora_video`, `gflow_video`. Music: `music_library`, `gflow_audio`. Checks: `media_probe`, `audio_probe`, `frame_sample`. Planning: `describe`, `estimate`, `capabilities`, `guidance`.
 Craft: `guidance/craft/voice-performance.md`, `guidance/craft/image-generation.md`, `guidance/craft/video-generation-prompting.md`, `guidance/craft/broll-and-stock.md`, `guidance/craft/sound-design.md`.
+For generated media, Facet uses the gflow CLI by default. Select an adapter with the request's `provider` or with `GFLOW_PROVIDER`. Images and video default to `flow` and accept an adapter-specific `model`. Music defaults to `gemini`, whose audio command chooses the model. To use a local `gflow serve` instance for images and video, set `FACET_GFLOW_URL` to its loopback URL and `FLOW_API_TOKEN` to its bearer token. Music and video reference frames are available through the CLI.
+
 Vendor: `guidance/vendor/text-to-speech/SKILL.md`, `guidance/vendor/elevenlabs/SKILL.md`, `guidance/vendor/flux-best-practices/SKILL.md`, `guidance/vendor/ai-video-gen/SKILL.md`, `guidance/vendor/music/SKILL.md`, `guidance/vendor/sound-effects/SKILL.md`.
