@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "baseline",
+  "contract": {
+    "digest": "7e6d3e9813efb673e23930cc4fd535566c766be923ce3595ea2e3c9256fc5983"
+  },
+  "authoring_provenance": {
+    "status": "established",
+    "path": ".release-harness/drafts/facet-app-http-security.record.json",
+    "digest": "c32cb1b160cf84cfe8069f6884b3aee9360fbad0e67c961671800cc0372ee742"
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "status": "established",
+      "repository_identity": "https://github.com/kayiik/facet.git",
+      "head_commit": "2ae89159f2b7dc000041d38fd9be3d09c37a5538",
+      "head_tree": "58c0217eb454944e27c0eff743004ab07ee59006",
+      "reviewed_source_digest": "82a2470bdd4d090b75cbca16b80e7023dc4347720c338aa7966c21476b598eae",
+      "changed_paths": []
+    }
+  ],
+  "facts": [
+    {
+      "id": "source-diff",
+      "claim": "The product source diff from the previous review head 7aecfaa to 2ae8915 changes only scripts/build-release.py, .github/workflows/ci.yml and the new scripts/test_build_release.py; no command, probe, render, app or verdict code changes.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status 7aecfaa..2ae8915"
+      }
+    },
+    {
+      "id": "reproducible-archives",
+      "claim": "scripts/build-release.py now writes the tar stream itself and compresses it with gzip mtime pinned to 0, so the same files produce byte-identical archives and SHA256SUMS; scripts/test_build_release.py guards it and CI runs that test.",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/build-release.py, scripts/test_build_release.py"
+      }
+    },
+    {
+      "id": "agents-instructions",
+      "claim": "AGENTS.md is unchanged by this diff; at 2ae8915 it still contains the release-harness managed block that tells an agent to load the release-harness capability and perform change-impact review before claiming release readiness.",
+      "status": "observed",
+      "evidence": {
+        "source": "AGENTS.md"
+      }
+    },
+    {
+      "id": "ci-harness-job",
+      "claim": "The release-harness job in .github/workflows/ci.yml is unchanged; the only CI change is one new \"Release archive reproducibility tests\" step in the checks job.",
+      "status": "observed",
+      "evidence": {
+        "source": ".github/workflows/ci.yml"
+      }
+    },
+    {
+      "id": "package-marketplace-version",
+      "claim": "package.json, package-lock.json and the three marketplace manifests are unchanged by this diff and still report version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "package.json, package-lock.json, .agents/plugins/marketplace.json, .claude-plugin/marketplace.json, .github/plugin/marketplace.json"
+      }
+    },
+    {
+      "id": "plugin-bundles",
+      "claim": "The claude, codex and copilot plugin manifests and bundles are unchanged by this diff and still report facet_version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "plugins/claude, plugins/codex, plugins/copilot"
+      }
+    }
+  ],
+  "impact": {
+    "assertions": [
+      {
+        "id": "app-http-probes",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "reproducible-archives",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "app-browser-smoke",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "reproducible-archives",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      }
+    ],
+    "requires": [],
+    "possible_binding_changes": []
+  },
+  "questions": [],
+  "conclusion": {
+    "action": "reuse_contract",
+    "summary": "The accepted proposition remains appropriate for source 2ae8915: the only change since 7aecfaa is reproducible release archive writing plus its CI guard, which affects how the artifact is packaged, not any command, probe, render, app or verdict behaviour the contracts assert."
+  },
+  "proposed": {
+    "by": "Builder (agent-4c060d5d-7c5a-4816-8e05-4868a8c4a674)",
+    "at": "2026-12-06T14:38:57.426Z"
+  }
+}
