@@ -125,17 +125,26 @@
     {
       "id": "tester-identity",
       "question": "Who is the accountable non-author Tester for the first release, and which identity string is authoritative for the author comparison?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The accountable non-author Tester is the Tester agent, agent-716c1e0a-a1b5-400a-b87f-feb2a7d104ef. The authoritative identity string is \"Tester (agent-716c1e0a-a1b5-400a-b87f-feb2a7d104ef)\".",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "artifact-digest",
       "question": "Is candidate.artifact_sha256 the SHA-256 of SHA256SUMS (binds every archive) or of one named archive? The verifier currently defines it as SHA256SUMS.",
-      "blocking": true
+      "blocking": true,
+      "resolution": "candidate.artifact_sha256 is the SHA-256 of the release folder’s SHA256SUMS, which binds every archive it names.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "legacy-verdict",
       "question": "May the existing v0.0.3 prose verdict be re-issued with a machine block, or must it stay uncitable because no block was recorded at the time?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The v0.0.3 prose verdict stays uncitable. No machine block was recorded at the time, and re-issuing it would be a new verdict, not a repair.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "tester-readonly",

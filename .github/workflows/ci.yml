@@ -186,13 +186,15 @@ jobs:
       - name: npm content and version checks (not binary distribution)
         run: node scripts/release-package-smoke.mjs
 
-  # The release-harness certification gate. Drafts are valid but deliberately
-  # unaccepted, so `validate` and every `run --exploratory` must exit 2
-  # (UNPROVEN), never 0. A 0 here would mean a draft silently became certifying;
-  # a 1 would mean the harness or a subject is broken. This job asserts the
-  # exact code rather than tolerating "not zero".
+  # The release-harness certification gate. Four propositions are accepted, so
+  # `validate` and `doctor` must exit 0. The exploratory drafts still exist and
+  # are exercised without certifying: every `run --exploratory` must exit 2
+  # (UNPROVEN), never 0. A 0 there would mean a draft silently became
+  # certifying; a 1 or 4 would mean a subject or the harness is broken. This job
+  # asserts the exact code rather than tolerating "not zero". Certifying runs
+  # are the Tester's, not the author's.
   release-harness:
-    name: Release harness (drafts, exploratory)
+    name: Release harness (accepted contracts, exploratory drafts)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -242,29 +244,26 @@ jobs:
           echo "FACET_BIN=$out/facet" >> "$GITHUB_ENV"
           echo "FACET_APP_BINARY=$out/facet-app" >> "$GITHUB_ENV"
           echo "FACET_APP_FACET=$out/facet" >> "$GITHUB_ENV"
-      - name: Harness doctor (report state; UNPROVEN 2 is expected)
+      - name: Harness doctor (accepted contracts, expect 0)
         shell: bash
         run: |
           set +e
           npx --no-install release-harness doctor > "$RUNNER_TEMP/doctor.txt" 2>&1
           code=$?
           cat "$RUNNER_TEMP/doctor.txt"
-          if [ "$code" -eq 0 ]; then
-            echo "::error::doctor exited 0; no draft is accepted, so it must report UNPROVEN"
+          test "$code" -eq 0 || { echo "::error::doctor exited $code, expected 0 (four accepted contracts)"; exit 1; }
+          grep -q 'Can anything be certified right now?' "$RUNNER_TEMP/doctor.txt" || {
+            echo "::error::doctor did not report a certification state"
             exit 1
-          fi
-          if [ "$code" -ne 2 ]; then
-            echo "::error::doctor exited $code, expected 2 (no accepted contract)"
-            exit 1
-          fi
-      - name: Drafts are well-formed and unaccepted (expect UNPROVEN 2)
+          }
+      - name: Accepted contracts and drafts are well-formed (expect 0)
         shell: bash
         run: |
           set +e
           npx --no-install release-harness validate > "$RUNNER_TEMP/validate.txt" 2>&1
           code=$?
           cat "$RUNNER_TEMP/validate.txt"
-          test "$code" -eq 2 || { echo "::error::validate exited $code, expected 2 (drafts unaccepted)"; exit 1; }
+          test "$code" -eq 0 || { echo "::error::validate exited $code, expected 0 (contracts accepted)"; exit 1; }
       - name: Exploratory runs (expect UNPROVEN 2, never PASS 0)
         shell: bash
         env:

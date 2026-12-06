@@ -125,17 +125,26 @@
     {
       "id": "candidate",
       "question": "Which release commit and platform matrix is the first accepted candidate for facet-cli-core?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The first accepted candidate is the commit that ships in the next patch release, v0.0.4, named once that commit is built. The platform matrix is linux/amd64, darwin/arm64 and windows/amd64.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "dependency-control",
       "question": "Is `facet install` refusal the accepted dependency_missing control, or must the promise also cover a missing renderer discovered at render time?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The `facet install` refusal is the accepted dependency_missing control. A missing renderer discovered at render time is out of scope for this proposition and belongs to a later one.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "pin-platform",
       "question": "May the pin-mismatch fixture cover the platform of each run, with the other platforms covered by their own runs, rather than all six in every run?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The pin-mismatch fixture covers the platform of each run. The other platforms are covered by their own runs, not all six in every run.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     }
   ]
 }

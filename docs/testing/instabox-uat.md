@@ -193,34 +193,42 @@ make the acceptance unrepresentative of what a person can do.
 
 ## 6. Seal the run
 
-A proposition is cited by a release-harness run, and the run's manifest is what
-the verdict hashes. From the read-only clone, with the installed binaries on
-`PATH`:
+A proposition is cited by a certifying release-harness run, and the run's
+manifest is what the verdict hashes. The operator hands you the four accepted
+contract digests; run each against the `ci` binding from the read-only clone,
+with the installed binaries on `PATH`:
 
 ```sh
 cd /data/facet-readonly
-npx --yes @xibodev/release-harness@3.0.0-beta.1 run \
-  --binding ci --draft facet-offline-render-matrix --exploratory
+for digest in <digest-cli-core> <digest-app-http> <digest-render-matrix> <digest-verdict-integrity>; do
+  npx --yes @xibodev/release-harness@3.0.0-beta.1 run --binding ci --contract "$digest"
+done
 ```
 
-The run prints its id (`run-YYYYMMDDTHHMMSS-xxxxxx`) and writes
-`.release-harness/runs/<id>/`. Take:
+A certifying run exits 0 when every accepted assertion holds, 1 when an
+accepted assertion is violated, 2 when nothing was proven, and 4 on an
+evidence failure. Read the code; do not re-run until it is 0. The runs print
+their ids (`run-YYYYMMDDTHHMMSS-xxxxxx`) and write
+`.release-harness/runs/<id>/`.
+
+For the verdict's `sealed_run`, take the run that carries the acceptance the
+verdict is about (normally the render matrix; if the real-agent acceptance is
+the sealed subject, that run instead). Take:
 
 ```sh
 sha256sum ".release-harness/runs/<id>/manifest.json"
 ```
 
 That digest is `sealed_run.manifest_sha256`; the directory name is
-`sealed_run.id`. `--exploratory` always exits 2: an exploratory run never
-certifies anything, and the verdict must not pretend otherwise. Copy the run
-folder out for the operator:
+`sealed_run.id`. Copy the run folders out for the operator:
 
 ```sh
-instabox pull "facet-uat-$FACET_UAT_VERSION" "/data/facet-readonly/.release-harness/runs/<id>" ./sealed-runs/
+instabox pull "facet-uat-$FACET_UAT_VERSION" "/data/facet-readonly/.release-harness/runs" ./sealed-runs/
 ```
 
-If the real agent acceptance is the sealed subject, name that run instead. The
-rule is one run id, one manifest digest, and the folder that produced them.
+The rule is one run id, one manifest digest, and the folder that produced them.
+A run the harness would not certify is not evidence, whatever its exit code
+says; if you cannot get a certifying run, the verdict is UNPROVEN.
 
 ## 7. Write the verdict
 

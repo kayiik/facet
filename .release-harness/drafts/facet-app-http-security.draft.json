@@ -40,12 +40,18 @@
     {
       "id": "model-key",
       "question": "For the secrecy probe, is a synthetic key the accepted evidence, with a manual run using the person’s real provider key out of scope?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "A synthetic key is the accepted evidence for the secrecy probe. A manual run with the person’s real provider key is out of scope.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     },
     {
       "id": "status-codes",
       "question": "Are the exact codes 401/403/400/404/421 the accepted contract, including 421 for a foreign Host?",
-      "blocking": true
+      "blocking": true,
+      "resolution": "The exact codes 401, 403, 400, 404 and 421 are the contract, including 421 for a foreign Host.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
     }
   ]
 }
