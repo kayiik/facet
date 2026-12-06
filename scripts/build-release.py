@@ -11,8 +11,10 @@ check, the plugin marketplace version is synced from package.json; a stale
 pin stops the build so the sync is committed first.
 """
 import argparse
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -70,7 +72,12 @@ def write_archive(path, files):
                 info.external_attr = (0o100000 | member_mode(name)) << 16
                 archive.writestr(info, source.read_bytes())
     else:
-        with tarfile.open(path, "w:gz") as archive:
+        # tarfile's gzip wrapper stamps the current time into the header, so the
+        # same files produced a different archive, and a different SHA256SUMS,
+        # on every build. Pin the timestamp so the release a tag builds is the
+        # artifact the Tester certified.
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as archive:
             for source, name in files:
                 info = archive.gettarinfo(str(source), arcname=name)
                 info.uid = info.gid = 0
@@ -79,6 +86,7 @@ def write_archive(path, files):
                 info.mode = member_mode(name)
                 with source.open("rb") as stream:
                     archive.addfile(info, stream)
+        path.write_bytes(gzip.compress(raw.getvalue(), compresslevel=9, mtime=0))
 
 
 def build(product, target, version, out, work):
