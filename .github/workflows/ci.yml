@@ -239,8 +239,21 @@ jobs:
           echo "FACET_BIN=$out/facet" >> "$GITHUB_ENV"
           echo "FACET_APP_BINARY=$out/facet-app" >> "$GITHUB_ENV"
           echo "FACET_APP_FACET=$out/facet" >> "$GITHUB_ENV"
-      - name: Harness doctor
-        run: npx --no-install release-harness doctor
+      - name: Harness doctor (report state; UNPROVEN 2 is expected)
+        shell: bash
+        run: |
+          set +e
+          npx --no-install release-harness doctor > "$RUNNER_TEMP/doctor.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/doctor.txt"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::doctor exited 0; no draft is accepted, so it must report UNPROVEN"
+            exit 1
+          fi
+          if [ "$code" -ne 2 ]; then
+            echo "::error::doctor exited $code, expected 2 (no accepted contract)"
+            exit 1
+          fi
       - name: Drafts are well-formed and unaccepted (expect UNPROVEN 2)
         shell: bash
         run: |
