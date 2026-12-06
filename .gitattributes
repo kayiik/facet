@@ -16,3 +16,10 @@ plugins/** -text
 
 *.sh text eol=lf
 *.Dockerfile text eol=lf
+
+# The choreography runtime is pinned by SHA-256 and vendored byte for byte into
+# both browser examples, so a CRLF conversion on checkout would change the bytes
+# and fail remotion-composer/tests/choreography-runtime.test.mjs.
+remotion-composer/runtime/** -text
+examples/canvas-chunking/lib/choreography.mjs -text
+examples/hyperframes-chunking/assets/vendor/choreography.mjs -text
