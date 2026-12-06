@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0.0",
+  "proposition": {
+    "subject": {
+      "id": "facet-app-http-security",
+      "name": "Facet App local HTTP security",
+      "description": "The Facet App on loopback refuses unauthenticated, query-token, cross-origin and foreign-Host requests, keeps a stored model key out of /api/state and the page, and refuses bulk approval."
+    },
+    "assertions": [
+      {
+        "id": "app-http-probes",
+        "kind": "cli",
+        "target": "app",
+        "description": "One process starts the built App in a fresh HOME and asserts the exact probes: /api/state without a token 401; /api/state?t=<token> 401; /api/state with a wrong token 401; /api/events without a token 401; /api/state with the token 200; POST /api/model with a synthetic key 200; /api/state after storage 200 with the key absent from the body; /api/state with a foreign Host 421; POST /api/projects with a foreign Origin 403; POST /api/projects without a token 401; POST /api/answer with an unknown id 404; POST /api/send with \"/approve all\" 400.",
+        "expect": {
+          "exit_code": 0,
+          "stdout_contains": "PASS send-bulk-approve"
+        },
+        "supported_by": [
+          "http-guards"
+        ]
+      },
+      {
+        "id": "app-browser-smoke",
+        "kind": "cli",
+        "target": "app-smoke",
+        "description": "The existing Playwright smoke suite passes against the built App: projects survive reload, a streamed turn finishes, the key is absent from the page and /api/state, paid tools need approval, and Stop cancels.",
+        "expect": {
+          "args": "--suite app-smoke",
+          "exit_code": 0,
+          "stdout_contains": "passed"
+        },
+        "supported_by": [
+          "smoke-suite"
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "model-key",
+      "question": "For the secrecy probe, is a synthetic key the accepted evidence, with a manual run using the person’s real provider key out of scope?",
+      "blocking": true,
+      "resolution": "A synthetic key is the accepted evidence for the secrecy probe. A manual run with the person’s real provider key is out of scope.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
+    },
+    {
+      "id": "status-codes",
+      "question": "Are the exact codes 401/403/400/404/421 the accepted contract, including 421 for a foreign Host?",
+      "blocking": true,
+      "resolution": "The exact codes 401, 403, 400, 404 and 421 are the contract, including 421 for a foreign Host.",
+      "resolved_by": "founder (@kayiik)",
+      "resolved_at": "2026-12-06"
+    }
+  ]
+}

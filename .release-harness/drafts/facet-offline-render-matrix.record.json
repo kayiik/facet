@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "authored_by": "Builder (prepared for founder acceptance)",
+  "claims": [
+    {
+      "id": "render-request",
+      "claim": "the deterministic render request is the same shape the UAT journey uses",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/uat-journey.mjs:43"
+      }
+    },
+    {
+      "id": "render-receipt",
+      "claim": "the subject prints MP4 SHA-256, duration, dimensions, frame rate and audio presence",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/harness/render-matrix.mjs"
+      }
+    },
+    {
+      "id": "uat-container",
+      "claim": "scripts/uat.py runs the journey in a network-less container and reads checks.json",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/uat.py"
+      }
+    }
+  ]
+}

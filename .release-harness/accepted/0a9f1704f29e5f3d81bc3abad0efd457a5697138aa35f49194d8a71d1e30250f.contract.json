@@ -1,0 +1,98 @@
+{
+  "assertions": [
+    {
+      "description": "A fixture verdict with a bound commit, matching artifact digest, non-author Tester, seven journeys, two unbriefed wrong turns and a sealed real-agent acceptance exits 0 and prints PASS.",
+      "expect": {
+        "args": "--uat tests/release-harness/fixtures/verdict/valid/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+        "exit_code": 0,
+        "stdout_contains": "\"status\": \"PASS\""
+      },
+      "id": "verdict-valid",
+      "kind": "cli",
+      "target": "verdict"
+    },
+    {
+      "description": "The same verdict against an artifact whose bytes no longer match SHA256SUMS is a FAIL (exit 1), naming the mismatched file.",
+      "expect": {
+        "args": "--uat tests/release-harness/fixtures/verdict/valid/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact-tampered --repo . --author Fixture-Author",
+        "exit_code": 1,
+        "stdout_contains": "do not match SHA256SUMS"
+      },
+      "id": "verdict-tampered-artifact",
+      "kind": "cli",
+      "target": "verdict"
+    },
+    {
+      "description": "A missing verdict document is a FAIL (exit 1); absence is never a pass.",
+      "expect": {
+        "args": "--uat tests/release-harness/fixtures/verdict/absent/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+        "exit_code": 1,
+        "stdout_contains": "ENOENT"
+      },
+      "id": "verdict-missing-document",
+      "kind": "cli",
+      "target": "verdict"
+    },
+    {
+      "description": "A verdict whose Tester is the named author is UNPROVEN (exit 2). The verifier refuses to attribute a human pass to the person who made the change.",
+      "expect": {
+        "args": "--uat tests/release-harness/fixtures/verdict/author/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+        "exit_code": 2,
+        "stdout_contains": "is the author"
+      },
+      "id": "verdict-authored-by-tester",
+      "kind": "cli",
+      "target": "verdict"
+    },
+    {
+      "description": "A verdict checked without its candidate commit bound to HEAD, or without a real-agent acceptance, is UNPROVEN (exit 2), not PASS.",
+      "expect": {
+        "args": "--uat tests/release-harness/fixtures/verdict/unproven/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+        "exit_code": 2,
+        "stdout_contains": "not_run"
+      },
+      "id": "verdict-unbound",
+      "kind": "cli",
+      "target": "verdict"
+    },
+    {
+      "description": "The adapter refuses to report PASS for an UNPROVEN result and exits 2.",
+      "expect": {
+        "args": "--status UNPROVEN --claim PASS",
+        "exit_code": 2,
+        "stderr_contains": "cannot be raised to PASS"
+      },
+      "id": "gate-refuses-unproven",
+      "kind": "cli",
+      "target": "gate"
+    },
+    {
+      "description": "The adapter refuses to report PASS for a FAIL result and exits 1.",
+      "expect": {
+        "args": "--status FAIL --claim PASS",
+        "exit_code": 1,
+        "stderr_contains": "cannot be raised to PASS"
+      },
+      "id": "gate-refuses-fail",
+      "kind": "cli",
+      "target": "gate"
+    },
+    {
+      "description": "The verifier and adapter tests cover tampered artifact (1), missing verdict (1), author Tester (2), unfinished acceptance (2), and both elevation refusals.",
+      "expect": {
+        "args": "scripts/verify-uat-verdict.test.mjs scripts/release-gate.test.mjs",
+        "exit_code": 0
+      },
+      "id": "verdict-unit-tests",
+      "kind": "cli",
+      "target": "node-test"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "subject": {
+    "description": "A human-pass verdict is citable only when its artifact digest matches SHA256SUMS, its candidate commit is in HEAD, its Tester is not the author, and its real-agent acceptance is sealed. FAIL and UNPROVEN can never be reported as PASS.",
+    "id": "facet-release-verdict-integrity",
+    "name": "Release verdict integrity"
+  },
+  "digest": "0a9f1704f29e5f3d81bc3abad0efd457a5697138aa35f49194d8a71d1e30250f"
+}
