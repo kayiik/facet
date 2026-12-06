@@ -3,7 +3,11 @@
  * Verify a human-pass UAT verdict before it can be cited as release evidence.
  *
  *     node scripts/verify-uat-verdict.mjs --uat docs/releases/v0.0.3-uat.md \
- *       --artifact DIR [--repo DIR] [--author "Name"] [--commit SHA]
+ *       --artifact DIR --repo DIR --author "Name" [--commit SHA]
+ *
+ * --author (or a committed `authors` list in the verdict) is required for a
+ * PASS. Without an author identity the verifier cannot tell whether the Tester
+ * is the person who made the change, so the result is UNPROVEN, never PASS.
  *
  * A verdict is a claim that a person who did not author the change ran the
  * shipped artifact in a fresh HOME and observed it. The document alone cannot
@@ -55,12 +59,19 @@ function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-/** Pull the single ```uat-verdict fenced block out of a Markdown document. */
+/**
+ * Pull the single ```uat-verdict fenced block out of a Markdown document.
+ *
+ * Exactly one block is required. A second block would let a reader and a tool
+ * read different verdicts from the same file, so two is a FAIL, not "use the
+ * first".
+ */
 function readBlock(markdown) {
-  const match = /```uat-verdict[^\n]*\n([\s\S]*?)\n```/.exec(markdown);
-  if (!match) throw new Error('no ```uat-verdict``` block found');
+  const matches = [...markdown.matchAll(/```uat-verdict[^\n]*\n([\s\S]*?)\n```/g)];
+  if (matches.length === 0) throw new Error('no ```uat-verdict``` block found');
+  if (matches.length > 1) throw new Error(`found ${matches.length} \`\`\`uat-verdict\`\`\` blocks; exactly one is required`);
   try {
-    return JSON.parse(match[1]);
+    return JSON.parse(matches[0][1]);
   } catch (err) {
     throw new Error(`the uat-verdict block is not valid JSON: ${err.message}`);
   }
@@ -209,11 +220,18 @@ function main() {
     if (journey?.result === 'fail') problems.push(`journey ${journey.id} failed; the verdict must carry the caveat or refuse to ship`);
   }
 
-  if (flags.author && block.tester?.id) {
+  if (!flags.author) {
+    unproven.push(
+      '--author was not supplied and the verdict commits no authors list, so the Tester could not be compared with the author'
+    );
+  } else if (block.tester?.id) {
     const author = String(flags.author).trim().toLowerCase();
     const tester = String(block.tester.id).trim().toLowerCase();
     if (author && tester === author) unproven.push(`the Tester (${block.tester.id}) is the author (${flags.author})`);
-    if (Array.isArray(block.authors) && block.authors.some((name) => String(name).trim().toLowerCase() === tester)) {
+  }
+  if (block.tester?.id && Array.isArray(block.authors)) {
+    const tester = String(block.tester.id).trim().toLowerCase();
+    if (block.authors.some((name) => String(name).trim().toLowerCase() === tester)) {
       unproven.push(`the Tester (${block.tester.id}) is named as an author`);
     }
   }

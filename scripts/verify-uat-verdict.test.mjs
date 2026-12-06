@@ -138,3 +138,27 @@ test('an unfinished real-agent acceptance is UNPROVEN', () => {
   f.write({ real_agent_acceptance: { status: 'not_run', prompt: 'Make a film.', sealed_run: 'none' } });
   assert.equal(run(argsFor(f)).code, 2);
 });
+
+test('a verdict without an author identity is UNPROVEN, never PASS', () => {
+  const f = fixture();
+  const result = run(['--uat', f.uat, '--artifact', f.artifact, '--repo', f.repo]);
+  assert.equal(result.code, 2, result.out);
+  assert.match(result.out, /--author was not supplied/);
+});
+
+test('a committed authors list still catches an author Tester without --author', () => {
+  const f = fixture();
+  f.write({ authors: ['Independent Tester'], tester: { id: 'Independent Tester', is_author: false } });
+  const result = run(['--uat', f.uat, '--artifact', f.artifact, '--repo', f.repo]);
+  assert.equal(result.code, 2, result.out);
+  assert.match(result.out, /is named as an author/);
+});
+
+test('two uat-verdict blocks are a FAIL', () => {
+  const f = fixture();
+  const first = fs.readFileSync(f.uat, 'utf8');
+  fs.writeFileSync(f.uat, `${first}\n${first}`);
+  const result = run(argsFor(f));
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /exactly one is required/);
+});

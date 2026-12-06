@@ -15,6 +15,10 @@ filename, so `v0.0.4-uat.md` must carry `"version": "0.0.4"`. There is exactly
 one fenced ` ```uat-verdict ` block; a second block, or a block that does not
 parse as JSON, is a FAIL.
 
+The verifier also needs `--author` (or an `authors` list committed in the
+block) to compare the Tester against the people who made the change. Without
+either, the result is UNPROVEN.
+
 ## The block
 
 ```uat-verdict
@@ -88,7 +92,10 @@ The verifier is offline and read-only. Given files, it answers.
    file, a missing file, or a wrong digest is a FAIL.
 3. **Person.** `tester.id` must differ from `--author` and from every entry in
    `authors`. A Tester who is the author is UNPROVEN — the verifier will not
-   attribute a human pass to the person who made the change.
+   attribute a human pass to the person who made the change. Omitting
+   `--author`, with no committed `authors` list in the verdict, is also
+   UNPROVEN: without an author identity the comparison cannot be made, and an
+   uncheckable claim is never a pass.
 
 ## Exit codes, and why they cannot be improved
 
