@@ -179,6 +179,8 @@ jobs:
         run: python -m unittest discover -s scripts -p test_generate_notices.py -v
       - name: Release contract tests
         run: python -m unittest discover -s scripts -p test_release_contract.py -v
+      - name: Release archive reproducibility tests
+        run: python -m unittest discover -s scripts -p test_build_release.py -v
       - name: Website staging tests
         run: python -m unittest discover -s scripts -p test_stage_site.py -v
       - name: Marketplace sync tests
