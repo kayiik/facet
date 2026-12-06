@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0.0",
+  "authored_by": "Builder (prepared for founder acceptance)",
+  "claims": [
+    {
+      "id": "http-guards",
+      "claim": "the App token, Host and Origin guards return 401, 421 and 403",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/app/window/window.go:195"
+      }
+    },
+    {
+      "id": "smoke-suite",
+      "claim": "tests/app/smoke.spec.mjs asserts these journeys against the built App",
+      "status": "observed",
+      "evidence": {
+        "source": "tests/app/smoke.spec.mjs"
+      }
+    }
+  ]
+}

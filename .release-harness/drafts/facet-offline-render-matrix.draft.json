@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0.0",
+  "proposition": {
+    "subject": {
+      "id": "facet-offline-render-matrix",
+      "name": "Offline render matrix",
+      "description": "A fresh HOME renders the same two-second composition offline, reports its MP4 SHA-256, duration, frame size and frame rate, and refuses a mismatched pin, an invalid composition and a non-video review input."
+    },
+    "assertions": [
+      {
+        "id": "render-positive",
+        "kind": "cli",
+        "target": "render",
+        "description": "With FACET_RENDER=1 and a media runtime present, one fresh-HOME render produces renders/final.mp4 and the receipt carries its SHA-256, duration, dimensions, frame rate and audio presence.",
+        "expect": {
+          "args": "--positive",
+          "exit_code": 0,
+          "stdout_contains": "PASS render-matrix"
+        },
+        "supported_by": [
+          "render-request",
+          "render-receipt"
+        ]
+      },
+      {
+        "id": "render-negative-pin",
+        "kind": "cli",
+        "target": "render",
+        "description": "A component whose bytes do not match its embedded pin is refused; the paired negative control for render-positive.",
+        "expect": {
+          "args": "--negative-pin",
+          "exit_code": 0,
+          "stdout_contains": "PASS negative-pin"
+        },
+        "supported_by": [
+          "render-receipt"
+        ]
+      },
+      {
+        "id": "render-negative-composition",
+        "kind": "cli",
+        "target": "render",
+        "description": "An empty composition is refused before a renderer starts; the paired negative control for composition validity.",
+        "expect": {
+          "args": "--negative-render",
+          "exit_code": 0,
+          "stdout_contains": "PASS negative-render"
+        },
+        "supported_by": [
+          "render-receipt"
+        ]
+      },
+      {
+        "id": "render-negative-review",
+        "kind": "cli",
+        "target": "render",
+        "description": "output_review fails a file that is not a video; the paired negative control for the review gate.",
+        "expect": {
+          "args": "--negative-review",
+          "exit_code": 0,
+          "stdout_contains": "PASS negative-review"
+        },
+        "supported_by": [
+          "render-receipt"
+        ]
+      },
+      {
+        "id": "uat-offline-container",
+        "kind": "cli",
+        "target": "uat",
+        "description": "scripts/uat.py installs the release into a network-less container, runs the journey and leaves checks.json; the wrapper forwards its exit code and evidence path.",
+        "expect": {
+          "args": "--suite uat",
+          "exit_code": 0,
+          "stdout_contains": "passed"
+        },
+        "supported_by": [
+          "uat-container"
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "instabox-arch",
+      "question": "The free amd64 instabox box cannot run the M1 QA gates (Remotion and HyperFrames). Choose an arm64 box for this proposition, or accept the recorded architecture limitation as an explicit caveat.",
+      "blocking": true
+    },
+    {
+      "id": "hash-equality",
+      "question": "Is bit-identical MP4 SHA-256 required across FFmpeg builds, or is decoded equality plus duration, dimensions and frame count the promise?",
+      "blocking": true
+    },
+    {
+      "id": "uat-scope",
+      "question": "Does the Docker-based scripts/uat.py run belong to this proposition now, or to a later release-harness acceptance?",
+      "blocking": true
+    },
+    {
+      "id": "tester-readonly",
+      "question": "The Tester works from a clone without push rights and writes only the verdict file. Is that isolation sufficient, or must the repository enforce it with branch protection?",
+      "blocking": false
+    }
+  ]
+}

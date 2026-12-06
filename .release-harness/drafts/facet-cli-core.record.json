@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "authored_by": "Builder (prepared for founder acceptance)",
+  "claims": [
+    {
+      "id": "built-cli",
+      "claim": "the facet CLI is built from cmd/facet and prints version and help",
+      "status": "observed",
+      "evidence": {
+        "source": "cmd/facet/main.go"
+      }
+    },
+    {
+      "id": "doctor-code",
+      "claim": "facet doctor prints a Runtime row",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/doctor/doctor.go"
+      }
+    },
+    {
+      "id": "components-code",
+      "claim": "facet components lists ffmpeg, node, browser, remotion and hyperframes",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/components/components.go"
+      }
+    },
+    {
+      "id": "install-refuses-missing",
+      "claim": "an offline install names the missing download and refuses",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/components/fetch.go:41"
+      }
+    },
+    {
+      "id": "install-refuses-pin",
+      "claim": "a checksum mismatch is refused before unpacking",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/components/fetch.go:69"
+      }
+    },
+    {
+      "id": "render-validation",
+      "claim": "video_compose rejects an empty composition",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/toolbox/compose.go:164"
+      }
+    },
+    {
+      "id": "review-validation",
+      "claim": "output_review refuses bytes that are not a video",
+      "status": "observed",
+      "evidence": {
+        "source": "internal/toolbox/output_review.go"
+      }
+    }
+  ]
+}

@@ -183,6 +183,103 @@ jobs:
       - name: npm content and version checks (not binary distribution)
         run: node scripts/release-package-smoke.mjs
 
+  # The release-harness certification gate. Drafts are valid but deliberately
+  # unaccepted, so `validate` and every `run --exploratory` must exit 2
+  # (UNPROVEN), never 0. A 0 here would mean a draft silently became certifying;
+  # a 1 would mean the harness or a subject is broken. This job asserts the
+  # exact code rather than tolerating "not zero".
+  release-harness:
+    name: Release harness (drafts, exploratory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            remotion-composer/package-lock.json
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install the App smoke browser
+        run: npx playwright install chromium --with-deps --only-shell
+      - name: Fetch the App's pinned Compa kernel (checksum and provenance verified)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="compa_0.0.1_linux_amd64.tar.gz"
+          dir="$RUNNER_TEMP/compa"
+          mkdir -p "$dir"
+          gh release download "v0.0.1" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
+          (cd "$dir" && grep " $asset\$" SHA256SUMS | sha256sum -c -)
+          gh attestation verify "$dir/$asset" --repo kayiik/compa
+          tar -xzf "$dir/$asset" -C "$dir"
+          kernel=$(find "$dir" -name compa-kernel -type f | head -n 1)
+          test -n "$kernel"
+          echo "FACET_APP_KERNEL=$kernel" >> "$GITHUB_ENV"
+      - name: Build the candidate binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/facet/bin"
+          mkdir -p "$out"
+          CGO_ENABLED=0 go build -trimpath -o "$out/facet" ./cmd/facet
+          CGO_ENABLED=0 go build -trimpath -o "$out/facet-app" ./cmd/facet-app
+          "$out/facet" version
+          echo "FACET_BIN=$out/facet" >> "$GITHUB_ENV"
+          echo "FACET_APP_BINARY=$out/facet-app" >> "$GITHUB_ENV"
+          echo "FACET_APP_FACET=$out/facet" >> "$GITHUB_ENV"
+      - name: Harness doctor
+        run: npx --no-install release-harness doctor
+      - name: Drafts are well-formed and unaccepted (expect UNPROVEN 2)
+        shell: bash
+        run: |
+          set +e
+          npx --no-install release-harness validate > "$RUNNER_TEMP/validate.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/validate.txt"
+          test "$code" -eq 2 || { echo "::error::validate exited $code, expected 2 (drafts unaccepted)"; exit 1; }
+      - name: Exploratory runs (expect UNPROVEN 2, never PASS 0)
+        shell: bash
+        env:
+          FACET_RENDER: '0'
+        run: |
+          set -euo pipefail
+          for draft in facet-cli-core facet-app-http-security facet-offline-render-matrix facet-release-verdict-integrity; do
+            echo "::group::exploratory $draft"
+            set +e
+            npx --no-install release-harness run --binding ci --draft "$draft" --exploratory
+            code=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$code" -eq 0 ]; then
+              echo "::error::$draft exited 0; an exploratory run must never certify"
+              exit 1
+            fi
+            if [ "$code" -ne 2 ]; then
+              echo "::error::$draft exited $code, expected 2 (UNPROVEN)"
+              exit 1
+            fi
+          done
+      - name: Upload the sealed run evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-harness-runs
+          path: .release-harness/runs/
+          if-no-files-found: warn
+          retention-days: 14
+
   # Builds both products for all six targets on one runner, as the release
   # does (third-party notices included), and checks every archive against
   # manifest.tsv; then runs this runner's facet, facet-app and compa-kernel

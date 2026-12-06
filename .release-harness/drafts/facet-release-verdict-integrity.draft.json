@@ -1,0 +1,146 @@
+{
+  "schema_version": "1.0.0",
+  "proposition": {
+    "subject": {
+      "id": "facet-release-verdict-integrity",
+      "name": "Release verdict integrity",
+      "description": "A human-pass verdict is citable only when its artifact digest matches SHA256SUMS, its candidate commit is in HEAD, its Tester is not the author, and its real-agent acceptance is sealed. FAIL and UNPROVEN can never be reported as PASS."
+    },
+    "assertions": [
+      {
+        "id": "verdict-valid",
+        "kind": "cli",
+        "target": "verdict",
+        "description": "A fixture verdict with a bound commit, matching artifact digest, non-author Tester, seven journeys, two unbriefed wrong turns and a sealed real-agent acceptance exits 0 and prints PASS.",
+        "expect": {
+          "args": "--uat tests/release-harness/fixtures/verdict/valid/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+          "exit_code": 0,
+          "stdout_contains": "\"status\": \"PASS\""
+        },
+        "supported_by": [
+          "verifier-code"
+        ]
+      },
+      {
+        "id": "verdict-tampered-artifact",
+        "kind": "cli",
+        "target": "verdict",
+        "description": "The same verdict against an artifact whose bytes no longer match SHA256SUMS is a FAIL (exit 1), naming the mismatched file.",
+        "expect": {
+          "args": "--uat tests/release-harness/fixtures/verdict/valid/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact-tampered --repo . --author Fixture-Author",
+          "exit_code": 1,
+          "stdout_contains": "do not match SHA256SUMS"
+        },
+        "supported_by": [
+          "verifier-code"
+        ]
+      },
+      {
+        "id": "verdict-missing-document",
+        "kind": "cli",
+        "target": "verdict",
+        "description": "A missing verdict document is a FAIL (exit 1); absence is never a pass.",
+        "expect": {
+          "args": "--uat tests/release-harness/fixtures/verdict/absent/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+          "exit_code": 1,
+          "stdout_contains": "ENOENT"
+        },
+        "supported_by": [
+          "verifier-code"
+        ]
+      },
+      {
+        "id": "verdict-authored-by-tester",
+        "kind": "cli",
+        "target": "verdict",
+        "description": "A verdict whose Tester is the named author is UNPROVEN (exit 2). The verifier refuses to attribute a human pass to the person who made the change.",
+        "expect": {
+          "args": "--uat tests/release-harness/fixtures/verdict/author/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+          "exit_code": 2,
+          "stdout_contains": "is the author"
+        },
+        "supported_by": [
+          "verifier-code",
+          "tester-isolation"
+        ]
+      },
+      {
+        "id": "verdict-unbound",
+        "kind": "cli",
+        "target": "verdict",
+        "description": "A verdict checked without its candidate commit bound to HEAD, or without a real-agent acceptance, is UNPROVEN (exit 2), not PASS.",
+        "expect": {
+          "args": "--uat tests/release-harness/fixtures/verdict/unproven/v9.9.9-uat.md --artifact tests/release-harness/fixtures/verdict/artifact --repo . --author Fixture-Author",
+          "exit_code": 2,
+          "stdout_contains": "not_run"
+        },
+        "supported_by": [
+          "verifier-code"
+        ]
+      },
+      {
+        "id": "gate-refuses-unproven",
+        "kind": "cli",
+        "target": "gate",
+        "description": "The adapter refuses to report PASS for an UNPROVEN result and exits 2.",
+        "expect": {
+          "args": "--status UNPROVEN --claim PASS",
+          "exit_code": 2,
+          "stderr_contains": "cannot be raised to PASS"
+        },
+        "supported_by": [
+          "invariant-test"
+        ]
+      },
+      {
+        "id": "gate-refuses-fail",
+        "kind": "cli",
+        "target": "gate",
+        "description": "The adapter refuses to report PASS for a FAIL result and exits 1.",
+        "expect": {
+          "args": "--status FAIL --claim PASS",
+          "exit_code": 1,
+          "stderr_contains": "cannot be raised to PASS"
+        },
+        "supported_by": [
+          "invariant-test"
+        ]
+      },
+      {
+        "id": "verdict-unit-tests",
+        "kind": "cli",
+        "target": "node-test",
+        "description": "The verifier and adapter tests cover tampered artifact (1), missing verdict (1), author Tester (2), unfinished acceptance (2), and both elevation refusals.",
+        "expect": {
+          "args": "scripts/verify-uat-verdict.test.mjs scripts/release-gate.test.mjs",
+          "exit_code": 0
+        },
+        "supported_by": [
+          "invariant-test"
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "tester-identity",
+      "question": "Who is the accountable non-author Tester for the first release, and which identity string is authoritative for the author comparison?",
+      "blocking": true
+    },
+    {
+      "id": "artifact-digest",
+      "question": "Is candidate.artifact_sha256 the SHA-256 of SHA256SUMS (binds every archive) or of one named archive? The verifier currently defines it as SHA256SUMS.",
+      "blocking": true
+    },
+    {
+      "id": "legacy-verdict",
+      "question": "May the existing v0.0.3 prose verdict be re-issued with a machine block, or must it stay uncitable because no block was recorded at the time?",
+      "blocking": true
+    },
+    {
+      "id": "tester-readonly",
+      "question": "The Tester uses a clone without push rights and writes only the verdict file. Is that sufficient isolation, or is branch protection a prerequisite for acceptance?",
+      "blocking": false
+    }
+  ]
+}

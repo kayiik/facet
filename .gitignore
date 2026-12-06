@@ -46,3 +46,11 @@ __pycache__/
 # becoming a tracked artifact someone later mistakes for documentation.
 /SESSION_PROMPT.md
 /STARTER_PROMPT.md
+
+# Release-harness run evidence and machine-local bindings. Runs belong to one
+# machine and one moment; CI uploads them as artifacts instead of committing
+# them. A local binding may name a person's own binary paths, so only the
+# example and CI bindings are tracked.
+/.release-harness/runs/
+/.release-harness/bindings/local.*.json
+/.release-harness/reviews/local/
