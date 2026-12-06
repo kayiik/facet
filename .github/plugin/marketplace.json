@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Facet's video production skills and MCP tools for GitHub Copilot CLI.",
-    "version": "0.0.3"
+    "version": "0.0.4"
   },
   "plugins": [
     {
@@ -14,10 +14,10 @@
         "source": "github",
         "repo": "kayiik/facet",
         "path": "plugins/copilot",
-        "ref": "v0.0.3"
+        "ref": "v0.0.4"
       },
       "description": "Create, edit, render, and review video with Facet's production skills and MCP tools. Needs the Facet Toolkit: https://kayiik.github.io/facet/",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "homepage": "https://kayiik.github.io/facet/",
       "repository": "https://github.com/kayiik/facet",
       "license": "AGPL-3.0-or-later",
