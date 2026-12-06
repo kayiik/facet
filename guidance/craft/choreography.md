@@ -79,18 +79,96 @@ whichever frame was drawn before, so scrubbing and parallel renders agree.
 An empty result is a plan that can be rendered. The checks are geometry-only
 and run without a browser.
 
-## The bounded example
+## One runtime, three renderers
 
-`remotion-composer/src/examples/ChunkingExplainer.tsx` is the 18 second
-chunking explainer the issue asks for: one persistent document, sequential
-annotations, a single camera move and synced captions, with the caption,
-chapter and presenter overlays outside the camera.
+The plan is renderer-neutral. `remotion-composer/src/lib/choreography.ts` is
+the single source; `remotion-composer/runtime/choreography.mjs` is the same
+module transpiled to plain ESM (no imports, no clock, no randomness), pinned by
+`choreography.sha256`. The browser examples vendor those exact bytes because a
+canvas-frame recipe directory is its own document root and cannot import
+outside it. After editing the source:
 
 ```sh
 cd remotion-composer
-npm ci
+npm run build:runtime   # rewrites the artifact, pin and example copies
+npm run test:runtime    # fails when any copy drifts
+```
+
+### Remotion
+
+Import the typed module directly:
+
+```ts
+import { seekState, checkCueBoundaries } from "./lib/choreography";
+```
+
+`remotion-composer/src/examples/ChunkingExplainer.tsx` imports it directly:
+
+```sh
+cd remotion-composer
 npx remotion still src/examples/ChunkingExplainer.tsx ChunkingExplainer out.png --frame=240
 ```
+
+### Canvas-frame
+
+A recipe imports the vendored module and draws `seekState` in its
+`renderFrame(ctx, { t, cues })`:
+
+```js
+import { seekState } from "./lib/choreography.mjs";
+
+export function renderFrame(ctx, { t, cues }) {
+  const state = seekState(PLAN, cues, t, { viewport: { width: PLAN.width, height: PLAN.height } });
+  // camera layer: translate/scale the persistent document
+  // annotation layer: state.annotations are in screen space
+  // overlay layer: state.overlays, independent of the camera
+}
+```
+
+`canvas_compose` already passes the `cues` array (the `subtitle_gen` beats);
+the plan resolves each phrase against them, so re-timing needs no code change.
+Draw only with the
+injected seeded `rng()` if randomness is needed; the plan helpers themselves
+are seeded by construction.
+
+`examples/canvas-chunking/` is a complete recipe. `node --test
+examples/canvas-chunking/check.mjs` checks the plan, finite geometry,
+determinism and attachment offline, and runs the real stopped-clock runner
+when `FACET_BROWSER` names the Chromium binary.
+
+### HyperFrames/GSAP
+
+`examples/hyperframes-chunking/` is a complete workspace. Its composition
+imports the vendored runtime, and one paused GSAP timeline registered on
+`window.__timelines["root"]` paints `seekState(tl.time())` on every seek:
+
+```js
+import { seekState } from "../assets/vendor/choreography.mjs";
+
+const timeline = gsap.timeline({ paused: true, onUpdate: () => paint(seekState(PLAN, CUES, timeline.time())) });
+```
+
+The workspace reads the pace from `data-facet-pace` and passes it to
+`seekState`, so a stretched narration keeps the same beats. Captions are
+independent DOM lanes, and annotation geometry is written into one SVG layer
+in screen space, never into the camera layer. `node --test
+examples/hyperframes-chunking/check.mjs` validates the plan, the cue documents
+and the static contract offline; set `FACET_HYPERFRAMES` to the pinned CLI to
+lint and render it for real.
+
+## The bounded examples
+
+The same 18 second chunking explainer - one persistent document, sequential
+annotations, a single camera move, synced captions, with caption/chapter/
+presenter overlays outside the camera - ships once per runtime. The two browser
+examples keep the same plan and the same pinned runtime bytes; a test fails if
+either drifts:
+
+| Runtime | Example | Real check |
+|---|---|---|
+| Remotion | `remotion-composer/src/examples/ChunkingExplainer.tsx` | still render + distinct-frame test |
+| Canvas-frame | `examples/canvas-chunking/` | stopped-clock CDP determinism run |
+| HyperFrames/GSAP | `examples/hyperframes-chunking/` | `hyperframes lint` / render |
 
 Small plans for document annotation, chunking, a workflow tour, terminal
 steps and before/after run in `remotion-composer/tests/choreography.test.mjs`.

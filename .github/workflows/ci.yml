@@ -170,6 +170,8 @@ jobs:
       - name: Composer tests (source allowlist, contract, render)
         working-directory: remotion-composer
         run: node --test "tests/*.test.mjs"
+      - name: Runtime example checks (canvas-frame and HyperFrames)
+        run: node --test "examples/*/check.mjs"
       - name: Third-party notices generator tests (current platform)
         run: python -m unittest discover -s scripts -p test_generate_notices.py -v
       - name: Release contract tests
