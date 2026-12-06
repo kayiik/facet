@@ -7,6 +7,8 @@
   "scripts": {
     "start": "remotion studio src/index.tsx",
     "typecheck": "tsc --noEmit",
+    "build:runtime": "node scripts/build-choreography-runtime.mjs --write",
+    "test:runtime": "node scripts/build-choreography-runtime.mjs --check",
     "build:test": "tsc",
     "test:contract": "npm run build:test && node --test tests/contract.test.mjs",
     "test:allowlist": "node --test tests/source-allowlist.test.mjs",

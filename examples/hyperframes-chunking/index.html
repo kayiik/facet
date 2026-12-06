@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Chunking Explainer — HyperFrames + GSAP</title>
+  <!-- Facet's hyperframes installer/scaffold copies this local bundle into
+       assets/vendor/gsap.min.js; nothing is fetched at render time. -->
+  <script src="./assets/vendor/gsap.min.js"></script>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #F7F2E7; }
+    #root { position: relative; width: 1080px; height: 1920px; background: #F7F2E7; overflow: hidden; }
+
+    #camera { position: absolute; inset: 0; transform-origin: 0 0; }
+
+    .doc {
+      position: absolute; left: 120px; top: 400px; width: 840px; height: 930px;
+      background: #FFFDF7; border: 3px solid #1F1D1A; border-radius: 10px;
+      box-shadow: 10px 12px 0 rgba(31, 29, 26, 0.12);
+    }
+    .doc-title {
+      position: absolute; left: 50px; top: 34px;
+      font-family: "Playfair Display", Georgia, serif; font-weight: 800; font-size: 34px;
+      letter-spacing: 2px; color: #1F1D1A;
+    }
+    .doc-sub {
+      position: absolute; left: 50px; top: 86px;
+      font-family: "Inter", system-ui, sans-serif; font-size: 20px; letter-spacing: 1px; color: #6B6257;
+    }
+    .para {
+      position: absolute; width: 740px;
+      font-family: "Playfair Display", Georgia, serif; font-size: 34px; line-height: 52px; color: #1F1D1A;
+    }
+    #para1 { left: 170px; top: 560px; }
+    #para2 { left: 170px; top: 780px; }
+    .boundary { position: absolute; left: 170px; top: 745px; width: 740px; border-top: 3px dashed #D99B26; }
+    .index {
+      position: absolute; left: 360px; top: 1010px; width: 360px; height: 100px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      background: #F3ECDA; border: 3px solid #1F1D1A; border-radius: 8px;
+      font-family: "Inter", system-ui, sans-serif; font-weight: 700; font-size: 24px;
+      letter-spacing: 1px; color: #1F1D1A;
+    }
+    .index i { display: block; width: 8px; border-radius: 2px; background: #D6453A; }
+
+    #marks { position: absolute; inset: 0; width: 1080px; height: 1920px; pointer-events: none; }
+
+    .chip {
+      position: absolute; display: flex; align-items: center; justify-content: center;
+      border-radius: 999px; font-family: "Inter", system-ui, sans-serif; font-weight: 700;
+      letter-spacing: 1px; box-sizing: border-box;
+    }
+    #chapter {
+      left: 90px; top: 140px; width: 430px; height: 56px;
+      background: #1F1D1A; color: #F7F2E7; font-size: 28px;
+    }
+    #presenter {
+      left: 740px; top: 1370px; width: 250px; height: 64px;
+      background: #FFFDF7; color: #1F1D1A; border: 2px solid #1F1D1A; font-size: 30px;
+    }
+    #caption {
+      position: absolute; left: 90px; top: 1520px; width: 900px; height: 140px;
+      display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+      font-family: "Inter", system-ui, sans-serif; font-size: 44px; color: #1F1D1A;
+    }
+    #caption span { padding: 2px 6px; border-radius: 6px; }
+    #caption span.on { background: #1F1D1A; color: #F7F2E7; }
+  </style>
+</head>
+<body>
+  <div
+    id="root"
+    data-composition-id="root"
+    data-start="0"
+    data-duration="18"
+    data-width="1080"
+    data-height="1920"
+    data-facet-cues="cues.json"
+    data-facet-pace="1"
+  >
+    <div id="camera">
+      <div class="doc">
+        <div class="doc-title">RAG NOTES</div>
+        <div class="doc-sub">retrieval-augmented generation</div>
+        <div class="para" id="para1">Documents get long, and long<br>documents retrieve badly.</div>
+        <div class="para" id="para2">Chunk, label, then chunk<br>again before you index.</div>
+        <div class="boundary"></div>
+        <div class="index">VECTOR INDEX
+          <i style="height:12px"></i><i style="height:20px"></i><i style="height:16px"></i>
+          <i style="height:28px"></i><i style="height:20px"></i>
+        </div>
+      </div>
+    </div>
+
+    <svg id="marks" viewBox="0 0 1080 1920" aria-hidden="true"></svg>
+
+    <div class="chip" id="chapter">01 · CHUNKING</div>
+    <div class="chip" id="presenter">Builder · Facet</div>
+    <div id="caption"></div>
+  </div>
+
+  <script type="module">
+    import { install } from "./compositions/chunking.mjs";
+    // Registered synchronously so HyperFrames can seek it per frame. Lint
+    // reads this file, so the registration lives here rather than only in the
+    // imported module.
+    window.__timelines = window.__timelines || {};
+    window.__timelines["root"] = install();
+  </script>
+</body>
+</html>
