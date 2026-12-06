@@ -1,0 +1,170 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "baseline",
+  "contract": {
+    "digest": "5a10487cbf5503710a6b925a2eb4eba37db19acbbfe8f19c614eb579b767e0c3"
+  },
+  "authoring_provenance": {
+    "status": "established",
+    "path": ".release-harness/drafts/facet-cli-core.record.json",
+    "digest": "1811b7a98dbc75a80494ca71ea2c594215760da7a272d4ee67d5090cbe559a30"
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "status": "established",
+      "repository_identity": "https://github.com/kayiik/facet.git",
+      "head_commit": "488b63a86604ac27d384e440bdeea827a497a626",
+      "head_tree": "ea7e4eec631f7ba7f84b796e1c32a9005c7ddf8a",
+      "reviewed_source_digest": "c1d8e4d007be2698bb6fa3baf078b39b4d5da8fc390a60d97cbb476150828646",
+      "changed_paths": []
+    }
+  ],
+  "facts": [
+    {
+      "id": "source-diff",
+      "claim": "The product source diff from the acceptance merge 5b26fd4 to 488b63a changes the 0.0.4 version strings, the embedded plugin bundle digests that follow from them, and the release-version test expectations; no command, probe, render or verdict code changes.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status 5b26fd4..488b63a"
+      }
+    },
+    {
+      "id": "agents-instructions",
+      "claim": "AGENTS.md at 488b63a contains the release-harness managed block that tells an agent to load the release-harness capability and perform change-impact review before claiming release readiness.",
+      "status": "observed",
+      "evidence": {
+        "source": "AGENTS.md"
+      }
+    },
+    {
+      "id": "ci-harness-job",
+      "claim": "The CI workflow at 488b63a defines a release-harness job that runs doctor, validate and exploratory runs, alongside the build, bundle, installer and checks jobs.",
+      "status": "observed",
+      "evidence": {
+        "source": ".github/workflows/ci.yml"
+      }
+    },
+    {
+      "id": "package-marketplace-version",
+      "claim": "package.json, package-lock.json and the three marketplace manifests at 488b63a report version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "package.json, package-lock.json, .agents/plugins/marketplace.json, .claude-plugin/marketplace.json, .github/plugin/marketplace.json"
+      }
+    },
+    {
+      "id": "plugin-bundles",
+      "claim": "The claude, codex and copilot plugin manifests and bundles at 488b63a report facet_version 0.0.4; their embedded bundle digests change with that version, while their MCP server entry and tool lists do not.",
+      "status": "observed",
+      "evidence": {
+        "source": "plugins/claude, plugins/codex, plugins/copilot"
+      }
+    }
+  ],
+  "impact": {
+    "assertions": [
+      {
+        "id": "version",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "help",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "doctor",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "components",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "dependency-missing",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "pin-mismatch",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "invalid-render",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "invalid-output-review",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      }
+    ],
+    "requires": [],
+    "possible_binding_changes": [
+      "The `ci` binding is unchanged; it still points at the repository scripts. The candidate artifact is built from 488b63a."
+    ]
+  },
+  "questions": [],
+  "conclusion": {
+    "action": "reuse_contract",
+    "summary": "The accepted proposition remains appropriate for source 488b63a: the release change is version strings only, and the agents, CI, package/marketplace and plugin source confirms the same execution surface."
+  },
+  "proposed": {
+    "by": "Builder (agent-4c060d5d-7c5a-4816-8e05-4868a8c4a674)",
+    "at": "2026-12-06T13:23:14.198Z"
+  }
+}
