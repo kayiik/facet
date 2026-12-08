@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: e47100bffb79d3c33753d63e5f72f63e465a1401)
 package toolbox
 
 import (
@@ -46,6 +47,18 @@ func editDecisionsProps(raw, edit map[string]any) map[string]any {
 		out[k] = v
 	}
 	for _, k := range append([]string{"output", "output_path", "timeout_seconds", "loudness_target"}, passageKeys...) {
+		if v, ok := raw[k]; ok {
+			out[k] = v
+		}
+	}
+	// The schema takes audio, captions, subtitle_path, width and height at the
+	// request's top level for every operation, so a Remotion edit_decisions
+	// request must not lose them. The nested form is more specific and wins
+	// when both are given.
+	for _, k := range []string{"audio", "captions", "subtitle_path", "width", "height"} {
+		if _, nested := out[k]; nested {
+			continue
+		}
 		if v, ok := raw[k]; ok {
 			out[k] = v
 		}

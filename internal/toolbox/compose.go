@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: 010e08e8a591c81670c56c294d970a157ce7bf82)
 package toolbox
 
 import (
@@ -988,7 +989,13 @@ func stageRemotionMedia(data []byte, composer, publicDir, base string) ([]byte, 
 		if filepath.IsAbs(path) {
 			// Explicit absolute paths may name media outside the project, but not devices.
 			info, statErr := os.Stat(path)
-			if statErr != nil || !info.Mode().IsRegular() {
+			if statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					return "", failure("input_not_found", "remotion media source does not exist", map[string]any{"path": src})
+				}
+				return invalid("absolute source must be an accessible regular file")
+			}
+			if !info.Mode().IsRegular() {
 				return invalid("absolute source must be an accessible regular file")
 			}
 			input, err = os.Open(path)
@@ -1027,6 +1034,9 @@ func stageRemotionMedia(data []byte, composer, publicDir, base string) ([]byte, 
 			}
 		}
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", failure("input_not_found", "remotion media source does not exist", map[string]any{"path": src})
+			}
 			return invalid("source is missing, inaccessible or escapes its root")
 		}
 		defer input.Close()
