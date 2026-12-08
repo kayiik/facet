@@ -103,6 +103,21 @@ test("checks transitions, camera moves, captions and audio", () => {
   assert.throws(() => validateExplainer({ cuts: [textCut], audio: { music: { src: "bed.mp3", duck: { ranges: [[2, 1]] } } } }), /must end after it starts/);
 });
 
+test("captions accept a safe-area bottom and reject out-of-range values", () => {
+  validateExplainer({
+    cuts: [textCut],
+    captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], position: "bottom", safeAreaBottom: 0.8 },
+  });
+  assert.throws(
+    () => validateExplainer({ cuts: [textCut], captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], safeAreaBottom: 1.5 } }),
+    /captions\.safeAreaBottom must be at most 1/,
+  );
+  assert.throws(
+    () => validateExplainer({ cuts: [textCut], captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], safeAreaBottom: 0 } }),
+    /captions\.safeAreaBottom must be at least 0.05/,
+  );
+});
+
 test("cues map and pace validate, and cuts resolve through them", () => {
   const cued = {
     fps: 10,

@@ -18,7 +18,7 @@ import { LineChart } from "./components/charts/LineChart";
 import { PieChart } from "./components/charts/PieChart";
 import { KPIGrid } from "./components/charts/KPIGrid";
 import { ProgressBar } from "./components/ProgressBar";
-import { CAPTION_EDGE, CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
+import { CAPTION_EDGE, CAPTION_SAFE_BOTTOM, CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
 import { SectionTitle } from "./components/SectionTitle";
 import { StatReveal } from "./components/StatReveal";
 import { HeroTitle } from "./components/HeroTitle";
@@ -316,6 +316,10 @@ export interface CaptionsConfig {
   highlightColor?: string;
   position?: "bottom" | "center" | "top";
   fontSize?: number;
+  // Lowest edge a bottom caption may reach, as a share of frame height.
+  // Defaults to 0.75 on vertical frames (clear of the social overlay band)
+  // and 0.95 on landscape frames.
+  safeAreaBottom?: number;
 }
 
 export interface ExplainerProps {
@@ -955,8 +959,14 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
   const captionsOn = Boolean(captions && captions.words.length > 0);
   const captionPosition = captions?.position ?? "bottom";
   const captionSize = captions?.fontSize ?? Math.round(Math.min(width, height) * (portrait ? 0.06 : 0.039));
+  // The band is measured from the frame edge the captions anchor to: for a
+  // bottom caption that is the gap below the safe-area line plus the pill,
+  // so staged scenes stay clear of both the captions and the overlay band
+  // under them; for a top caption it is the old edge-anchored band.
+  const captionSafeBottom =
+    captions?.safeAreaBottom ?? (portrait ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
   const captionBand = captionsOn && captionPosition !== "center"
-    ? Math.round(height * CAPTION_EDGE + captionSize * 1.4 + 28 + height * 0.02)
+    ? Math.round(height * (captionPosition === "bottom" ? 1 - captionSafeBottom : CAPTION_EDGE) + captionSize * 1.4 + 28 + height * 0.02)
     : 0;
   const reserveTop = captionPosition === "top" ? captionBand : 0;
   const reserveBottom = captionPosition === "bottom" ? captionBand : 0;
@@ -1041,6 +1051,7 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
           backgroundColor={theme.captionBackgroundColor}
           fontFamily={theme.bodyFont}
           position={captionPosition}
+          safeAreaBottom={captions.safeAreaBottom}
         />
       )}
 

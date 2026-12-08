@@ -199,12 +199,16 @@ function words(v: unknown, path: string, nonEmpty = true): void {
 
 function captions(v: unknown): void {
   const c = record(v, "captions");
-  known(c, ["words", "wordsPerPage", "highlightColor", "position", "fontSize"], "captions");
+  known(c, ["words", "wordsPerPage", "highlightColor", "position", "fontSize", "safeAreaBottom"], "captions");
   words(c.words, "captions.words");
   optNum(c, "wordsPerPage", "captions", { int: true, min: 1, max: 12 });
   optText(c, "highlightColor", "captions");
   if (c.position !== undefined) oneOf(c.position, ["bottom", "center", "top"], "captions.position");
   optNum(c, "fontSize", "captions", { above: 0 });
+  // Lowest edge a bottom caption may reach, as a share of frame height:
+  // defaults to 0.75 on vertical frames (clear of the social overlay band)
+  // and 0.95 on landscape frames.
+  optNum(c, "safeAreaBottom", "captions", { min: 0.05, max: 1 });
 }
 
 function audio(v: unknown): void {
