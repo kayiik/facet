@@ -107,7 +107,9 @@ func (r Recipe) Validate() error {
 }
 
 // Summary is the compact recipe record the registry index carries: enough to
-// search and choose without downloading a pack.
+// search and choose without downloading a pack. Entry is the manifest entry
+// the recipe renders from, when the index carries it; recipes info falls
+// back to the installed recipe.json when it does not.
 type Summary struct {
 	ID         string   `json:"id"`
 	Pack       string   `json:"pack"`
@@ -115,6 +117,7 @@ type Summary struct {
 	Title      string   `json:"title"`
 	Summary    string   `json:"summary"`
 	Contract   Contract `json:"contract"`
+	Entry      string   `json:"entry,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	Shapes     []string `json:"shapes,omitempty"`
 	DefaultFPS int      `json:"default_fps,omitempty"`

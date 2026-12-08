@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	facet "github.com/kayiik/facet"
+	"github.com/kayiik/facet/internal/recipes"
 )
 
 // CanvasManifest describes a canvas-frame recipe's static dimensions and timing.
@@ -119,6 +121,212 @@ type canvasComposeRequest struct {
 	TimeoutSeconds   int            `json:"timeout_seconds,omitempty"`
 }
 
+// canvasRecipe is a recipe_dir resolved to the runtime that renders it.
+// A directory with a recipe.json renders from its manifest whatever its
+// contract; a directory without one is a legacy canvas-frame recipe whose
+// entry is recipe.mjs.
+type canvasRecipe struct {
+	dir        string
+	id         string
+	contract   recipes.Contract
+	entryRel   string // entry relative to dir, slash-separated
+	entryAbs   string
+	defaultFPS int
+}
+
+// resolveCanvasRecipe reads recipe.json in recipeDir when present and
+// resolves the recipe's contract and entry. An explicit entry wins over
+// the manifest. An unknown contract fails naming the contract, never a
+// missing recipe.mjs.
+func resolveCanvasRecipe(recipeDir, explicitEntry string) (*canvasRecipe, error) {
+	abs, err := filepath.Abs(recipeDir)
+	if err != nil {
+		return nil, failure("invalid_request", "recipe_dir cannot be resolved", map[string]any{"path": recipeDir})
+	}
+	resolved := &canvasRecipe{dir: abs, id: filepath.Base(abs), contract: recipes.ContractCanvasFrame}
+	data, err := os.ReadFile(filepath.Join(abs, "recipe.json"))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, failure("invalid_request", "recipe.json cannot be read: "+err.Error(), map[string]any{"path": filepath.Join(abs, "recipe.json")})
+		}
+	} else {
+		var manifest recipes.Recipe
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			return nil, failure("invalid_request", "recipe.json is not valid JSON: "+err.Error(), map[string]any{"path": filepath.Join(abs, "recipe.json")})
+		}
+		if manifest.ID != "" {
+			resolved.id = manifest.ID
+		}
+		resolved.defaultFPS = manifest.DefaultFPS
+		switch contract := manifest.Contract; contract {
+		case "", recipes.ContractRemotion, recipes.ContractHyperFrames, recipes.ContractCanvasFrame:
+			if contract != "" {
+				resolved.contract = contract
+			}
+		default:
+			return nil, failure("invalid_request", fmt.Sprintf("recipe %q has unknown contract %q; want one of remotion, hyperframes, canvas-frame", resolved.id, string(contract)), map[string]any{"recipe": resolved.id, "contract": string(contract)})
+		}
+		resolved.entryRel = manifest.Entry
+	}
+	if explicitEntry != "" {
+		resolved.entryRel = explicitEntry
+	}
+	if resolved.entryRel == "" {
+		if resolved.contract == recipes.ContractCanvasFrame {
+			resolved.entryRel = "recipe.mjs"
+		} else {
+			return nil, failure("invalid_request", fmt.Sprintf("recipe %q (%s) names no entry", resolved.id, string(resolved.contract)), map[string]any{"recipe": resolved.id, "contract": string(resolved.contract)})
+		}
+	}
+	entryAbs, err := filepath.Abs(filepath.Join(abs, filepath.FromSlash(resolved.entryRel)))
+	if err != nil {
+		return nil, failure("invalid_request", "recipe entry cannot be resolved", map[string]any{"entry": resolved.entryRel})
+	}
+	if rel, err := filepath.Rel(abs, entryAbs); err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return nil, failure("invalid_request", fmt.Sprintf("recipe entry escapes recipe_dir: %s", resolved.entryRel), map[string]any{"entry": resolved.entryRel})
+	}
+	resolved.entryAbs = entryAbs
+	resolved.entryRel = filepath.ToSlash(resolved.entryRel)
+	if !fileExists(entryAbs) {
+		return nil, failure("input_not_found", fmt.Sprintf("recipe entry not found: %s", entryAbs), map[string]any{"entry": entryAbs})
+	}
+	return resolved, nil
+}
+
+// renderCanvasRemotion renders a remotion recipe through the atelier path:
+// the manifest entry is a .tsx registering one composition, whose id is the
+// recipe id by convention. Request dimensions ride in the composition props,
+// where calculateMetadata reads them.
+func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
+	props := map[string]any{}
+	for k, v := range r.Props {
+		props[k] = v
+	}
+	if r.Width > 0 {
+		if _, ok := props["width"]; !ok {
+			props["width"] = r.Width
+		}
+	}
+	if r.Height > 0 {
+		if _, ok := props["height"]; !ok {
+			props["height"] = r.Height
+		}
+	}
+	if r.FPS > 0 {
+		if _, ok := props["fps"]; !ok {
+			props["fps"] = r.FPS
+		}
+	}
+	if r.Duration > 0 {
+		if _, ok := props["durationSeconds"]; !ok {
+			props["durationSeconds"] = r.Duration
+		}
+	}
+	bespoke := map[string]any{"entry": resolved.entryAbs, "composition_id": resolved.id}
+	if len(props) > 0 {
+		data, err := json.Marshal(props)
+		if err != nil {
+			return nil, nil, failure("invalid_request", "canvas_compose props cannot be encoded: "+err.Error(), nil)
+		}
+		propsFile, err := os.CreateTemp("", "facet-canvas-remotion-props-*.json")
+		if err != nil {
+			return nil, nil, failure("command_failed", "cannot stage remotion props: "+err.Error(), nil)
+		}
+		defer os.Remove(propsFile.Name())
+		if _, err := propsFile.Write(data); err != nil {
+			_ = propsFile.Close()
+			return nil, nil, failure("command_failed", "cannot stage remotion props: "+err.Error(), nil)
+		}
+		if err := propsFile.Close(); err != nil {
+			return nil, nil, failure("command_failed", "cannot stage remotion props: "+err.Error(), nil)
+		}
+		bespoke["props_path"] = propsFile.Name()
+	}
+	// canvas_compose promises a render, not loudness normalisation: a
+	// recipe's track is usually the silent track Remotion adds, and
+	// loudnorm on (near-)silent audio is undefined — ffmpeg fails the
+	// whole render with NaN. A recipe with real audio keeps it as the
+	// composition mixed it.
+	raw := map[string]any{"output_path": defaultCanvasOutput(ctx, r), "timeout_seconds": float64(tmo / time.Second), "loudness_target": 0.0}
+	result, warnings, err := doAtelierRender(ctx, "run", raw, bespoke)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, ok := result.(map[string]any)
+	if !ok {
+		return result, warnings, nil
+	}
+	m["operation"] = "render"
+	m["contract"] = string(recipes.ContractRemotion)
+	m["recipe"] = resolved.id
+	m["entry"] = resolved.entryRel
+	return m, warnings, nil
+}
+
+// renderCanvasHyperframes renders a hyperframes recipe with the HyperFrames
+// CLI: the recipe directory is its workspace, staged aside so the locally
+// installed GSAP bundle can be vendored in when the composition references
+// it, exactly as a scaffolded workspace carries it.
+func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
+	outPath := defaultCanvasOutput(ctx, r)
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
+	}
+	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
+	}
+	staged, err := os.MkdirTemp("", "facet-canvas-hyperframes-*")
+	if err != nil {
+		return nil, nil, failure("command_failed", "cannot stage the hyperframes workspace: "+err.Error(), nil)
+	}
+	defer os.RemoveAll(staged)
+	if err := copyTree(resolved.dir, staged); err != nil {
+		return nil, nil, failure("command_failed", "cannot stage the hyperframes workspace: "+err.Error(), nil)
+	}
+	entryData, _ := os.ReadFile(filepath.Join(staged, filepath.FromSlash(resolved.entryRel)))
+	if strings.Contains(string(entryData), "assets/vendor/gsap.min.js") {
+		gsapSrc := hyperframesGSAP()
+		if gsapSrc == "" {
+			return nil, nil, failure("dependency_missing", "this hyperframes recipe needs gsap.min.js; install Facet's hyperframes component", nil)
+		}
+		vendorDir := filepath.Join(staged, "assets", "vendor")
+		if err := os.MkdirAll(vendorDir, 0o755); err != nil {
+			return nil, nil, failure("command_failed", "cannot stage the hyperframes workspace: "+err.Error(), nil)
+		}
+		if err := copyFile(gsapSrc, filepath.Join(vendorDir, "gsap.min.js")); err != nil {
+			return nil, nil, failure("command_failed", "cannot stage gsap.min.js: "+err.Error(), nil)
+		}
+	}
+	fps := r.FPS
+	if fps <= 0 {
+		fps = float64(resolved.defaultFPS)
+	}
+	if fps <= 0 {
+		fps = 30
+	}
+	stdout, _, err := runHyperFrames(ctx, tmo, staged, true, "render", "--output", absOut, "--fps", strconv.Itoa(int(math.Round(fps))), "--quality", "standard")
+	if err != nil {
+		return nil, nil, hyperframesFailure("render", stdout, err)
+	}
+	if !fileExists(absOut) {
+		return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
+	}
+	return map[string]any{
+		"operation": "render", "contract": string(recipes.ContractHyperFrames),
+		"recipe": resolved.id, "entry": resolved.entryRel, "output": outPath,
+	}, nil, nil
+}
+
+// defaultCanvasOutput resolves a render's output path: the request's, else
+// the call's default.
+func defaultCanvasOutput(ctx context.Context, r canvasComposeRequest) string {
+	if r.OutputPath != "" {
+		return r.OutputPath
+	}
+	return defaultOutput(ctx, "canvas_render.mp4")
+}
+
 func doCanvasCompose(op string, data []byte) (any, []string, error) {
 	return doCanvasComposeContext(context.Background(), op, data)
 }
@@ -189,16 +397,40 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			}
 		}
 
+		// A recipe_dir renders from its manifest whatever its contract:
+		// canvas-frame through the stopped-clock runner, remotion and
+		// hyperframes through their own runtimes. The manifest entry wins
+		// over the old recipe.mjs default; an explicit entry still wins.
+		resolved, err := resolveCanvasRecipe(r.RecipeDir, r.Entry)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch resolved.contract {
+		case recipes.ContractRemotion:
+			if operation == "validate" {
+				return map[string]any{
+					"operation": "validate", "contract": string(recipes.ContractRemotion),
+					"recipe": resolved.id, "entry": resolved.entryRel, "composition_id": resolved.id,
+				}, nil, nil
+			}
+			return renderCanvasRemotion(ctx, r, resolved, tmo)
+		case recipes.ContractHyperFrames:
+			if operation == "validate" {
+				return map[string]any{
+					"operation": "validate", "contract": string(recipes.ContractHyperFrames),
+					"recipe": resolved.id, "entry": resolved.entryRel,
+				}, nil, nil
+			}
+			return renderCanvasHyperframes(ctx, r, resolved, tmo)
+		}
+
 		runnerPath, cleanup, err := materializeCanvasRunner()
 		if err != nil {
 			return nil, nil, failure("command_failed", "unable to prepare bundled canvas runner", map[string]any{"error": bounded(err.Error())})
 		}
 		defer cleanup()
 
-		args := []string{runnerPath, "--recipe-dir", r.RecipeDir, "--browser", browserPath}
-		if r.Entry != "" {
-			args = append(args, "--entry", r.Entry)
-		}
+		args := []string{runnerPath, "--recipe-dir", r.RecipeDir, "--browser", browserPath, "--entry", resolved.entryRel}
 		if r.Width > 0 {
 			args = append(args, "--width", strconv.Itoa(r.Width))
 		}
@@ -276,6 +508,9 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			return nil, nil, failure("output_validation_failed", "canvas_compose runner returned invalid JSON", map[string]any{"output": bounded(string(stdout))})
 		}
 		parsed["operation"] = operation
+		parsed["contract"] = string(recipes.ContractCanvasFrame)
+		parsed["recipe"] = resolved.id
+		parsed["entry"] = resolved.entryRel
 		if operation == "render" {
 			absOut, _ := filepath.Abs(outPath)
 			if !fileExists(absOut) {
