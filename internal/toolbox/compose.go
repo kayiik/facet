@@ -374,6 +374,22 @@ func doFFmpegCompose(r composeRequest, outPath string, tmo time.Duration) (any, 
 	return doFFmpegComposeContext(context.Background(), r, outPath, tmo)
 }
 
+// ffmpegCutSource picks the file to cut for one edit decision. A cut without
+// its own source uses the request's top-level input_path, which is the field a
+// caller naturally sets for a single-file render. When neither names a file,
+// the error says which cut is missing what instead of the generic
+// "input path is required".
+func ffmpegCutSource(cut composeCut, inputPath string, index int) (string, error) {
+	if src := strings.TrimSpace(cut.Source); src != "" {
+		return src, nil
+	}
+	if src := strings.TrimSpace(inputPath); src != "" {
+		return src, nil
+	}
+	field := fmt.Sprintf("edit_decisions.cuts[%d].source", index)
+	return "", failure("invalid_request", field+" is required", map[string]any{"field": field, "index": index})
+}
+
 func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath string, tmo time.Duration) (any, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, tmo)
 	defer cancel()
@@ -392,7 +408,10 @@ func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath strin
 	targetFPS := 30.0
 
 	for i, cut := range cuts {
-		src := cut.Source
+		src, err := ffmpegCutSource(cut, r.InputPath, i)
+		if err != nil {
+			return nil, nil, err
+		}
 		if err := inputPath(src); err != nil {
 			return nil, nil, err
 		}
