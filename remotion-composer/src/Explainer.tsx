@@ -575,6 +575,31 @@ const BackgroundVideoLayer: React.FC<{
   );
 };
 
+// The film opens on its first cut, so the opening card has to be visible in
+// frame 0: every scene animates its content in from opacity 0 (springs keyed
+// to the cut's local frame), which leaves frame 0 a single flat colour — the
+// platform poster frame — and fails output_review's dead_air_and_poster gate
+// (frame 0 more than 95% uniform). The first cut therefore starts its local
+// clock `lead` frames in: its entrance is already settled at frame 0, while
+// the cut still starts and ends at its authored times and the transition into
+// the next cut is untouched.
+//
+// `lead` covers the longest entrance in the composer (a comparison card's
+// staggered indicator, ~52 frames; a hero title's per-character stagger,
+// 1.2 frames a character plus settle). It is capped so the cut's local clock
+// never reaches the composition's final fade-out zone (charts, section
+// titles and media fade out in the last ~15 frames): a first cut that runs
+// to the end of the film gets a shorter lead rather than an early fade-out.
+function openLeadFrames(cut: Cut, fps: number, durationInFrames: number, cutFrames: number): number {
+  let lead = 60;
+  if (cut.type === "hero_title" && cut.text) {
+    const chars = cut.text.replace(/\s+/g, " ").trim().length;
+    lead = Math.max(lead, Math.ceil(chars * 1.2) + 25);
+  }
+  const fadeOutMargin = Math.max(15, Math.ceil(fps * 0.5));
+  return Math.min(lead, Math.max(0, durationInFrames - fadeOutMargin - cutFrames));
+}
+
 // sceneBackground is the colour a staged scene paints behind its content:
 // transparent over a background image, or where it would match the animated
 // backdrop, so the backdrop shows.
@@ -583,7 +608,7 @@ function sceneBackground(cut: Cut, theme: ThemeConfig): string {
   return (rawBg === theme.backgroundColor || rawBg === "#0F172A" || rawBg === "#0f172a") ? "transparent" : rawBg;
 }
 
-const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig }> = ({ cut, theme }) => {
+const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig; openCard?: boolean }> = ({ cut, theme, openCard }) => {
   // Wrap component with background video or image if specified
   const maybeWrapWithBg = (element: React.ReactElement) => {
     if (cut.backgroundVideo) {
@@ -612,8 +637,11 @@ const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig }> = ({ cut, theme 
 
   // Resolve the scene element based on cut type, then wrap with backgroundImage if set
   // Use transparent bg so the animated gradient background shows through
-  // When no explicit backgroundColor on the cut, inherit from theme
-  const bgColor = sceneBackground(cut, theme);
+  // When no explicit backgroundColor on the cut, inherit from theme.
+  // The opening card renders over the animated backdrop instead of a flat
+  // field, so frame 0 is a real poster (see openLeadFrames): a flat card
+  // background plus small text stays more than 95% uniform.
+  const bgColor = openCard ? "transparent" : sceneBackground(cut, theme);
   const textColor = cut.color || theme.textColor;
   const accent = cut.accentColor || theme.accentColor;
 
@@ -954,20 +982,34 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
           cut.transition && cut.transition !== "cut" && i < cuts.length - 1
             ? Math.max(1, Math.round((cut.transition_duration ?? theme.transitionDuration) * fps))
             : 0;
-        const scene = <SceneRenderer cut={cut} theme={theme} />;
+        // The first cut opens the film: its entrance is already settled at
+        // frame 0 (see openLeadFrames) and it renders over the animated
+        // backdrop instead of a flat card field, so the poster frame carries
+        // the opening card. Later cuts are untouched.
+        const isFirst = i === 0;
+        const seqFrames = Math.max(1, end - from + linger);
+        const lead = isFirst ? openLeadFrames(cut, fps, durationInFrames, seqFrames) : 0;
+        const scene = <SceneRenderer cut={cut} theme={theme} openCard={isFirst} />;
+        const content = isFullFrame(cut) ? (
+          scene
+        ) : BAND_TYPES.has(cut.type ?? "") && captionBand > 0 ? (
+          <>
+            <AbsoluteFill style={{ backgroundColor: isFirst ? "transparent" : sceneBackground(cut, theme) }} />
+            <Stage reserveTop={reserveTop} reserveBottom={reserveBottom}>{scene}</Stage>
+          </>
+        ) : (
+          <Stage>{scene}</Stage>
+        );
 
         return (
-          <Sequence key={cut.id} from={from} durationInFrames={Math.max(1, end - from + linger)}>
+          <Sequence key={cut.id} from={from} durationInFrames={seqFrames}>
             <TransitionFrame kind={enterKind} frames={enterFrames}>
-              {isFullFrame(cut) ? (
-                scene
-              ) : BAND_TYPES.has(cut.type ?? "") && captionBand > 0 ? (
-                <>
-                  <AbsoluteFill style={{ backgroundColor: sceneBackground(cut, theme) }} />
-                  <Stage reserveTop={reserveTop} reserveBottom={reserveBottom}>{scene}</Stage>
-                </>
+              {lead > 0 ? (
+                <Sequence from={-lead} durationInFrames={seqFrames + lead}>
+                  {content}
+                </Sequence>
               ) : (
-                <Stage>{scene}</Stage>
+                content
               )}
             </TransitionFrame>
           </Sequence>
