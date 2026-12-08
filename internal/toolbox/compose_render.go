@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: e47100bffb79d3c33753d63e5f72f63e465a1401)
 package toolbox
 
 import (
