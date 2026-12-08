@@ -71,6 +71,13 @@ func (etts *EdgeTTS) SpeakWithVoice(text string, voice string) *Speaker {
 	return speaker
 }
 
+// SpeechConfigPayload returns the JSON body of the speech.config frame sent
+// before synthesis for a given output format. It lets a host assert the
+// handshake payload without reaching the service.
+func SpeechConfigPayload(format OutputFormat) string {
+	return tts.SpeechConfigPayload(format.String())
+}
+
 // Probe verifies the synthesis WebSocket upgrade without sending text.
 func Probe(ctx context.Context) error {
 	conn, err := tts.OpenWebsocket(ctx)
