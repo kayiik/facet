@@ -32,6 +32,34 @@ func TestEdgeTTSRejectsPitch(t *testing.T) {
 	}
 }
 
+// The speech.config frame must be well-formed JSON. A literal corrupted at
+// vendoring time made the service close with 1007 on every request, and the
+// short suite never reached the guarded live handshake to catch it.
+func TestEdgeTTSSpeechConfigHandshakePayloadIsValidJSON(t *testing.T) {
+	payload := edgetts.SpeechConfigPayload(edgetts.OutputFormatMp3)
+	var decoded struct {
+		Context struct {
+			Synthesis struct {
+				Audio struct {
+					MetadataOptions struct {
+						WordBoundaryEnabled bool `json:"wordBoundaryEnabled"`
+					} `json:"metadataoptions"`
+					OutputFormat string `json:"outputFormat"`
+				} `json:"audio"`
+			} `json:"synthesis"`
+		} `json:"context"`
+	}
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatalf("speech.config payload is not valid JSON: %v\npayload: %s", err, payload)
+	}
+	if got := decoded.Context.Synthesis.Audio.OutputFormat; got != "audio-24khz-48kbitrate-mono-mp3" {
+		t.Fatalf("outputFormat = %q, want the MP3 format", got)
+	}
+	if !decoded.Context.Synthesis.Audio.MetadataOptions.WordBoundaryEnabled {
+		t.Fatal("word boundary metadata must be requested for caption timing")
+	}
+}
+
 // duration_seconds is measured from the written file. It used to be read from
 // a key media_probe never produces, so it was never reported at all.
 func TestEdgeTTSReportsMeasuredDuration(t *testing.T) {

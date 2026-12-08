@@ -261,6 +261,15 @@ func OpenWebsocket(ctx context.Context) (*websocket.Conn, error) {
 	return conn, nil
 }
 
+// SpeechConfigPayload returns the JSON body of the speech.config frame sent
+// before synthesis. It is exported through the edgetts package so hosts can
+// assert the handshake payload offline; the service closes the connection with
+// 1007 for a malformed body.
+func SpeechConfigPayload(format string) string {
+	return `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":false,"wordBoundaryEnabled":true},` +
+		`"outputFormat":"` + format + `"}}}}`
+}
+
 func sendWebsocketRequest(conn *websocket.Conn, params speechParams) error {
 	date := getCurrentTime()
 
@@ -270,10 +279,7 @@ func sendWebsocketRequest(conn *websocket.Conn, params speechParams) error {
 			"X-Timestamp:"+date+"\r\n"+
 				"Content-Type:application/json; charset=utf-8\r\n"+
 				"Path:speech.config\r\n\r\n"+
-				`{"context"
-	"crypto/tls"
-	"crypto/x509":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":false,"wordBoundaryEnabled":true},`+
-				`"outputFormat":"`+params.format+`"}}}}`+"\r\n",
+				SpeechConfigPayload(params.format)+"\r\n",
 		),
 	)
 	if err != nil {
