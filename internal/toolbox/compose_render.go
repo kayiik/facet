@@ -50,6 +50,18 @@ func editDecisionsProps(raw, edit map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
+	// The schema takes audio, captions, subtitle_path, width and height at the
+	// request's top level for every operation, so a Remotion edit_decisions
+	// request must not lose them. The nested form is more specific and wins
+	// when both are given.
+	for _, k := range []string{"audio", "captions", "subtitle_path", "width", "height"} {
+		if _, nested := out[k]; nested {
+			continue
+		}
+		if v, ok := raw[k]; ok {
+			out[k] = v
+		}
+	}
 	if mode, _ := edit["composition_mode"].(string); mode != "atelier" {
 		delete(out, "bespoke")
 	}
