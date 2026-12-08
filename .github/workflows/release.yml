@@ -21,8 +21,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The release-harness lifecycle gate (#82): a tag must only ship a tree
+  # whose confirmed reviews cover it. v0.0.4 was tagged at 2ae8915 with no
+  # covering review (lifecycle check exited 2 REVIEW_STALE for all four
+  # contracts); the reviews only landed afterwards, and the tag could not be
+  # rewritten. This job runs first and fails the release before anything is
+  # built if any accepted contract lacks a confirmed review covering the
+  # tagged tree. It runs on workflow_dispatch too, so a dry run proves the
+  # gate the same way. Do not weaken it: the checklist in
+  # docs/releases/release-checklist.md is the procedure that clears it.
+  lifecycle:
+    name: Lifecycle reviews cover this tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The full history, so the harness can resolve review base refs.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Lifecycle check for every accepted contract (expect 0)
+        run: bash scripts/release-lifecycle-check.sh
+
   build:
     name: Build every product for every platform
+    needs: lifecycle
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
