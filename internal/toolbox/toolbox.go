@@ -975,7 +975,7 @@ var schemas = map[string]any{
 		"poster_fade_frames": describedSchema(integerSchema(), "Frames to dissolve from the poster into the opening. Defaults to 6."),
 		"shapes":             describedSchema(map[string]any{"type": "array", "uniqueItems": true, "items": enumSchema("16:9", "9:16", "1:1", "4:5")}, "Render separately laid out aspect-ratio variants."),
 		"delivery_mode":      describedSchema(booleanSchema(), "Reject a render that opens on a blank frame."),
-		"operation":          map[string]any{"enum": []string{"compose", "render", "remotion_render", "burn_subtitles", "overlay", "encode"}}, "input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"},
+		"operation":          map[string]any{"enum": []string{"compose", "render", "remotion_render", "burn_subtitles", "overlay", "encode"}}, "input_path": map[string]any{"type": "string", "description": "Source file for the operation. On the FFmpeg compose/render path it is the default source for edit_decisions.cuts entries that omit source."}, "output_path": map[string]any{"type": "string"},
 		"edit_decisions": map[string]any{"type": "object"}, "asset_manifest": map[string]any{"type": "object"}, "audio_path": map[string]any{"type": "string"}, "subtitle_path": map[string]any{"type": "string"},
 		"output":           stringSchema(),
 		"composition":      map[string]any{"enum": []string{"Explainer", "CinematicRenderer", "TalkingHead", "TitledVideo", "ProductReveal", "ProductRevealVertical", "CollageBurst", "LyricOverlay", "EndTag", "EndTagOverlay", "CaptionOverlayOnly", "HeroTitle"}},
