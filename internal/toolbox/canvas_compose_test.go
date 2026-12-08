@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: ec302f35c80b8de33dd844417696aa4ac3a9b196)
 package toolbox
 
 import (
@@ -203,9 +204,13 @@ func TestCanvasComposeRecipeDispatch(t *testing.T) {
 	}
 	// HyperFrames refuses to render when os.tmpdir() has under 1 GB free,
 	// and this VM's /tmp is a 512 MB tmpfs, so point the test's temp space
-	// at a roomy directory beside the package. It must be absolute: the
-	// child CLIs resolve os.tmpdir() against their own working directory.
-	tmpRoot, err := os.MkdirTemp(".", "canvas-dispatch-tmp-")
+	// at a roomy directory in the repository root. Keep the path short:
+	// Chromium puts its process-singleton socket under TMPDIR
+	// (<tmp>/com.google.Chrome.*/SingletonSocket) and fails with "Socket
+	// path too long" past ~107 bytes, which a temp root under the package
+	// directory exceeds on CI. It must be absolute: the child CLIs resolve
+	// os.tmpdir() against their own working directory.
+	tmpRoot, err := os.MkdirTemp(filepath.Join("..", ".."), "t-")
 	if err != nil {
 		t.Fatal(err)
 	}
