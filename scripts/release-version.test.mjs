@@ -7,8 +7,8 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const version = JSON.parse(read('package.json')).version;
 const escaped = version.replaceAll('.', '\\.');
 
-test('package.json names the 0.0.4 release', () => {
-  assert.equal(version, '0.0.4');
+test('package.json names the 0.1.0 release', () => {
+  assert.equal(version, '0.1.0');
 });
 
 test('shipping version surfaces identify the package.json release', () => {
