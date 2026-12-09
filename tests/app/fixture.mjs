@@ -20,7 +20,10 @@ async function binary(name) {
 function isolatedEnv(home) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (/^(path|systemroot|windir|comspec|pathext|lang|lc_all)$/i.test(key)) env[key] = value;
+    // Proxy settings pass through: on a machine whose egress needs a proxy
+    // (this VM included), the App inherits them like any user session, and
+    // the network-reaching tools (Edge TTS included) need them to dial out.
+    if (/^(path|systemroot|windir|comspec|pathext|lang|lc_all|https?_proxy|all_proxy|no_proxy)$/i.test(key)) env[key] = value;
   }
   return {
     ...env,
@@ -126,6 +129,17 @@ export const test = base.extend({
             function: {
               name: "mcp_facet_openai_image",
               arguments: JSON.stringify({ prompt: scenario, output_path: `renders/${scenario}.png` }),
+            },
+          };
+        } else if (scenario === "voice-edge") {
+          // The App's Edge voice option: a free tool, so the kernel runs it
+          // without an approval prompt. The model reply then quotes the
+          // synthesis result (output path, size, duration, voice).
+          call = {
+            id: `call_${scenario}`, type: "function",
+            function: {
+              name: "mcp_facet_edge_tts",
+              arguments: JSON.stringify({ text: "Diagnostic test for the showcase demos.", output_path: "renders/voice-edge.mp3" }),
             },
           };
         }
