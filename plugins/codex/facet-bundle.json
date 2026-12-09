@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.4",
+  "facet_version": "0.1.0",
   "adapter_version": "3",
   "target": "codex",
   "scope": "plugin",
@@ -63,7 +63,7 @@
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1437,
-      "digest": "sha256:c905e8d07b80cab4face0af40e003596778dec67f0b9e3da0503077e65417ade",
+      "digest": "sha256:7f5603a3d1b0d69859e7205f944f88b761beb3a895bedb42e67d5c0da5a87bc4",
       "kind": "plugin"
     },
     {
@@ -79,5 +79,5 @@
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:c26a492d66ab2945a9a94bb8438f4e9411095b39b2583472466d8244c0fbc4f2"
+  "bundle_digest": "sha256:5dc33ca107adc30ad2bcad45547f28b244bb9ea9c11989e40498dfea4dcfb944"
 }
