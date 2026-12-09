@@ -31,6 +31,11 @@ type CaptionOverlayProps = {
   // default " "; CJK languages (no inter-word spacing) should pass "".
   wordSeparator?: string;
   position?: "bottom" | "center" | "top";
+  // Lowest edge a bottom caption may reach, as a share of frame height.
+  // Defaults to CAPTION_SAFE_BOTTOM (0.75) on vertical frames so the pill
+  // stays clear of the social overlay band, and to 1 - CAPTION_EDGE (0.95)
+  // on landscape frames, preserving the old placement there.
+  safeAreaBottom?: number;
 };
 
 interface CaptionPage {
@@ -51,6 +56,47 @@ function isLightColor(color: string): boolean {
 
 // Distance of the caption box from the frame's edge, as a share of its height.
 export const CAPTION_EDGE = 0.05;
+
+// Lowest edge a bottom caption may reach, as a share of frame height, on a
+// vertical frame. Social apps overlay their UI (like/comment/share, video
+// description) across roughly the bottom quarter of a 9:16 frame, so a bottom
+// caption whose pill ends below this line sits in the overlay band and fails
+// the product's safe-zone check (Y+H <= 0.75h). Landscape frames keep the
+// old edge-anchored placement (1 - CAPTION_EDGE).
+export const CAPTION_SAFE_BOTTOM = 0.75;
+
+// Largest share of the frame width a centred caption pill may occupy. The
+// product's safe-zone check also requires X+W <= 0.86w on a 9:16 frame, and
+// a centred pill of width W ends at (w+W)/2, so a portrait pill wider than
+// 0.72w fails the check even when its height is safe. 0.70 leaves a small
+// margin for fractional-pixel rounding; landscape frames keep the old 0.80.
+export const CAPTION_MAX_WIDTH_PORTRAIT = 0.7;
+export const CAPTION_MAX_WIDTH_LANDSCAPE = 0.8;
+
+// captionPillRect models the rendered pill for a page of `lines` lines: the
+// pill is fontSize * 1.4 per line plus 14px of padding top and bottom, and a
+// bottom page's lower edge sits at safeAreaBottom * height. Tests measure
+// this box; the component below positions the real pill the same way.
+export function captionPillRect(o: {
+  width: number;
+  height: number;
+  fontSize: number;
+  lines: number;
+  position?: "bottom" | "center" | "top";
+  safeAreaBottom?: number;
+}): { y: number; height: number; bottom: number } {
+  const { width, height, fontSize, lines } = o;
+  const position = o.position ?? "bottom";
+  const portrait = height > width;
+  const safeBottom =
+    o.safeAreaBottom ?? (portrait ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
+  const pillHeight = Math.round(lines * fontSize * 1.4 + 28);
+  let y: number;
+  if (position === "top") y = Math.round(height * CAPTION_EDGE);
+  else if (position === "center") y = Math.round((height - pillHeight) / 2);
+  else y = Math.round(height * safeBottom) - pillHeight;
+  return { y, height: pillHeight, bottom: y + pillHeight };
+}
 
 // buildPages splits the words at every pageBreakAfter (a sentence or a
 // narration line), then splits each run into the fewest pages that hold
@@ -92,9 +138,10 @@ const PageRenderer: React.FC<{
   fontFamily: string;
   wordSeparator: string;
   position: "bottom" | "center" | "top";
-}> = ({ page, fontSize, color, highlightColor, backgroundColor, fontFamily, wordSeparator, position }) => {
+  safeAreaBottom?: number;
+}> = ({ page, fontSize, color, highlightColor, backgroundColor, fontFamily, wordSeparator, position, safeAreaBottom }) => {
   const frame = useCurrentFrame();
-  const { fps, height } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
 
   const currentMs = page.startMs + (frame / fps) * 1000;
   const lightText = isLightColor(color);
@@ -107,12 +154,23 @@ const PageRenderer: React.FC<{
   });
 
   const edge = Math.round(height * CAPTION_EDGE);
+  // A bottom pill ends at safeAreaBottom * height: on a vertical frame that
+  // is 0.75h by default, clear of the social overlay band; on landscape it
+  // stays at the old 0.95h edge. Top and center are unchanged.
+  const safeBottom =
+    safeAreaBottom ?? (height > width ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
+  const bottomEdge = Math.round(height * (1 - safeBottom));
+  // A centred pill may be at most 70% of a vertical frame wide, so its
+  // right edge stays inside the product's 0.86w safe-zone limit; landscape
+  // keeps the old 80%.
+  const maxWidth =
+    height > width ? CAPTION_MAX_WIDTH_PORTRAIT : CAPTION_MAX_WIDTH_LANDSCAPE;
   return (
     <AbsoluteFill
       style={{
         justifyContent: position === "top" ? "flex-start" : position === "center" ? "center" : "flex-end",
         alignItems: "center",
-        paddingBottom: position === "bottom" ? edge : 0,
+        paddingBottom: position === "bottom" ? bottomEdge : 0,
         paddingTop: position === "top" ? edge : 0,
       }}
     >
@@ -123,7 +181,7 @@ const PageRenderer: React.FC<{
           backgroundColor,
           borderRadius: 12,
           padding: "14px 28px",
-          maxWidth: "80%",
+          maxWidth: `${maxWidth * 100}%`,
           textAlign: "center",
         }}
       >
@@ -182,6 +240,7 @@ export const CaptionOverlay: React.FC<CaptionOverlayProps> = ({
   fontFamily = "Space Grotesk, Inter, system-ui, sans-serif",
   wordSeparator = " ",
   position = "bottom",
+  safeAreaBottom,
 }) => {
   const { fps } = useVideoConfig();
   const pages = buildPages(words, wordsPerPage);
@@ -210,6 +269,7 @@ export const CaptionOverlay: React.FC<CaptionOverlayProps> = ({
               fontFamily={fontFamily}
               wordSeparator={wordSeparator}
               position={position}
+              safeAreaBottom={safeAreaBottom}
             />
           </Sequence>
         );

@@ -1000,7 +1000,7 @@ var schemas = map[string]any{
 		"scenes":           map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}, "description": "a scene plan (start_seconds/end_seconds), or CinematicRenderer scenes with composition CinematicRenderer"},
 		"audio":            explainerAudioSchema(),
 		"overlays":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-		"captions":         map[string]any{"type": "object", "description": "{timing_path or words, words_per_page, highlight_color, position: bottom|center|top, font_size}"},
+		"captions":         map[string]any{"type": "object", "description": "{timing_path or words, words_per_page, highlight_color, position: bottom|center|top, font_size, safe_area_bottom: lowest edge a bottom caption may reach as a share of frame height, default 0.75 on vertical frames and 0.95 on landscape}"},
 		"subtitle_style":   map[string]any{"type": "object"},
 		"codec":            stringSchema(), "crf": map[string]any{"type": "integer"}, "preset": stringSchema(), "profile": stringSchema(), "remotion_timeout_ms": map[string]any{"type": "integer"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"videoSrc": stringSchema(), "titleFontSize": numberSchema(), "titleWidth": numberSchema(), "signalLineCount": numberSchema(), "soundtrack": map[string]any{"type": "object"}, "music": map[string]any{"type": "object"},

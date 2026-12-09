@@ -1,0 +1,303 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "change",
+  "contract": {
+    "digest": "0a9f1704f29e5f3d81bc3abad0efd457a5697138aa35f49194d8a71d1e30250f"
+  },
+  "authoring_provenance": {
+    "status": "not_available",
+    "reason": "No retained authoring record was selected."
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "status": "established",
+      "repository_identity": "https://github.com/kayiik/facet.git",
+      "base_ref": "9db5cea",
+      "base_commit": "9db5ceab113dfa7b4aed5c199273105201fe3574",
+      "merge_base": "9db5ceab113dfa7b4aed5c199273105201fe3574",
+      "head_commit": "2f231198e11b8fd5d16bc1580610b4eadccd085e",
+      "head_tree": "602e1a3629a1a3c66a454940a690f7d06ca218c0",
+      "reviewed_source_digest": "ffac961f998650a0faa701ad3c3a59d14cf21b6bd4fc1e86e3694833f368299b",
+      "changed_paths": [
+        {
+          "status": "modified",
+          "path": ".github/workflows/release.yml",
+          "old_blob": "d942c03c7dc7de7b126dc974ffe958cee3627846",
+          "new_blob": "bd41f795e3115e4e2da810930f774b9a46aafa1e"
+        },
+        {
+          "status": "added",
+          "path": "docs/releases/release-checklist.md",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "7882e4e37907fd463ab977beb39b7dc6fc2b501e"
+        },
+        {
+          "status": "added",
+          "path": "docs/releases/v0.0.4-notes.md",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "8f25995572fc6cf4e3a5fc01c4074cf322a7a27e"
+        },
+        {
+          "status": "modified",
+          "path": "guidance/runtimes/scene-types.md",
+          "old_blob": "8199bc41a0528f128e6c1e0e8745f2cc46759d9d",
+          "new_blob": "de53c7bb78d015a216089c7de3ed678906653006"
+        },
+        {
+          "status": "modified",
+          "path": "internal/recipes/manifest.go",
+          "old_blob": "0ab9aa46d3ab3fe2192a0c75e3ed536ed7ce3e38",
+          "new_blob": "3343b110b97e238802816bba37b68208b6de25dc"
+        },
+        {
+          "status": "modified",
+          "path": "internal/recipes/recipes_test.go",
+          "old_blob": "fbe3bfc16e0088a18f7b1df5ad4ec7820466510a",
+          "new_blob": "d1f5e918eae8ddb8a68d693bb7dd64bb8a0bd812"
+        },
+        {
+          "status": "modified",
+          "path": "internal/recipes/registry.go",
+          "old_blob": "d203d8951ace9da3a53060e37ce661107a0c2a6e",
+          "new_blob": "a377e8d8df793e43e3f33b7fc344b65125ad85b1"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/canvas_compose_test.go",
+          "old_blob": "afdbdacfe39ebd7d372eba930e134224653515dd",
+          "new_blob": "dcaf0ec5fb3e52050d8e6e3f9e2dd6721ee640f4"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/canvas_compose.go",
+          "old_blob": "96e7a48f2f08dfeae14513ff862c67510d74a0bb",
+          "new_blob": "0305670c8a1edab15f11262c78f5a6a298351cec"
+        },
+        {
+          "status": "added",
+          "path": "internal/toolbox/compose_edit_decisions_test.go",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "b23ffd1f123f453e7cd86b3aa715dd8e53e39d2f"
+        },
+        {
+          "status": "added",
+          "path": "internal/toolbox/compose_ffmpeg_input_test.go",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "9c16c0f4aaf5b414808a4393dc0f0378a15ef758"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/compose_props.go",
+          "old_blob": "d51b3c7d641a43d4285fd820fcd0bb94bd81ace4",
+          "new_blob": "d17d87655dc2c1c840aa29c82e485b161d3469af"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/compose_render.go",
+          "old_blob": "e47100bffb79d3c33753d63e5f72f63e465a1401",
+          "new_blob": "91aba871fac78fcb469e09a3c3033e1cc5b76535"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/compose.go",
+          "old_blob": "010e08e8a591c81670c56c294d970a157ce7bf82",
+          "new_blob": "e6c6deec6f1c5adb18a60d2962c259f912aa528a"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/edgetts_test.go",
+          "old_blob": "62ad4364a70cf6381c04a1a20d5236685b43658e",
+          "new_blob": "2b482b471e96ddfa1cec4c50acdf4c21023687e1"
+        },
+        {
+          "status": "modified",
+          "path": "internal/toolbox/toolbox.go",
+          "old_blob": "a0eb5b35e5f7b1e9e1126a2e8560490806f7832e",
+          "new_blob": "258cb9fa5a377d4dcad4722b23bf057ab8c692de"
+        },
+        {
+          "status": "added",
+          "path": "LANE_SMOKE.md",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "78e088117e57a4ccdee80afa509257dc828f4288"
+        },
+        {
+          "status": "modified",
+          "path": "remotion-composer/src/components/CaptionOverlay.tsx",
+          "old_blob": "53f4adcff628c93107831038e92e527daaeae16a",
+          "new_blob": "dccf6aeffe611ecd2d6317dd995ace11fe20d07b"
+        },
+        {
+          "status": "modified",
+          "path": "remotion-composer/src/contract.ts",
+          "old_blob": "df4129cfe0028bda07606c399b88de912069087c",
+          "new_blob": "ac0605127f2612ac798b1c1696d354f6f874bd29"
+        },
+        {
+          "status": "modified",
+          "path": "remotion-composer/src/Explainer.tsx",
+          "old_blob": "e9bfdfc50cc83702b881e2e4c514d0893330409c",
+          "new_blob": "5e1a4f247745dc4a419cd4472529820bb20e16a0"
+        },
+        {
+          "status": "added",
+          "path": "remotion-composer/tests/caption-safe-zone.test.mjs",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "a22cbc2e23a4b858b8c4ac1afbee230f57f1f8cf"
+        },
+        {
+          "status": "modified",
+          "path": "remotion-composer/tests/contract.test.mjs",
+          "old_blob": "8d6acdf064058796f4f5b9cab44336dd7974ea66",
+          "new_blob": "c0e0f7f34424934b842b1d78932b536224286c4e"
+        },
+        {
+          "status": "modified",
+          "path": "remotion-composer/tests/render.test.mjs",
+          "old_blob": "c84f07d42cc12146c19e8366209dc500d5be7248",
+          "new_blob": "58234e80b00db4158b2f50c0131990ff28e00c35"
+        },
+        {
+          "status": "added",
+          "path": "scripts/release-lifecycle-check.sh",
+          "old_blob": "0000000000000000000000000000000000000000",
+          "new_blob": "c0642e23c6ae5d2dc3d7e5d1a8796051959df70b"
+        },
+        {
+          "status": "modified",
+          "path": "third_party/edgetts/edgetts.go",
+          "old_blob": "3aa55313f7899963f6d03ca1db481c4b427d4aed",
+          "new_blob": "3cd2dcf982ab8da4a8d0a27c4658d53f5ce6716c"
+        },
+        {
+          "status": "modified",
+          "path": "third_party/edgetts/internal/tts/tts.go",
+          "old_blob": "ca46ab58343b8004906cdf187c3a9b521c415f14",
+          "new_blob": "0cc8449bad23edca46996e58678861645bf2aad8"
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "id": "source-diff",
+      "claim": "The changed set from base 9db5cea to head 2f23119 holds 26 paths: the release workflow and scripts/release-lifecycle-check.sh, release-process docs (docs/releases/release-checklist.md, docs/releases/v0.0.4-notes.md, LANE_SMOKE.md), guidance/runtimes/scene-types.md, recipes manifest/registry, toolbox canvas_compose/compose/compose_props/compose_render/toolbox/edgetts_test, remotion Explainer/CaptionOverlay/contract plus caption-safe-zone and render tests, and the edgetts speech.config repair. No file under cmd/ is in the set.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status 9db5cea..2f23119"
+      }
+    },
+    {
+      "id": "verdict-untouched",
+      "claim": "No verdict implementation file and no file under tests/release-harness/fixtures/verdict/ is in the changed set.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status 9db5cea..2f23119"
+      }
+    },
+    {
+      "id": "release-docs",
+      "claim": "The added docs/releases/release-checklist.md and docs/releases/v0.0.4-notes.md are release-process documents, not verdict documents; scripts/release-lifecycle-check.sh and the release.yml lifecycle job run the review gate before build and do not evaluate verdicts.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff 9db5cea..2f23119 -- docs/releases scripts/release-lifecycle-check.sh .github/workflows/release.yml"
+      }
+    },
+    {
+      "id": "go-tests",
+      "claim": "go test ./internal/toolbox/ and ./internal/recipes/ pass at head 2f23119 (toolbox 146.5s); the edgetts module has no test files of its own and its coverage lives in internal/toolbox/edgetts_test.go.",
+      "status": "observed",
+      "evidence": {
+        "source": "local run: go test ./internal/toolbox/ ./internal/recipes/"
+      }
+    },
+    {
+      "id": "ci-green",
+      "claim": "GitHub reports 11 passing checks and no failures for PR #83 at head 2f23119.",
+      "status": "observed",
+      "evidence": {
+        "source": "gh pr checks 83 --repo kayiik/facet"
+      }
+    }
+  ],
+  "impact": {
+    "assertions": [
+      {
+        "id": "verdict-valid",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "verdict-tampered-artifact",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "verdict-missing-document",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "verdict-authored-by-tester",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "verdict-unbound",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "gate-refuses-unproven",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "gate-refuses-fail",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      },
+      {
+        "id": "verdict-unit-tests",
+        "impact": "unchanged",
+        "supported_by": [
+          "verdict-untouched",
+          "release-docs"
+        ]
+      }
+    ],
+    "requires": [],
+    "possible_binding_changes": []
+  },
+  "questions": [],
+  "conclusion": {
+    "action": "reuse_contract",
+    "summary": "Verdict evaluation holds at head 2f23119: no changed file implements verdict checking and no verdict fixture changed, so a bound valid verdict passes and tampered, missing, unbound or author-mismatched verdicts fail as probed; the new release-process docs and lifecycle gate add a review check before build without altering verdict evaluation. CI reports 11/11 at this head."
+  },
+  "proposed": {
+    "by": "Builder",
+    "at": "2026-12-09T02:37:26.621Z"
+  }
+}

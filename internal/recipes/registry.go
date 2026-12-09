@@ -220,11 +220,14 @@ func (c *Client) Describe(ctx context.Context, id string) (*Detail, error) {
 				d.Recipe = &Recipe{
 					SchemaVersion: CurrentSchemaVersion, ID: r.ID, Pack: p.ID, Version: p.Version,
 					Title: r.Title, Summary: r.Summary, Contract: r.Contract,
-					Tags: r.Tags, Shapes: r.Shapes, DefaultFPS: r.DefaultFPS,
+					Entry: r.Entry,
+					Tags:  r.Tags, Shapes: r.Shapes, DefaultFPS: r.DefaultFPS,
 					License: r.License, Preview: r.Preview,
 				}
-				// The index carries no entry, deps or props_schema: those
-				// live in the installed recipe.json, when installed.
+				// The index carries no deps or props_schema: those live in
+				// the installed recipe.json, when installed. Entry comes
+				// from the index when it carries one, else from the
+				// installed manifest, which always names it.
 				if d.Installed {
 					if full, err := ReadInstalledRecipe(d.InstallDir, r.ID); err == nil {
 						d.Recipe = full

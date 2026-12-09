@@ -265,7 +265,7 @@ func composerCaptions(c map[string]any, timing *narrationTiming) (map[string]any
 		}
 		out["words"] = words
 	}
-	rename := map[string]string{"words_per_page": "wordsPerPage", "highlight_color": "highlightColor", "font_size": "fontSize"}
+	rename := map[string]string{"words_per_page": "wordsPerPage", "highlight_color": "highlightColor", "font_size": "fontSize", "safe_area_bottom": "safeAreaBottom"}
 	for k, v := range c {
 		switch {
 		case k == "words" || k == "timing_path":

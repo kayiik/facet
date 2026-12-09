@@ -190,3 +190,191 @@ export async function renderFrame(ctx) { try { await fetch("https://example.com/
 		t.Fatalf("expected external network negative control failure, got: %v", err)
 	}
 }
+
+func TestCanvasComposeRecipeDispatch(t *testing.T) {
+	if _, err := lookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	if _, err := lookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	if findBrowserExecutable() == "" {
+		t.Skip("chromium browser not available")
+	}
+	// HyperFrames refuses to render when os.tmpdir() has under 1 GB free,
+	// and this VM's /tmp is a 512 MB tmpfs, so point the test's temp space
+	// at a roomy directory in the repository root. Keep the path short:
+	// Chromium puts its process-singleton socket under TMPDIR
+	// (<tmp>/com.google.Chrome.*/SingletonSocket) and fails with "Socket
+	// path too long" past ~107 bytes, which a temp root under the package
+	// directory exceeds on CI. It must be absolute: the child CLIs resolve
+	// os.tmpdir() against their own working directory.
+	tmpRoot, err := os.MkdirTemp(filepath.Join("..", ".."), "t-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpRoot, err = filepath.Abs(tmpRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmpRoot)
+	t.Setenv("TMPDIR", tmpRoot)
+
+	writeRecipe := func(t *testing.T, dir, manifest string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "recipe.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	render := func(t *testing.T, dir, out string, extra map[string]any) map[string]any {
+		t.Helper()
+		req := map[string]any{"operation": "render", "recipe_dir": dir, "output_path": out}
+		for k, v := range extra {
+			req[k] = v
+		}
+		body, _ := json.Marshal(req)
+		res, _, err := doCanvasCompose("run", body)
+		if err != nil {
+			t.Fatalf("render of %s failed: %v", dir, err)
+		}
+		m, ok := res.(map[string]any)
+		if !ok {
+			t.Fatalf("render of %s returned %T, want a result map", dir, res)
+		}
+		if st, err := os.Stat(out); err != nil || st.Size() == 0 {
+			t.Fatalf("render of %s wrote no output at %s: %v", dir, out, err)
+		}
+		return m
+	}
+
+	// An unknown contract fails naming the contract, not a missing
+	// recipe.mjs.
+	unknownDir := t.TempDir()
+	writeRecipe(t, unknownDir, `{"schema_version":1,"id":"bogus-recipe","pack":"test","version":"0.1.0","title":"Bogus","summary":"Unknown contract.","contract":"bogus-v2","entry":"index.html","license":"MIT"}`)
+	unknownReq, _ := json.Marshal(map[string]any{"operation": "render", "recipe_dir": unknownDir, "output_path": filepath.Join(t.TempDir(), "out.mp4")})
+	if _, _, err := doCanvasCompose("run", unknownReq); err == nil || !strings.Contains(err.Error(), `unknown contract "bogus-v2"`) {
+		t.Fatalf("unknown contract render: err = %v, want it to name the contract", err)
+	}
+
+	// A canvas-frame recipe renders from its manifest entry, not
+	// recipe.mjs.
+	cfDir := t.TempDir()
+	writeRecipe(t, cfDir, `{"schema_version":1,"id":"cf-custom","pack":"test","version":"0.1.0","title":"CF custom","summary":"Canvas-frame with a custom entry.","contract":"canvas-frame","entry":"custom.mjs","license":"MIT"}`)
+	if err := os.WriteFile(filepath.Join(cfDir, "custom.mjs"), []byte(`export const meta = { id: "cf-custom", width: 160, height: 90, fps: 10, duration: 0.3, seed: "cf-test" };
+export function renderFrame(ctx, { t, duration, width, height }) {
+  ctx.fillStyle = "#111111";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#22cc88";
+  ctx.fillRect(Math.floor((t / duration) * 80), 20, 24, 24);
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfOut := filepath.Join(t.TempDir(), "cf.mp4")
+	cfRes := render(t, cfDir, cfOut, nil)
+	if cfRes["contract"] != "canvas-frame" || cfRes["entry"] != "custom.mjs" {
+		t.Fatalf("canvas-frame render = %v, want contract canvas-frame entry custom.mjs", cfRes)
+	}
+
+	// A remotion recipe renders through the atelier path from its
+	// manifest entry, with the composition id taken from the recipe id.
+	t.Run("remotion", func(t *testing.T) {
+		composer, err := filepath.Abs("../../remotion-composer")
+		if err != nil || !fileExists(filepath.Join(composer, "package.json")) || !fileExists(filepath.Join(composer, "node_modules", "@remotion", "cli", "remotion-cli.js")) {
+			t.Skip("remotion composer not available beside the repo")
+		}
+		t.Setenv(ComposerDirEnv, composer)
+		remDir := t.TempDir()
+		writeRecipe(t, remDir, `{"schema_version":1,"id":"test-remotion","pack":"test","version":"0.1.0","title":"Test Remotion","summary":"Tiny remotion fixture.","contract":"remotion","entry":"src/index.tsx","license":"MIT"}`)
+		if err := os.MkdirAll(filepath.Join(remDir, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(remDir, "src", "index.tsx"), []byte(`import React from "react";
+import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+
+export type TinyProps = { width?: number; height?: number; fps?: number; durationSeconds?: number };
+
+const Tiny = () => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill style={{ backgroundColor: frame % 2 === 0 ? "#112233" : "#334455" }}>
+      <div style={{ color: "white", fontSize: 40 }}>frame {frame}</div>
+    </AbsoluteFill>
+  );
+};
+
+export const TinyComposition = () => (
+  <Composition
+    id="test-remotion"
+    component={Tiny}
+    durationInFrames={30}
+    fps={30}
+    width={320}
+    height={180}
+    defaultProps={{}}
+    calculateMetadata={({ props }) => {
+      const p = props as TinyProps;
+      const fps = p.fps ?? 30;
+      const durationSeconds = p.durationSeconds ?? 1;
+      return {
+        width: p.width ?? 320,
+        height: p.height ?? 180,
+        fps,
+        durationInFrames: Math.round(durationSeconds * fps),
+      };
+    }}
+  />
+);
+
+registerRoot(TinyComposition);
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		remOut := filepath.Join(t.TempDir(), "rem.mp4")
+		remRes := render(t, remDir, remOut, map[string]any{"width": 320, "height": 180, "duration": 1})
+		if remRes["contract"] != "remotion" || remRes["entry"] != "src/index.tsx" || remRes["composition_id"] != "test-remotion" {
+			t.Fatalf("remotion render = %v, want contract remotion entry src/index.tsx composition test-remotion", remRes)
+		}
+	})
+
+	// A hyperframes recipe renders with the HyperFrames CLI from its
+	// manifest entry, with GSAP vendored into the staged workspace.
+	t.Run("hyperframes", func(t *testing.T) {
+		if _, err := hyperframesEntry(); err != nil {
+			t.Skipf("hyperframes not available: %v", err)
+		}
+		if hyperframesGSAP() == "" {
+			t.Skip("locally installed gsap.min.js not available")
+		}
+		hfDir := t.TempDir()
+		writeRecipe(t, hfDir, `{"schema_version":1,"id":"test-hyperframes","pack":"test","version":"0.1.0","title":"Test HyperFrames","summary":"Tiny hyperframes fixture.","contract":"hyperframes","entry":"index.html","default_fps":30,"license":"MIT"}`)
+		if err := os.WriteFile(filepath.Join(hfDir, "hyperframes.json"), []byte(`{"paths":{"assets":"assets","blocks":"compositions","components":"compositions/components"},"registry":"https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hfDir, "index.html"), []byte(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Test HyperFrames</title>
+  <script src="./assets/vendor/gsap.min.js"></script>
+</head>
+<body>
+  <div data-composition-id="root" data-start="0" data-duration="2" data-width="320" data-height="180">
+    <div id="card" style="width:100px;height:100px;background:#4cc9f0;">hi</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.from("#card", { x: -50, opacity: 0, duration: 0.5 });
+  </script>
+</body>
+</html>
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hfOut := filepath.Join(t.TempDir(), "hf.mp4")
+		hfRes := render(t, hfDir, hfOut, nil)
+		if hfRes["contract"] != "hyperframes" || hfRes["entry"] != "index.html" {
+			t.Fatalf("hyperframes render = %v, want contract hyperframes entry index.html", hfRes)
+		}
+	})
+}

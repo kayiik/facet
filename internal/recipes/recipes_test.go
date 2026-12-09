@@ -36,7 +36,7 @@ func newMockRegistry(t *testing.T) *mockRegistry {
 			ID: "editorial-explainer", Version: "0.1.0", Title: "Editorial Explainer",
 			Summary: "Step-pipeline decks and spatial-board maps.", License: "MIT",
 			Recipes: []Summary{
-				{ID: "step-pipeline", Pack: "editorial-explainer", Version: "0.1.0", Title: "Step Pipeline Deck", Summary: "A deck that walks through steps.", Contract: ContractRemotion, Tags: []string{"explainer", "steps"}, Shapes: []string{"text_card"}, DefaultFPS: 30, License: "MIT", Preview: Preview{Kind: "image", URL: "https://example.test/preview/step-pipeline.png", Width: 640, Height: 360}},
+				{ID: "step-pipeline", Pack: "editorial-explainer", Version: "0.1.0", Title: "Step Pipeline Deck", Summary: "A deck that walks through steps.", Contract: ContractRemotion, Entry: "src/index.tsx", Tags: []string{"explainer", "steps"}, Shapes: []string{"text_card"}, DefaultFPS: 30, License: "MIT", Preview: Preview{Kind: "image", URL: "https://example.test/preview/step-pipeline.png", Width: 640, Height: 360}},
 				{ID: "rough-map", Pack: "editorial-explainer", Version: "0.1.0", Title: "Rough.js Map", Summary: "A hand-drawn spatial board map.", Contract: ContractCanvasFrame, Tags: []string{"explainer", "map"}, Shapes: []string{"image"}, DefaultFPS: 30, License: "MIT"},
 			},
 		},
@@ -272,6 +272,11 @@ func TestDescribeRecipeAndPack(t *testing.T) {
 	}
 	if d.Kind != "recipe" || d.Recipe == nil || d.Recipe.Contract != ContractRemotion {
 		t.Fatalf("describe step-pipeline = %+v, want a remotion recipe", d)
+	}
+	// The index summary carries the entry, so info reports it without an
+	// install; the installed manifest stays the fallback.
+	if d.Recipe.Entry != "src/index.tsx" {
+		t.Fatalf("describe step-pipeline entry = %q, want src/index.tsx", d.Recipe.Entry)
 	}
 	if d.Pack.ID != "editorial-explainer" || d.Installed {
 		t.Fatalf("describe step-pipeline pack = %s installed=%v, want editorial-explainer false", d.Pack.ID, d.Installed)
