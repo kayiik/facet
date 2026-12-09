@@ -151,6 +151,17 @@ test("starting a new conversation clears the old one and the next message still 
   await expect(page.locator("#conversation")).toContainText("Hello from the local model.");
 });
 
+test("the App's Edge voice option produces audio", async ({ page, app }) => {
+  await chooseModel(page, app);
+  await send(page, "SCENARIO voice-edge");
+  // edge_tts is free, so no approval prompt appears; the model reports the
+  // synthesis result, including the MP3 path, byte size and voice.
+  await expect(page.locator("#conversation")).toContainText("Done voice-edge.");
+  await expect(page.locator("#conversation")).toContainText("voice-edge.mp3");
+  await expect(page.locator("#conversation")).toContainText("size_bytes");
+  await expect(page.locator("#conversation")).not.toContainText("Approve a paid tool?");
+});
+
 test("Readiness names every missing rendering component and points at facet setup", async ({ page, app }) => {
   await page.goto(app.url);
   await page.getByRole("link", { name: "Readiness", exact: true }).click();
