@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,19 +41,30 @@ func TestObjectiveReviewPairedControls(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, failedGate string
 		change                  func(*objectiveReview)
+		note                    string
 	}{
 		{name: "all gates pass", input: good},
-		{"reading time", good, "reading_time", func(r *objectiveReview) { r.Text[0].End = .4 }},
-		{"social overlays", good, "safe_zones_9x16", func(r *objectiveReview) { r.Text[0].Y = 230 }},
-		{"layout overlap", good, "layout_hygiene", func(r *objectiveReview) { r.Text = append(r.Text, block) }},
-		{"blank poster", blank, "dead_air_and_poster", func(r *objectiveReview) { r.DeliveredFile = blank }},
-		{"frozen tail", frozen, "dead_air_and_poster", func(r *objectiveReview) { r.DeliveredFile = frozen }},
-		{"silent audio", silent, "audio_loudness_and_sync", func(r *objectiveReview) { r.DeliveredFile = silent }},
-		{"clipped audio", loud, "audio_loudness_and_sync", func(r *objectiveReview) { r.DeliveredFile = loud }},
-		{"duration mismatch", shortAudio, "audio_loudness_and_sync", func(r *objectiveReview) { r.DeliveredFile = shortAudio }},
-		{"late attack", good, "audio_loudness_and_sync", func(r *objectiveReview) { r.AudioCues = []float64{.95} }},
-		{"different delivery", good, "byte_chain", func(r *objectiveReview) { r.DeliveredFile = blank }},
-		{"social warning", good, "safe_zones_9x16", func(r *objectiveReview) { r.Text[0].Y = 220; r.Text[0].Height = 12; r.SafeZones = "warn" }},
+		{name: "reading time", input: good, failedGate: "reading_time", change: func(r *objectiveReview) { r.Text[0].End = .4 }},
+		{name: "social overlays", input: good, failedGate: "safe_zones_9x16", change: func(r *objectiveReview) { r.Text[0].Y = 230 }},
+		{name: "layout overlap", input: good, failedGate: "layout_hygiene", change: func(r *objectiveReview) { r.Text = append(r.Text, block) }},
+		{name: "blank poster", input: blank, failedGate: "dead_air_and_poster", change: func(r *objectiveReview) { r.DeliveredFile = blank }},
+		{name: "frozen tail", input: frozen, failedGate: "dead_air_and_poster", change: func(r *objectiveReview) { r.DeliveredFile = frozen }},
+		// The same planted freeze passes inside a declared static section
+		// (C3-4), and the declaration is echoed on the gate.
+		{name: "declared static section", input: frozen, change: func(r *objectiveReview) {
+			r.DeliveredFile = frozen
+			r.StaticSections = []staticSection{{Start: .8, End: 4}}
+		}, note: "declared static sections: 0.8–4s"},
+		{name: "declared static section elsewhere", input: frozen, failedGate: "dead_air_and_poster", change: func(r *objectiveReview) {
+			r.DeliveredFile = frozen
+			r.StaticSections = []staticSection{{Start: 0, End: .5}}
+		}},
+		{name: "silent audio", input: silent, failedGate: "audio_loudness_and_sync", change: func(r *objectiveReview) { r.DeliveredFile = silent }},
+		{name: "clipped audio", input: loud, failedGate: "audio_loudness_and_sync", change: func(r *objectiveReview) { r.DeliveredFile = loud }},
+		{name: "duration mismatch", input: shortAudio, failedGate: "audio_loudness_and_sync", change: func(r *objectiveReview) { r.DeliveredFile = shortAudio }},
+		{name: "late attack", input: good, failedGate: "audio_loudness_and_sync", change: func(r *objectiveReview) { r.AudioCues = []float64{.95} }},
+		{name: "different delivery", input: good, failedGate: "byte_chain", change: func(r *objectiveReview) { r.DeliveredFile = blank }},
+		{name: "social warning", input: good, failedGate: "safe_zones_9x16", change: func(r *objectiveReview) { r.Text[0].Y = 220; r.Text[0].Height = 12; r.SafeZones = "warn" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			objective := base
@@ -87,6 +99,12 @@ func TestObjectiveReviewPairedControls(t *testing.T) {
 				}
 				if g["status"] != status {
 					t.Errorf("want %s for %v", status, g)
+				}
+				if tc.note != "" && g["name"] == "dead_air_and_poster" {
+					note, _ := g["note"].(string)
+					if !strings.Contains(note, tc.note) {
+						t.Errorf("dead_air gate note = %q, want it to echo %q", note, tc.note)
+					}
 				}
 			}
 		})

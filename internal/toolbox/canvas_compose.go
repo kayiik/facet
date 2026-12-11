@@ -431,39 +431,10 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		defer cleanup()
 
 		args := []string{runnerPath, "--recipe-dir", r.RecipeDir, "--browser", browserPath, "--entry", resolved.entryRel}
-		if r.Width > 0 {
-			args = append(args, "--width", strconv.Itoa(r.Width))
-		}
-		if r.Height > 0 {
-			args = append(args, "--height", strconv.Itoa(r.Height))
-		}
-		if r.FPS > 0 {
-			args = append(args, "--fps", strconv.FormatFloat(r.FPS, 'f', -1, 64))
-		}
-		if r.Duration > 0 {
-			args = append(args, "--duration", strconv.FormatFloat(r.Duration, 'f', -1, 64))
-		}
-		if r.Seed != "" {
-			args = append(args, "--seed", r.Seed)
-		}
-		if r.Props != nil {
-			b, _ := json.Marshal(r.Props)
-			args = append(args, "--props", string(b))
-		}
-		if r.Cues != nil {
-			b, _ := json.Marshal(r.Cues)
-			args = append(args, "--cues", string(b))
-		}
-		if r.FromFrame != nil {
-			args = append(args, "--from-frame", strconv.Itoa(*r.FromFrame))
-		}
-		if r.ToFrame != nil {
-			args = append(args, "--to-frame", strconv.Itoa(*r.ToFrame))
-		}
 
 		var outPath string
 		if operation == "validate" {
-			args = append(args, "--validate-only", "--determinism-check")
+			// No output: the runner only checks the recipe.
 		} else {
 			outPath = r.OutputPath
 			if outPath == "" {
@@ -474,13 +445,8 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 				return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
 			}
 			args = append(args, "--output", absOut, "--ffmpeg", ffmpegPath)
-			if r.AudioPath != "" {
-				args = append(args, "--audio", r.AudioPath)
-			}
-			if r.DeterminismCheck {
-				args = append(args, "--determinism-check")
-			}
 		}
+		args = append(args, canvasRunnerFlags(r, resolved, operation)...)
 
 		stdout, stderr, err := runCommandDirOutputEnv(ctx, tmo, "", nil, "node", args...)
 		if err != nil {
@@ -523,6 +489,76 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 	default:
 		return nil, nil, failure("invalid_request", "unknown operation: "+operation, nil)
 	}
+}
+
+// canvasAudioOffsetSec returns the seconds into the audio track a sliced
+// render starts at: the slice's first frame over the effective fps (the
+// request's, else the recipe's default). Zero when the render starts at
+// frame 0 or no fps is known, in which case the runner derives the offset
+// from the slice and the recipe's own fps instead.
+func canvasAudioOffsetSec(r canvasComposeRequest, resolved *canvasRecipe) float64 {
+	if r.FromFrame == nil || *r.FromFrame <= 0 {
+		return 0
+	}
+	fps := r.FPS
+	if fps <= 0 && resolved != nil {
+		fps = float64(resolved.defaultFPS)
+	}
+	if fps <= 0 {
+		return 0
+	}
+	return float64(*r.FromFrame) / fps
+}
+
+// canvasRunnerFlags returns the runner flags for a request: dimensions,
+// timing, seed, props, cues, slice bounds, and — for a render with audio —
+// the audio offset a sliced render starts at, so the muxed audio starts
+// with the sliced video instead of the track's beginning (C3-9).
+func canvasRunnerFlags(r canvasComposeRequest, resolved *canvasRecipe, operation string) []string {
+	var args []string
+	if r.Width > 0 {
+		args = append(args, "--width", strconv.Itoa(r.Width))
+	}
+	if r.Height > 0 {
+		args = append(args, "--height", strconv.Itoa(r.Height))
+	}
+	if r.FPS > 0 {
+		args = append(args, "--fps", strconv.FormatFloat(r.FPS, 'f', -1, 64))
+	}
+	if r.Duration > 0 {
+		args = append(args, "--duration", strconv.FormatFloat(r.Duration, 'f', -1, 64))
+	}
+	if r.Seed != "" {
+		args = append(args, "--seed", r.Seed)
+	}
+	if r.Props != nil {
+		b, _ := json.Marshal(r.Props)
+		args = append(args, "--props", string(b))
+	}
+	if r.Cues != nil {
+		b, _ := json.Marshal(r.Cues)
+		args = append(args, "--cues", string(b))
+	}
+	if r.FromFrame != nil {
+		args = append(args, "--from-frame", strconv.Itoa(*r.FromFrame))
+	}
+	if r.ToFrame != nil {
+		args = append(args, "--to-frame", strconv.Itoa(*r.ToFrame))
+	}
+	if operation == "validate" {
+		args = append(args, "--validate-only", "--determinism-check")
+		return args
+	}
+	if r.AudioPath != "" {
+		args = append(args, "--audio", r.AudioPath)
+		if offset := canvasAudioOffsetSec(r, resolved); offset > 0 {
+			args = append(args, "--audio-offset", strconv.FormatFloat(offset, 'f', -1, 64))
+		}
+	}
+	if r.DeterminismCheck {
+		args = append(args, "--determinism-check")
+	}
+	return args
 }
 
 func materializeCanvasRunner() (string, func(), error) {

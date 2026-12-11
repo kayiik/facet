@@ -8,7 +8,9 @@ import {
 
 interface Metric {
   label: string;
-  value: number;
+  // A number counts up; a string ("5,400", "30 fps", "fixed") renders
+  // verbatim — counting up over it would print NaN.
+  value: number | string;
   prefix?: string;
   suffix?: string;
   change?: number; // percentage change, positive = up, negative = down
@@ -275,8 +277,7 @@ const KPICardContent: React.FC<KPICardContentProps> = ({
           config: { damping: 18, stiffness: 60 },
         });
 
-  const displayValue = Math.round(metric.value * countProgress);
-  const formattedValue = formatDisplayValue(displayValue, metric.value);
+  const formattedValue = kpiDisplayValue(metric.value, countProgress);
 
   // Change indicator animation
   const changeOpacity = interpolate(
@@ -353,6 +354,18 @@ const KPICardContent: React.FC<KPICardContentProps> = ({
     </>
   );
 };
+
+/**
+ * Format one metric value for the frame. A string renders verbatim: a
+ * count-up over "5,400" or "30 fps" is NaN, not a number. A number counts
+ * up with the animation progress and formats to the target's scale.
+ */
+export function kpiDisplayValue(value: number | string, progress: number): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  return formatDisplayValue(Math.round(value * progress), value);
+}
 
 /**
  * Format the animated counter value to match the scale of the target value.

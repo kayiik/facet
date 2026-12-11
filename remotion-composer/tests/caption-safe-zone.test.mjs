@@ -6,6 +6,7 @@ import {
   CAPTION_MAX_WIDTH_LANDSCAPE,
   CAPTION_MAX_WIDTH_PORTRAIT,
   CAPTION_SAFE_BOTTOM,
+  CAPTION_SAFE_TOP,
   captionPillRect,
 } from "../dist/components/CaptionOverlay.js";
 
@@ -48,7 +49,8 @@ test("an explicit safeAreaBottom moves the pill", () => {
   assert.equal(r.bottom, 1536); // 0.8 * 1920
 });
 
-test("top and center positions are unchanged", () => {
+test("a top caption on 9:16 starts at 0.14h, clear of the top overlay band", () => {
+  assert.equal(CAPTION_SAFE_TOP, 0.14);
   const top = captionPillRect({
     width: W,
     height: H,
@@ -56,7 +58,22 @@ test("top and center positions are unchanged", () => {
     lines: 1,
     position: "top",
   });
-  assert.equal(top.y, Math.round(H * CAPTION_EDGE));
+  assert.equal(top.y, Math.round(H * CAPTION_SAFE_TOP));
+  assert.ok(top.y >= 0.14 * H);
+});
+
+test("a top caption on landscape keeps the old edge placement", () => {
+  const top = captionPillRect({
+    width: 1920,
+    height: 1080,
+    fontSize: FONT,
+    lines: 1,
+    position: "top",
+  });
+  assert.equal(top.y, Math.round(1080 * CAPTION_EDGE));
+});
+
+test("center positions are unchanged", () => {
   const center = captionPillRect({
     width: W,
     height: H,

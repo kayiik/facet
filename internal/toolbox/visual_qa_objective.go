@@ -14,11 +14,21 @@ import (
 // objectiveReview opts into delivery checks. Text geometry is supplied in
 // output pixels, and times are seconds on the reviewed video timeline.
 type objectiveReview struct {
-	Pace          float64      `json:"pace"`
-	Text          []reviewText `json:"text_blocks"`
-	SafeZones     string       `json:"safe_zones_9x16"`
-	AudioCues     []float64    `json:"audio_cues"`
-	DeliveredFile string       `json:"delivered_file"`
+	Pace           float64         `json:"pace"`
+	Text           []reviewText    `json:"text_blocks"`
+	SafeZones      string          `json:"safe_zones_9x16"`
+	AudioCues      []float64       `json:"audio_cues"`
+	DeliveredFile  string          `json:"delivered_file"`
+	StaticSections []staticSection `json:"static_sections,omitempty"`
+}
+
+// staticSection is a span of the video the caller declares intentionally
+// static — a held title card, a frozen frame behind narration — so the
+// dead-air gate excuses a freeze inside it instead of failing it. The
+// declaration is echoed on the gate, so a freeze cannot be hidden silently.
+type staticSection struct {
+	Start float64 `json:"start_sec"`
+	End   float64 `json:"end_sec"`
 }
 
 type reviewText struct {
@@ -99,10 +109,10 @@ var (
 	truePeakRE       = regexp.MustCompile(`(?m)^\s*Peak:\s*(-?\d+(?:\.\d+)?)\s+dBFS\s*$`)
 )
 
-func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input string, duration float64) string {
+func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input string, duration float64, staticSections []staticSection) (problem, note string) {
 	frame, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg", "-v", "error", "-threads", "1", "-i", input, "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-")
 	if err != nil || len(frame) < 3 {
-		return "unable to decode frame 0"
+		return "unable to decode frame 0", ""
 	}
 	colors := map[uint16]int{}
 	pixels := len(frame) / 3
@@ -110,24 +120,58 @@ func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input str
 		color := uint16(frame[i]>>4)<<8 | uint16(frame[i+1]>>4)<<4 | uint16(frame[i+2]>>4)
 		colors[color]++
 		if float64(colors[color]) > .95*float64(pixels) {
-			return "frame 0 is more than 95% uniform"
+			return "frame 0 is more than 95% uniform", ""
 		}
 	}
 	log, err := runCommandDirContext(ctx, timeout, "", "ffmpeg", "-hide_banner", "-nostats", "-i", input, "-map", "0:v:0", "-vf", "freezedetect=n=-60dB:d=2.5", "-an", "-f", "null", "-")
 	if err != nil {
-		return "unable to measure frozen frames"
+		return "unable to measure frozen frames", ""
+	}
+	// A freeze inside a declared static section is intentional, not dead
+	// air; freezedetect times are approximate, so a quarter second of
+	// slack is allowed on either side. Anything else over 2.5s fails,
+	// exactly as before.
+	inside := func(start, end float64) bool {
+		const slack = 0.25
+		for _, s := range staticSections {
+			if start+slack >= s.Start && end-slack <= s.End {
+				return true
+			}
+		}
+		return false
 	}
 	report := string(log)
-	for _, match := range freezeDurationRE.FindAllStringSubmatch(report, -1) {
-		if parseFloat(match[1]) > 2.5 {
-			return "a static freeze exceeds 2.5s"
+	if len(staticSections) != 0 {
+		var spans []string
+		for _, s := range staticSections {
+			spans = append(spans, fmt.Sprintf("%g–%gs", s.Start, s.End))
 		}
+		note = "declared static sections: " + strings.Join(spans, ", ")
 	}
 	starts := freezeStartRE.FindAllStringSubmatch(report, -1)
-	if len(starts) > strings.Count(report, "freeze_end:") && duration-parseFloat(starts[len(starts)-1][1]) > 2.5 {
-		return "a static freeze at the end exceeds 2.5s"
+	durations := freezeDurationRE.FindAllStringSubmatch(report, -1)
+	for i, match := range durations {
+		if parseFloat(match[1]) <= 2.5 {
+			continue
+		}
+		if i < len(starts) {
+			start, end := parseFloat(starts[i][1]), parseFloat(starts[i][1])+parseFloat(match[1])
+			if inside(start, end) {
+				note += fmt.Sprintf("; excused freeze %g–%gs", start, end)
+				continue
+			}
+		}
+		return "a static freeze exceeds 2.5s", note
 	}
-	return ""
+	if len(starts) > strings.Count(report, "freeze_end:") && duration-parseFloat(starts[len(starts)-1][1]) > 2.5 {
+		start := parseFloat(starts[len(starts)-1][1])
+		if inside(start, duration) {
+			note += fmt.Sprintf("; excused freeze %g–%gs", start, duration)
+			return "", note
+		}
+		return "a static freeze at the end exceeds 2.5s", note
+	}
+	return "", note
 }
 
 func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cues []float64) string {
@@ -212,7 +256,7 @@ func objectiveGates(ctx context.Context, timeout time.Duration, input string, fa
 	}
 	duration := facts["format"].(map[string]any)["duration"].(float64)
 	gates := objectiveTextGates(req, width, height, duration)
-	poster := checkPosterAndFreezes(ctx, timeout, input, duration)
+	poster, posterNote := checkPosterAndFreezes(ctx, timeout, input, duration, req.StaticSections)
 	audio := checkAudioSync(ctx, timeout, input, req.AudioCues)
 	chain := "delivered_file is required"
 	if req.DeliveredFile != "" {
@@ -226,7 +270,13 @@ func objectiveGates(ctx context.Context, timeout time.Duration, input string, fa
 			chain = ""
 		}
 	}
-	return append(gates, gate("dead_air_and_poster", poster == "", poster),
+	deadAir := gate("dead_air_and_poster", poster == "", poster)
+	if posterNote != "" {
+		// The declaration is echoed on the gate, so a caller excusing a
+		// freeze says so in the open.
+		deadAir["note"] = posterNote
+	}
+	return append(gates, deadAir,
 		gate("audio_loudness_and_sync", audio == "", audio), gate("byte_chain", chain == "", chain))
 }
 
@@ -252,6 +302,10 @@ func objectiveReviewSchema() map[string]any {
 		"pace":            describedSchema(numberSchema(), "Positive reading-time multiplier. Defaults to 1."),
 		"safe_zones_9x16": describedSchema(enumSchema("warn", "fail"), "Severity for vertical social overlay collisions. Defaults to fail."),
 		"audio_cues":      describedSchema(numberArraySchema(), "Expected decoded audio attacks, in seconds on the video timeline."),
+		"static_sections": describedSchema(objectArraySchema([]string{"start_sec", "end_sec"}, map[string]any{
+			"start_sec": numberSchema(),
+			"end_sec":   numberSchema(),
+		}), "Spans declared intentionally static, such as a held title card: a freeze inside one passes the dead-air gate, and the declaration is echoed on the gate so it cannot hide a freeze silently. Thresholds are unchanged."),
 		"text_blocks": objectArraySchema([]string{"text", "start_sec", "end_sec", "x", "y", "width", "height", "font_size_px"}, map[string]any{
 			"text":           stringSchema(),
 			"start_sec":      numberSchema(),
