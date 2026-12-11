@@ -989,8 +989,16 @@ export function ffmpegAudioArgs({ audioPath, audioOffsetSec = 0, audioDurationSe
   if (!audioPath) return [];
   const args = [];
   if (audioOffsetSec > 0) args.push("-ss", String(audioOffsetSec));
-  args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest");
-  if (audioDurationSec > 0) args.push("-t", String(audioDurationSec));
+  args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k");
+  if (audioDurationSec > 0) {
+    // Pad a track shorter than the video with silence and cap at the
+    // slice length: -shortest would end ffmpeg while frames are still
+    // being written, failing the render with EPIPE and truncating the
+    // film to the audio length instead of the requested duration.
+    args.push("-af", "apad", "-t", String(audioDurationSec));
+  } else {
+    args.push("-shortest");
+  }
   return args;
 }
 
