@@ -103,7 +103,7 @@ jobs:
           gh release download "v$COMPA_VERSION" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
           (cd "$dir" && grep " $asset\$" SHA256SUMS | sha256sum -c -)
           gh attestation verify "$dir/$asset" --repo kayiik/compa
-          if [ "$ext" = zip ]; then (cd "$dir" && unzip -q "$asset"); else tar -xzf "$dir/$asset" -C "$dir"; fi
+          if [ "$ext" = zip ]; then python -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$dir/$asset" "$dir"; else tar -xzf "$dir/$asset" -C "$dir"; fi
           kernel=$(find "$dir" -name "compa-kernel$exe" -type f | head -n 1)
           test -n "$kernel"
           echo "FACET_APP_KERNEL=$kernel" >> "$GITHUB_ENV"
