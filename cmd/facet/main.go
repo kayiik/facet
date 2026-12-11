@@ -38,6 +38,7 @@ Commands:
   guidance [path]    Read Facet's bundled guidance, pipelines, styles and record schemas
   doctor             Inspect dependencies, runtimes, and %d tools
   components         Show the components Facet's tools run on, and which are missing
+  verify             Check the required components are present; exit 1 when any is missing
   install <name>...  Install components beside facet (pinned, checksum-verified)
   remove <name>...   Remove components facet install installed
   recipes <op> ...   Search, describe and install recipe packs from the marketplace
@@ -105,6 +106,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	case "components", "install", "remove", "setup":
 		return components.CLI(args, os.Stdin, stdout, stderr, Version)
+
+	case "verify":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "Verify error: unexpected arguments")
+			return 1
+		}
+		return components.Verify(stdout)
 
 	case "recipes":
 		return recipes.CLI(args, os.Stdin, stdout, stderr, Version)
