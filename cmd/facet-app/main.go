@@ -3,6 +3,8 @@
 // Facet Toolkit wired in. It needs no terminal: the person double-clicks it.
 //
 //	facet-app [--no-browser] [--data DIR]   run the App
+//	facet-app models [--endpoint URL] [--test MODEL]
+//	                                        detect free models (llmgw-extension/gateway)
 //	facet-app hook                          the hook process the kernel starts
 //	facet-app version
 //
@@ -30,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kayiik/facet/internal/app/freemodels"
 	"github.com/kayiik/facet/internal/app/journeys"
 	"github.com/kayiik/facet/internal/app/kernel"
 	"github.com/kayiik/facet/internal/app/kernel/compa"
@@ -61,6 +64,8 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "models":
+			os.Exit(freemodels.CLI(os.Args[2:], os.Stdout, os.Stderr))
 		case "version", "--version":
 			fmt.Println("facet-app", Version)
 			return

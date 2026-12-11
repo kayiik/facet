@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kayiik/facet/internal/app/freemodels"
 	"github.com/kayiik/facet/internal/app/journeys"
 	"github.com/kayiik/facet/internal/app/kernel"
 	"github.com/kayiik/facet/internal/app/toolkit"
@@ -147,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/new", s.api(s.newConversation))
 	mux.HandleFunc("POST /api/answer", s.api(s.answer))
 	mux.HandleFunc("POST /api/model", s.api(s.model))
+	mux.HandleFunc("POST /api/free-models", s.api(s.freeModels))
+	mux.HandleFunc("POST /api/free-models/test", s.api(s.freeModelTest))
 	mux.HandleFunc("GET /api/projects", s.api(s.listProjects))
 	mux.HandleFunc("POST /api/projects", s.api(s.createProject))
 	mux.HandleFunc("POST /api/projects/open", s.api(s.openProject))
@@ -519,5 +522,46 @@ func (s *Server) model(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"model": s.host.Model()})
+	return nil
+}
+
+// freeModels detects free models at an llmgw-extension or gateway endpoint
+// the person names (#101): catalog only, no inference, nothing charged.
+func (s *Server) freeModels(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	defer cancel()
+	cat, err := freemodels.Client{}.Detect(ctx, strings.TrimSpace(req.Endpoint))
+	if err != nil {
+		return badRequest{err.Error()}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"catalog": cat})
+	return nil
+}
+
+// freeModelTest makes one free-lane test call. The catalog is re-detected
+// first and non-free models are refused, so this cannot spend money; a 429
+// comes back as kind rate_limited, not a generic failure.
+func (s *Server) freeModelTest(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Endpoint string `json:"endpoint"`
+		Model    string `json:"model"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
+	defer cancel()
+	client := freemodels.Client{}
+	cat, err := client.Detect(ctx, strings.TrimSpace(req.Endpoint))
+	if err != nil {
+		return badRequest{err.Error()}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"test": client.Test(ctx, cat, strings.TrimSpace(req.Model))})
 	return nil
 }

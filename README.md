@@ -106,6 +106,23 @@ copilot plugin marketplace add kayiik/facet && copilot plugin install facet@face
 
 Use the plugin or `facet wire` for a CLI, not both.
 
+Free models behind a local llm-gateway extension or gateway can be
+detected without spending anything, in the App's model setup screen or:
+
+```sh
+facet-app models --endpoint http://127.0.0.1:18888            # list, free first
+facet-app models --endpoint http://127.0.0.1:18888 --test mimo-v2.6-flash-free
+```
+
+Only models the catalog marks free can be test-called; a rate limit comes
+back as `rate_limited` with the upstream detail (a listed free model can
+still be limit-blocked). Direct extension callers: the catalog is
+`GET /extension/v1/opencode_zen_anonymous/models` and inference is
+`POST /extension/v1/opencode_zen_anonymous/invoke` with `X-Model` and
+`X-Surface: chat_completions` headers and an OpenAI chat body. To run the
+App's agent on a free model, point its endpoint at your gateway's
+OpenAI-compatible address; the extension surface is detection/test only.
+
 People and scripts can run the same tools directly:
 
 ```sh

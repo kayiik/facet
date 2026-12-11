@@ -35,6 +35,15 @@
           <button type="submit">Save and start</button>
           <p id="setup-error" class="error" role="alert"></p>
         </form>
+        <div class="panel" id="free-models">
+          <h2>Free models</h2>
+          <p class="muted small">Running the llm-gateway extension or a gateway on this computer? Detect its free models here. Detection and a test call never charge: only models the catalog marks free can be tested, and a rate limit is reported as one.</p>
+          <label>Extension / gateway endpoint <input id="free-endpoint" type="url" value="http://127.0.0.1:18888"></label>
+          <div><button id="free-detect" type="button">Detect free models</button></div>
+          <p id="free-error" class="error" role="alert"></p>
+          <ul id="free-list"></ul>
+          <p id="free-result" class="muted small" role="status"></p>
+        </div>
       </section>
 
       <section id="conversation" aria-live="polite"></section>
