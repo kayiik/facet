@@ -327,7 +327,11 @@ func doVideoTrimmerContext(ctx context.Context, op string, data []byte) (any, []
 		}
 		codec := r.Codec
 		if codec == "" {
-			codec = "copy"
+			// Default to a re-encode, not a stream copy: a copy starts the
+			// cut on the nearest keyframe, and a cut with no keyframe inside
+			// it loses the video stream outright (F-C2-1). -pix_fmt is
+			// ignored with -c copy, so it is only passed when re-encoding.
+			codec = "libx264"
 		}
 		args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", r.InputPath, "-ss", formatFloat(r.StartSeconds)}
 		if r.EndSeconds != nil {
@@ -336,7 +340,7 @@ func doVideoTrimmerContext(ctx context.Context, op string, data []byte) (any, []
 		if codec == "copy" {
 			args = append(args, "-c", "copy")
 		} else {
-			args = append(args, "-c:v", codec, "-c:a", "aac")
+			args = append(args, "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", "aac")
 		}
 		args = append(args, outPath)
 		if _, err := runCommandContext(ctx, "ffmpeg", args...); err != nil {

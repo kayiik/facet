@@ -471,6 +471,38 @@ func TestReviewRoomPinsReachTheKernel(t *testing.T) {
 	}
 }
 
+// With no model configured, the kernel cannot have heard the pin: the pin
+// is still saved, but sent_to_kernel reports that it was not sent (F-C4-1).
+func TestReviewRoomPinWithoutModelReportsNotSent(t *testing.T) {
+	fx := startProjectsModel(t, fakeToolsList, "")
+	pinBody := `{"ref":"projects/demo/renders/final.mp4","x":0.1,"y":0.2,"w":0.3,"h":0.4,"timestamp_sec":1.5,"frame":45,"aspect":"16:9","note":"Fix the typo.","crop":"data:image/png;base64,` + pinPNG + `"}`
+	code, _, body := do(t, "POST", fx.base+"/api/projects/demo/pins", strings.NewReader(pinBody), authed())
+	if code != http.StatusCreated {
+		t.Fatalf("pin: %d %s, want 201", code, body)
+	}
+	var saved struct {
+		Pin struct {
+			ID string `json:"id"`
+		} `json:"pin"`
+		Sent bool `json:"sent_to_kernel"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatalf("pin response: %v\n%s", err, body)
+	}
+	if saved.Sent {
+		t.Errorf("sent_to_kernel = true with no model configured, want false")
+	}
+	if saved.Pin.ID == "" {
+		t.Fatalf("pin response = %+v", saved)
+	}
+	if _, err := os.Stat(filepath.Join(fx.demo, "review", "pins", saved.Pin.ID+".json")); err != nil {
+		t.Fatalf("pin record was not saved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fx.demo, "review", "pins", saved.Pin.ID+".png")); err != nil {
+		t.Fatalf("pin crop was not saved: %v", err)
+	}
+}
+
 func TestReviewRoomTakesAndWinnerPersist(t *testing.T) {
 	fx := startProjects(t, fakeToolsList)
 	writeFile(t, filepath.Join(fx.demo, "takes", "take-001.mp4"), "first take")

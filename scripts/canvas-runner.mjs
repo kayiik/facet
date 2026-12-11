@@ -818,7 +818,20 @@ async function captureFramesPass({
 // FFmpeg video encoding + optional audio muxing
 // ---------------------------------------------------------------------------
 
-function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath }) {
+// ffmpegAudioArgs builds the ffmpeg arguments that mux one audio track
+// under the rendered frames. A sliced render starts mid-track: -ss seeks
+// the audio to the slice's first frame before its -i, and -t caps it at
+// the slice's length, so the muxed audio starts with the sliced video.
+export function ffmpegAudioArgs({ audioPath, audioOffsetSec = 0, audioDurationSec = 0 }) {
+  if (!audioPath) return [];
+  const args = [];
+  if (audioOffsetSec > 0) args.push("-ss", String(audioOffsetSec));
+  args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest");
+  if (audioDurationSec > 0) args.push("-t", String(audioDurationSec));
+  return args;
+}
+
+function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath, audioOffsetSec = 0, audioDurationSec = 0 }) {
   fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
   const args = [
     "-y",
@@ -828,9 +841,7 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath }) {
     "-framerate", String(fps),
     "-i", "pipe:0",
   ];
-  if (audioPath) {
-    args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest");
-  }
+  args.push(...ffmpegAudioArgs({ audioPath, audioOffsetSec, audioDurationSec }));
   args.push(
     "-c:v", "libx264",
     "-pix_fmt", "yuv420p",
@@ -974,6 +985,10 @@ export async function runCanvasComposition(opts) {
             fps: meta.fps,
             outputPath: opts.outputPath,
             audioPath: opts.audioPath || "",
+            // The Go caller passes --audio-offset when it knows the fps;
+            // otherwise the slice's first frame over the recipe's fps.
+            audioOffsetSec: opts.audioOffsetSec || slice.fromFrame / meta.fps,
+            audioDurationSec: slice.count / meta.fps,
           });
         },
         onFrameBuffer: (buf) => enc.writeFrame(buf),
@@ -1017,6 +1032,7 @@ function parseArgs(argv) {
     entry: "recipe.mjs",
     outputPath: "",
     audioPath: "",
+    audioOffsetSec: 0,
     browserPath: "",
     ffmpegPath: "ffmpeg",
     determinismCheck: false,
@@ -1035,6 +1051,7 @@ function parseArgs(argv) {
       case "--entry": opts.entry = next(); break;
       case "--output": opts.outputPath = next(); break;
       case "--audio": opts.audioPath = next(); break;
+      case "--audio-offset": opts.audioOffsetSec = Number(next()); break;
       case "--browser": opts.browserPath = next(); break;
       case "--ffmpeg": opts.ffmpegPath = next(); break;
       case "--from-frame": opts.fromFrame = Number(next()); break;

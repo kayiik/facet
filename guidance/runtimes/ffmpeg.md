@@ -19,7 +19,7 @@ Not for motion graphics, charts or kinetic type. Stills with camera moves are no
 | `scene_detect` | the shots in long footage |
 | `silence_cutter` | `mode` `mark` maps speech and pauses, `remove` cuts the pauses, `speed_up` plays them fast |
 | `source_edit` | segments from one or more recordings into one file in one format: `segments`, a `target` (size, fps, `fit`: `contain` pads, `cover` crops, with `position` or `focal_point` keeping the subject), `replacement_audio` |
-| `video_trimmer` | one clip: `cut`, `speed`, `concat`; stream copy by default (fast, starts on a keyframe), `codec: "libx264"` for a frame-accurate cut |
+| `video_trimmer` | one clip: `cut`, `speed`, `concat`; `libx264` by default (frame-accurate, keeps the pixel format), `codec: "copy"` for a fast stream copy that starts on a keyframe |
 | `video_stitch` | joins finished clips: `validate`, `preview_stitch`, `stitch` with `transition` (`cut`, `crossfade`, `fade`) and `transition_duration`; `spatial` for side by side, stacked and picture in picture |
 | `color_grade` | one look over the assembled footage: a `profile` and an `intensity` (`guidance/craft/color-grading.md`) |
 | `audio_mix` | narration, music lowered under it (only in chosen `sections` if wanted), `sfx` cues with `at_seconds` and `gain_db`, a target duration, `loudness_target` |

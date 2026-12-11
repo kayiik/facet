@@ -421,6 +421,83 @@ func TestPlanAddsMissingNeedsInOrder(t *testing.T) {
 	}
 }
 
+// A system Node.js without npm beside it is Missing, so Plan installs
+// Facet's node instead of leaving a node the renderers cannot use
+// (F-C6-1): npm ci runs with the npm beside the node it runs with, and a
+// PATH-visible npm does not count.
+func TestNodeWithoutNpmBesideItIsMissing(t *testing.T) {
+	fakeRuntime(t)
+	bin := t.TempDir()
+	node := filepath.Join(bin, "node")
+	content := "#!/bin/sh\necho v22.11.0\n"
+	if runtime.GOOS == "windows" {
+		// Windows only executes node through PATHEXT (.exe/.cmd); a bare
+		// shell script is invisible to LookPath.
+		node += ".cmd"
+		content = "@echo v22.11.0\n"
+	}
+	if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	c, _ := Lookup("node")
+	if s := StatusOf(c); s.State != Missing {
+		t.Fatalf("node without npm beside it: %+v", s)
+	}
+	plan, err := Plan([]string{"remotion"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := false
+	for _, s := range plan {
+		if s.ID == "node" {
+			planned = true
+		}
+	}
+	if !planned {
+		t.Fatalf("plan for remotion does not include node: %v", plan)
+	}
+	// With npm beside the node, the system node counts again, and Plan
+	// leaves it alone.
+	npmDir := filepath.Join(bin, "node_modules", "npm", "bin")
+	if err := os.MkdirAll(npmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(npmDir, "npm-cli.js"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := StatusOf(c); s.State != System {
+		t.Fatalf("node with npm beside it: %+v", s)
+	}
+	plan, err = Plan([]string{"remotion"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range plan {
+		if s.ID == "node" {
+			t.Fatalf("plan for remotion still includes a usable system node: %v", plan)
+		}
+	}
+}
+
+// `facet verify` fails while a required component is missing, and names
+// what to install (F-C6-2).
+func TestVerifyFailsWhenRequiredComponentsAreMissing(t *testing.T) {
+	fakeRuntime(t)
+	var out bytes.Buffer
+	if code := Verify(&out); code == 0 {
+		t.Fatalf("verify passed with nothing installed:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "facet install") {
+		t.Fatalf("verify does not say how to install what is missing:\n%s", out.String())
+	}
+	for _, id := range []string{"ffmpeg", "node", "browser", "remotion", "hyperframes"} {
+		if !strings.Contains(out.String(), id) {
+			t.Errorf("verify does not report %s:\n%s", id, out.String())
+		}
+	}
+}
+
 func TestDependenciesNameTheirComponents(t *testing.T) {
 	for dep, want := range map[string]string{"ffprobe": "ffmpeg", "node": "node", "remotion-composer": "remotion", "hyperframes": "hyperframes", "piper": "piper", "OPENAI_API_KEY": "", "gflow": ""} {
 		if got := ForDependency(dep); got != want {

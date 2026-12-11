@@ -10,6 +10,7 @@ import {
   validateExplainer,
 } from "../dist/contract.js";
 import { THEMES } from "../dist/themes.js";
+import { kpiDisplayValue } from "../dist/components/charts/KPIGrid.js";
 
 const textCut = { id: "intro", type: "text_card", text: "Facet explains", in_seconds: 0, out_seconds: 2 };
 
@@ -44,6 +45,32 @@ test("every cut type has a valid example", () => {
     const shape = validateExplainer({ cuts: [{ id: type, type, in_seconds: 0, out_seconds: 2, ...fields }] });
     assert.equal(shape.durationInFrames, 60, type);
   }
+});
+
+test("kpi_grid accepts the L1 string values and renders them verbatim, never NaN", () => {
+  // The L1 film's metrics are strings, not numbers; the contract must not
+  // reject them, and the grid must print them as written.
+  validateExplainer({
+    cuts: [
+      {
+        id: "kpi",
+        type: "kpi_grid",
+        in_seconds: 0,
+        out_seconds: 2,
+        chartData: [
+          { label: "Views", value: "5,400" },
+          { label: "Frame rate", value: "30 fps" },
+          { label: "Status", value: "fixed" },
+        ],
+      },
+    ],
+  });
+  for (const value of ["5,400", "30 fps", "fixed"]) {
+    assert.equal(kpiDisplayValue(value, 1), value);
+    assert.ok(!kpiDisplayValue(value, 0.5).includes("NaN"), value);
+  }
+  assert.equal(kpiDisplayValue(5400, 1), "5.4K");
+  assert.ok(!kpiDisplayValue(5400, 0.5).includes("NaN"));
 });
 
 test("explicit profile gives an exact frame count", () => {

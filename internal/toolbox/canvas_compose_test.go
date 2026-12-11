@@ -88,6 +88,47 @@ func TestResolveCanvasSlice(t *testing.T) {
 	}
 }
 
+// A sliced render with audio seeks the audio to the slice's first frame
+// (C3-9): the mux used to start the full track under the sliced video.
+func TestCanvasRunnerAudioOffset(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	flags := func(r canvasComposeRequest, resolved *canvasRecipe) []string {
+		return canvasRunnerFlags(r, resolved, "render")
+	}
+	has := func(args []string, flag, want string) bool {
+		for i, a := range args {
+			if a == flag && i+1 < len(args) && args[i+1] == want {
+				return true
+			}
+		}
+		return false
+	}
+	anyFlag := func(args []string, flag string) bool {
+		for _, a := range args {
+			if a == flag {
+				return true
+			}
+		}
+		return false
+	}
+	sliced := canvasComposeRequest{AudioPath: "track.mp3", FPS: 30, FromFrame: intPtr(30), ToFrame: intPtr(59)}
+	if got := flags(sliced, &canvasRecipe{}); !has(got, "--audio-offset", "1") {
+		t.Fatalf("sliced render flags = %v, want --audio-offset 1", got)
+	}
+	// The request's fps wins; the recipe default fills in when it has none.
+	if got := flags(canvasComposeRequest{AudioPath: "track.mp3", FromFrame: intPtr(45)}, &canvasRecipe{defaultFPS: 30}); !has(got, "--audio-offset", "1.5") {
+		t.Fatalf("default-fps flags = %v, want --audio-offset 1.5", got)
+	}
+	// No slice, no offset: a render from frame 0, or with no audio, passes
+	// none.
+	if got := flags(canvasComposeRequest{AudioPath: "track.mp3", FPS: 30}, &canvasRecipe{}); anyFlag(got, "--audio-offset") {
+		t.Fatalf("full render flags = %v, want no --audio-offset", got)
+	}
+	if got := flags(canvasComposeRequest{FPS: 30, FromFrame: intPtr(30)}, &canvasRecipe{}); anyFlag(got, "--audio-offset") {
+		t.Fatalf("silent render flags = %v, want no --audio-offset", got)
+	}
+}
+
 func TestCanvasComposeMetaAndEffects(t *testing.T) {
 	meta := ToolMeta("canvas_compose")
 	if meta.Runtime != RuntimeLocal {

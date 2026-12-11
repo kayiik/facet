@@ -162,6 +162,14 @@ func StatusOf(c Component) Status {
 			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s is older than %d", version, nodeMinimumMajor)
 			break
 		}
+		// The renderers install their packages with the npm beside this
+		// node; a node without one cannot run them, so it is Missing and
+		// Plan installs Facet's node instead of leaving a system node
+		// that `facet install node` then calls already installed.
+		if _, ok := npmBeside(node); !ok {
+			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s has no npm beside it; install Facet's node component", version)
+			break
+		}
 		s.State = origin(c, node)
 	case "browser":
 		if browser := toolbox.PrivateBrowser(); browser != "" {

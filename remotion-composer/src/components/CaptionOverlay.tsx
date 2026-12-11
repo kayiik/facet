@@ -73,6 +73,13 @@ export const CAPTION_SAFE_BOTTOM = 0.75;
 export const CAPTION_MAX_WIDTH_PORTRAIT = 0.7;
 export const CAPTION_MAX_WIDTH_LANDSCAPE = 0.8;
 
+// Highest a top caption may sit, as a share of frame height, on a
+// vertical frame. The product's safe-zone check requires Y >= 0.14h on a
+// 9:16 frame, so a top pill at the old 0.05h edge failed it — the same
+// class of defect as #81, which moved bottom captions above the overlay
+// band. Landscape frames keep the old edge-anchored placement.
+export const CAPTION_SAFE_TOP = 0.14;
+
 // captionPillRect models the rendered pill for a page of `lines` lines: the
 // pill is fontSize * 1.4 per line plus 14px of padding top and bottom, and a
 // bottom page's lower edge sits at safeAreaBottom * height. Tests measure
@@ -92,7 +99,7 @@ export function captionPillRect(o: {
     o.safeAreaBottom ?? (portrait ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
   const pillHeight = Math.round(lines * fontSize * 1.4 + 28);
   let y: number;
-  if (position === "top") y = Math.round(height * CAPTION_EDGE);
+  if (position === "top") y = Math.round(height * (portrait ? CAPTION_SAFE_TOP : CAPTION_EDGE));
   else if (position === "center") y = Math.round((height - pillHeight) / 2);
   else y = Math.round(height * safeBottom) - pillHeight;
   return { y, height: pillHeight, bottom: y + pillHeight };
@@ -153,10 +160,11 @@ const PageRenderer: React.FC<{
     config: { damping: 18, stiffness: 120 },
   });
 
-  const edge = Math.round(height * CAPTION_EDGE);
+  const edge = Math.round(height * (height > width ? CAPTION_SAFE_TOP : CAPTION_EDGE));
   // A bottom pill ends at safeAreaBottom * height: on a vertical frame that
   // is 0.75h by default, clear of the social overlay band; on landscape it
-  // stays at the old 0.95h edge. Top and center are unchanged.
+  // stays at the old 0.95h edge. A top pill starts at 0.14h on a vertical
+  // frame, clear of the top overlay band; center is unchanged.
   const safeBottom =
     safeAreaBottom ?? (height > width ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
   const bottomEdge = Math.round(height * (1 - safeBottom));

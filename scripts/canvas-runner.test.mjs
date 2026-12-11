@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import {
   validateManifest,
   createSeededRng,
+  ffmpegAudioArgs,
   hashSeed,
   resolveSliceBounds,
   resolveEntryPath,
@@ -54,6 +55,20 @@ test("createSeededRng is deterministic and distinct across seeds", () => {
   for (const v of seq1) {
     assert.ok(v >= 0 && v < 1);
   }
+});
+
+test("audio args seek a sliced render into the track and cap it at the slice", () => {
+  // A slice starting at frame 30 of 30 fps starts 1s into the audio, and
+  // runs 2s: -ss goes before the audio -i, -t caps the segment (C3-9).
+  const args = ffmpegAudioArgs({ audioPath: "track.mp3", audioOffsetSec: 1, audioDurationSec: 2 });
+  assert.ok(args.indexOf("-ss") < args.indexOf("-i"), "-ss must precede the audio -i");
+  assert.deepEqual(args.slice(args.indexOf("-ss"), args.indexOf("-ss") + 2), ["-ss", "1"]);
+  assert.equal(args[args.indexOf("-t") + 1], "2");
+  // No slice, no seek: a render from frame 0 passes the whole track.
+  assert.deepEqual(ffmpegAudioArgs({ audioPath: "track.mp3" }), [
+    "-i", "track.mp3", "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest",
+  ]);
+  assert.deepEqual(ffmpegAudioArgs({}), []);
 });
 
 test("resolveSliceBounds defaults and validates bounds", () => {

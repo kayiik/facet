@@ -146,6 +146,12 @@ type fixture struct {
 const uploadLimit = 64
 
 func startProjects(t *testing.T, list string) *fixture {
+	return startProjectsModel(t, list, "app/test-model")
+}
+
+// startProjectsModel is startProjects with the named model configured; ""
+// is an app with no model, where the kernel cannot have heard a pin.
+func startProjectsModel(t *testing.T, list, model string) *fixture {
 	t.Helper()
 	data := t.TempDir()
 	workspace := filepath.Join(data, "compa", "workspace")
@@ -169,7 +175,7 @@ func startProjects(t *testing.T, list string) *fixture {
 	journeys.Toolkit = tk
 	t.Cleanup(func() { journeys.Toolkit = previous })
 
-	s := New(&fakeHost{k: &fakeKernel{}}, tk, testToken)
+	s := New(&fakeHost{k: &fakeKernel{}, model: model}, tk, testToken)
 	s.Projects = Projects{
 		Options: journeys.Options{
 			Workspace:       workspace,

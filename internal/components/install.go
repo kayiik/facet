@@ -381,6 +381,25 @@ func Remove(ids []string, opts Options) error {
 	return nil
 }
 
+// npmBeside finds npm's own script beside node: the npm-cli.js in
+// node_modules/npm/bin under node's folder, or under lib/ beside it (the
+// layout a system Node.js ships). A PATH-visible npm does not count: the
+// renderers run npm with this node, so npm must belong to it.
+func npmBeside(node string) (string, bool) {
+	for _, n := range []string{node, evalSymlinks(node)} {
+		dir := filepath.Dir(n)
+		for _, c := range []string{
+			filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
+			filepath.Join(filepath.Dir(dir), "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+		} {
+			if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+				return c, true
+			}
+		}
+	}
+	return "", false
+}
+
 // nodeAndNPM returns the node a component's packages install with, and npm's
 // own script beside it.
 func nodeAndNPM() (string, string, error) {
@@ -388,17 +407,8 @@ func nodeAndNPM() (string, string, error) {
 	if err != nil {
 		return "", "", errors.New("Node.js is missing; install the node component first")
 	}
-	var candidates []string
-	for _, n := range []string{node, evalSymlinks(node)} {
-		dir := filepath.Dir(n)
-		candidates = append(candidates,
-			filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
-			filepath.Join(filepath.Dir(dir), "lib", "node_modules", "npm", "bin", "npm-cli.js"))
-	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
-			return node, c, nil
-		}
+	if npm, ok := npmBeside(node); ok {
+		return node, npm, nil
 	}
 	return "", "", fmt.Errorf("npm is not beside %s; reinstall Node.js with npm, or install Facet's node component", node)
 }
