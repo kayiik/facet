@@ -429,7 +429,14 @@ func TestNodeWithoutNpmBesideItIsMissing(t *testing.T) {
 	fakeRuntime(t)
 	bin := t.TempDir()
 	node := filepath.Join(bin, "node")
-	if err := os.WriteFile(node, []byte("#!/bin/sh\necho v22.11.0\n"), 0o755); err != nil {
+	content := "#!/bin/sh\necho v22.11.0\n"
+	if runtime.GOOS == "windows" {
+		// Windows only executes node through PATHEXT (.exe/.cmd); a bare
+		// shell script is invisible to LookPath.
+		node += ".cmd"
+		content = "@echo v22.11.0\n"
+	}
+	if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
