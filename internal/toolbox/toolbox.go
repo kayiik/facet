@@ -946,7 +946,7 @@ var schemas = map[string]any{
 	}},
 	"video_trimmer": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
 		"operation": map[string]any{"enum": []string{"cut", "speed", "concat"}}, "input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"},
-		"start_seconds": map[string]any{"type": "number"}, "end_seconds": map[string]any{"type": "number"}, "speed_factor": map[string]any{"type": "number"}, "codec": map[string]any{"type": "string", "default": "copy"},
+		"start_seconds": map[string]any{"type": "number"}, "end_seconds": map[string]any{"type": "number"}, "speed_factor": map[string]any{"type": "number"}, "codec": map[string]any{"type": "string", "default": "libx264", "description": "Video encoder for a cut. Defaults to libx264 with yuv420p, so the cut is frame-accurate and keeps its pixel format. Pass \"copy\" for a fast stream copy, which starts on the nearest keyframe and can drop the video stream."},
 	}},
 	"video_stitch": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "clips"}, "properties": map[string]any{
 		"operation":           map[string]any{"type": "string", "enum": []string{"validate", "stitch", "preview_stitch", "spatial"}},

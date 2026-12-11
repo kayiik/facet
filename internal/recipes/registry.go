@@ -104,7 +104,9 @@ func (c *Client) FetchIndex(ctx context.Context) (*Index, error) {
 
 // SearchOptions narrow a search.
 type SearchOptions struct {
-	// Query matches id, title, summary and tags (case-insensitive substring).
+	// Query matches id, title, summary and tags (case-insensitive substring),
+	// and the pack's id, title and summary too: the pack id is what install
+	// takes, so searching for it must find its recipes.
 	Query string
 	// Contract, when set, keeps only recipes on that runtime.
 	Contract Contract
@@ -151,7 +153,13 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 				score = 4
 			case strings.Contains(strings.ToLower(r.Title), query):
 				score = 3
+			case strings.Contains(strings.ToLower(p.ID), query):
+				score = 3
+			case strings.Contains(strings.ToLower(p.Title), query):
+				score = 3
 			case strings.Contains(strings.ToLower(r.Summary), query):
+				score = 2
+			case strings.Contains(strings.ToLower(p.Summary), query):
 				score = 2
 			case containsFold(r.Tags, query):
 				score = 2

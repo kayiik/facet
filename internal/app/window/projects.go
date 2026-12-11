@@ -612,8 +612,8 @@ func (s *Server) readiness(w http.ResponseWriter, r *http.Request) error {
 // createPin saves a frame-pinned edit note and its annotated crop, then
 // posts the structured pin message straight into the active Compa kernel
 // turn, so the agent can act on the exact frame. The pin is saved even
-// when no kernel runs: the note is kept, and sent_to_kernel reports that
-// the agent did not hear it yet.
+// when no kernel runs or no model is configured: the note is kept, and
+// sent_to_kernel reports that the agent did not hear it yet.
 func (s *Server) createPin(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Ref          string  `json:"ref"`
@@ -661,13 +661,18 @@ func (s *Server) createPin(w http.ResponseWriter, r *http.Request) error {
 		view.URL = journeys.MediaURL(mediaRoute, ref)
 	}
 	sent := false
-	if k := s.host.Kernel(); k != nil {
-		message := journeys.PinMessage(pin)
-		if err := k.Send(r.Context(), session.Session, message); err == nil {
-			sent = true
-			// The engine does not echo the pin; the window keeps it, so a
-			// reloaded page shows the note went to the agent.
-			s.Publish(kernel.Event{Kind: EventUserMessage, At: time.Now(), Session: session.Session, Text: message})
+	// The kernel can run with no model configured, and then nothing can act
+	// on the pin: only claim it was sent when a model is configured and the
+	// send succeeds.
+	if s.host.Model() != "" {
+		if k := s.host.Kernel(); k != nil {
+			message := journeys.PinMessage(pin)
+			if err := k.Send(r.Context(), session.Session, message); err == nil {
+				sent = true
+				// The engine does not echo the pin; the window keeps it, so a
+				// reloaded page shows the note went to the agent.
+				s.Publish(kernel.Event{Kind: EventUserMessage, At: time.Now(), Session: session.Session, Text: message})
+			}
 		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"pin": view, "sent_to_kernel": sent})

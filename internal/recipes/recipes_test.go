@@ -254,6 +254,38 @@ func TestSearchFindsByTitleSummaryAndTag(t *testing.T) {
 	}
 }
 
+// A search matches the pack too: the pack id is what install takes, so
+// searching for it must find its recipes instead of saying none match
+// (F-D-2).
+func TestSearchFindsByPackName(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+
+	found, err := client.Search(ctx, SearchOptions{Query: "launch-kinetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "kinetic-title" {
+		t.Fatalf("search launch-kinetic = %v, want [kinetic-title]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Query: "launch reels"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "kinetic-title" {
+		t.Fatalf("search launch reels = %v, want [kinetic-title]", ids(found))
+	}
+
+	found, err = client.Search(ctx, SearchOptions{Query: "editorial-explainer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 {
+		t.Fatalf("search editorial-explainer = %v, want 2 recipes", ids(found))
+	}
+}
+
 func ids(found []Summary) []string {
 	var out []string
 	for _, r := range found {

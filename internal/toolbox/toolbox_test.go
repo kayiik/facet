@@ -467,6 +467,44 @@ func TestVideoTrimmerAndStitch(t *testing.T) {
 	}
 }
 
+// A default cut re-encodes: a stream copy of a long-GOP clip drops the
+// video stream outright (no keyframe inside the cut), so the result has no
+// pixel format at all (F-C2-1). An explicit codec: copy still stream-copies.
+func TestVideoTrimmerDefaultCutKeepsPixelFormat(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mp4")
+	// One keyframe at the start, then none for the whole clip: a copy cut
+	// inside it has no keyframe to start from.
+	ffmpeg(t, "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "250", "-c:a", "aac", "-shortest", src)
+
+	out := filepath.Join(dir, "cut.mp4")
+	req, _ := json.Marshal(map[string]any{
+		"operation": "cut", "input_path": src, "output_path": out,
+		"start_seconds": 1.0, "end_seconds": 2.0,
+	})
+	if _, _, err := doVideoTrimmer("run", req); err != nil {
+		t.Fatalf("video_trimmer cut failed: %v", err)
+	}
+	facts, _, err := probe(out, 30*time.Second)
+	if err != nil {
+		t.Fatalf("probe cut: %v", err)
+	}
+	videos, _ := facts["video_streams"].([]map[string]any)
+	if len(videos) != 1 {
+		t.Fatalf("cut has %d video streams, want 1: %#v", len(videos), facts["video_streams"])
+	}
+	if got := videos[0]["pixel_format"]; got != "yuv420p" {
+		t.Errorf("cut pixel_format = %v, want yuv420p", got)
+	}
+	if got := videos[0]["codec"]; got != "h264" {
+		t.Errorf("cut codec = %v, want h264", got)
+	}
+}
+
 func TestSilenceCutter(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
