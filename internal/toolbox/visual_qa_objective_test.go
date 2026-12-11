@@ -32,6 +32,9 @@ func TestObjectiveReviewPairedControls(t *testing.T) {
 	const music = "aevalsrc=0.25*sin(2*PI*440*t)*gte(t\\,1):s=48000:d=4"
 	good := makeClip("good", motion, music)
 	blank := makeClip("blank", motion, music, "-vf", "drawbox=c=black:t=fill:enable='eq(n,0)'")
+	// Flash + poster card: frame 0 is a white flash with a dark card,
+	// >95% uniform yet plainly carrying content (#92).
+	flashCard := makeClip("flash-card", motion, music, "-vf", "drawbox=c=white:t=fill:enable='eq(n,0)',drawbox=x=52:y=108:w=40:h=40:c=black:t=fill:enable='eq(n,0)'")
 	frozen := makeClip("frozen", motion, music, "-vf", "trim=duration=0.8,tpad=stop_mode=clone:stop_duration=3.2")
 	silent := makeClip("silent", motion, "anullsrc=r=48000:cl=mono:d=4")
 	loud := makeClip("loud", motion, "aevalsrc=sin(2*PI*440*t):s=48000:d=4")
@@ -55,6 +58,7 @@ func TestObjectiveReviewPairedControls(t *testing.T) {
 		{name: "social overlays", input: good, failedGate: "safe_zones_9x16", change: func(r *objectiveReview) { r.Text[0].Y = 230 }},
 		{name: "layout overlap", input: good, failedGate: "layout_hygiene", change: func(r *objectiveReview) { r.Text = append(r.Text, block) }},
 		{name: "blank poster", input: blank, failedGate: "dead_air_and_poster", change: func(r *objectiveReview) { r.DeliveredFile = blank }},
+		{name: "flash plus poster card", input: flashCard, change: func(r *objectiveReview) { r.DeliveredFile = flashCard }, note: "carries contrasting content", noteGate: "dead_air_and_poster"},
 		{name: "frozen tail", input: frozen, failedGate: "dead_air_and_poster", change: func(r *objectiveReview) { r.DeliveredFile = frozen }},
 		// The same planted freeze passes inside a declared static section
 		// (C3-4), and the declaration is echoed on the gate.
@@ -199,5 +203,48 @@ func TestReadingTimeMessagesNameTheDefect(t *testing.T) {
 	got = reading(early, 4)
 	if got["status"] != "fail" || !strings.Contains(got["message"].(string), "before the video starts") {
 		t.Errorf("early block: %v", got)
+	}
+}
+
+// #92: uniformity alone is flash-blind. A frame that is >95% one color
+// but carries a contrasting card is a poster; a blank frame, and one with
+// only a sub-threshold speck, are not. The gate fails exactly when the
+// uniform share exceeds 95% AND contrasting content is below the content
+// gate's presence threshold.
+func TestAnalyzeFrame0SeparatesFlashCardFromBlank(t *testing.T) {
+	frame := func(contrastingPixels int) []byte {
+		const pixels = 100 * 100
+		f := make([]byte, pixels*3)
+		for i := range f {
+			f[i] = 255 // white flash background
+		}
+		for p := 0; p < contrastingPixels; p++ {
+			f[p*3], f[p*3+1], f[p*3+2] = 0, 0, 0 // dark card
+		}
+		return f
+	}
+	for _, tc := range []struct {
+		name              string
+		contrastingPixels int
+		wantBlank         bool
+	}{
+		{"blank frame 0", 0, true},
+		{"sub-threshold speck (0.05%)", 5, true},
+		{"flash plus card (3.7%, the anime-ui-punch shape)", 370, false},
+		{"card at 4.3%", 430, false},
+	} {
+		uniform, contrasting := analyzeFrame0(frame(tc.contrastingPixels))
+		blank := uniform > .95 && contrasting < blankPixelRatio
+		if blank != tc.wantBlank {
+			t.Errorf("%s: uniform=%.3f contrasting=%.4f blank=%v, want %v", tc.name, uniform, contrasting, blank, tc.wantBlank)
+		}
+	}
+	// A busy frame is neither uniform nor blank.
+	busy := make([]byte, 100*100*3)
+	for i := range busy {
+		busy[i] = byte(i * 37 % 256)
+	}
+	if uniform, _ := analyzeFrame0(busy); uniform > .95 {
+		t.Errorf("busy frame uniform=%.3f, want <= .95", uniform)
 	}
 }

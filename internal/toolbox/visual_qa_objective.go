@@ -129,19 +129,58 @@ var (
 	truePeakRE       = regexp.MustCompile(`(?m)^\s*Peak:\s*(-?\d+(?:\.\d+)?)\s+dBFS\s*$`)
 )
 
+// analyzeFrame0 measures a decoded RGB24 frame 0: the share of pixels in
+// the dominant quantized color, and the share contrasting sharply with
+// that color (any channel more than brightnessGap away from its center).
+// The first share alone is flash-blind; the second is what separates a
+// poster card on a flat background from a blank frame.
+func analyzeFrame0(frame []byte) (uniform, contrasting float64) {
+	pixels := len(frame) / 3
+	if pixels == 0 {
+		return 1, 0
+	}
+	colors := map[uint16]int{}
+	dominant := uint16(0)
+	for i := 0; i+2 < len(frame); i += 3 {
+		color := uint16(frame[i]>>4)<<8 | uint16(frame[i+1]>>4)<<4 | uint16(frame[i+2]>>4)
+		colors[color]++
+		if colors[color] > colors[dominant] {
+			dominant = color
+		}
+	}
+	center := [3]int{int(dominant>>8&0xf)<<4 | 8, int(dominant>>4&0xf)<<4 | 8, int(dominant&0xf)<<4 | 8}
+	standout := 0
+	for i := 0; i+2 < len(frame); i += 3 {
+		for c := 0; c < 3; c++ {
+			if d := int(frame[i+c]) - center[c]; d > brightnessGap || d < -brightnessGap {
+				standout++
+				break
+			}
+		}
+	}
+	return float64(colors[dominant]) / float64(pixels), float64(standout) / float64(pixels)
+}
+
 func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input string, duration float64, staticSections []staticSection) (problem, note string) {
 	frame, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg", "-v", "error", "-threads", "1", "-i", input, "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-")
 	if err != nil || len(frame) < 3 {
 		return "unable to decode frame 0", ""
 	}
-	colors := map[uint16]int{}
-	pixels := len(frame) / 3
-	for i := 0; i+2 < len(frame); i += 3 {
-		color := uint16(frame[i]>>4)<<8 | uint16(frame[i+1]>>4)<<4 | uint16(frame[i+2]>>4)
-		colors[color]++
-		if float64(colors[color]) > .95*float64(pixels) {
-			return "frame 0 is more than 95% uniform", ""
+	uniform, contrasting := analyzeFrame0(frame)
+	if uniform > .95 {
+		// Uniformity alone cannot tell a blank frame from a flash or
+		// poster card on a flat background: anime-ui-punch's frame 0 is
+		// 96.3% uniform with its SHIPPED card plainly visible, and the
+		// old gate failed it. What makes a poster blank is the absence
+		// of contrasting content, so a mostly-uniform frame passes when
+		// enough pixels stand out from the dominant color (the same
+		// presence test the content gate uses), and the shares are
+		// echoed on the gate either way. A genuinely blank frame 0 —
+		// and one with only a sub-threshold speck — still fails.
+		if contrasting < blankPixelRatio {
+			return fmt.Sprintf("frame 0 is %.1f%% uniform with contrasting content on only %.2f%% of pixels; the poster frame is blank", uniform*100, contrasting*100), ""
 		}
+		note = fmt.Sprintf("frame 0 is %.1f%% uniform but carries contrasting content on %.1f%% of pixels", uniform*100, contrasting*100)
 	}
 	log, err := runCommandDirContext(ctx, timeout, "", "ffmpeg", "-hide_banner", "-nostats", "-i", input, "-map", "0:v:0", "-vf", "freezedetect=n=-60dB:d=2.5", "-an", "-f", "null", "-")
 	if err != nil {
@@ -166,7 +205,10 @@ func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input str
 		for _, s := range staticSections {
 			spans = append(spans, fmt.Sprintf("%g–%gs", s.Start, s.End))
 		}
-		note = "declared static sections: " + strings.Join(spans, ", ")
+		if note != "" {
+			note += "; "
+		}
+		note += "declared static sections: " + strings.Join(spans, ", ")
 	}
 	starts := freezeStartRE.FindAllStringSubmatch(report, -1)
 	durations := freezeDurationRE.FindAllStringSubmatch(report, -1)
