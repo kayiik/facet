@@ -12,6 +12,9 @@ import {
   hashSeed,
   resolveSliceBounds,
   resolveEntryPath,
+  posterFade,
+  titleBaselineY,
+  isBlankPoster,
   runCanvasComposition,
 } from "./canvas-runner.mjs";
 
@@ -280,4 +283,21 @@ test("top-level browser globals work without Node import and top-level violation
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("poster rule: frame 0 settled, title baseline clears overlay band (#89)", () => {
+  // fadeIn(t, 0.8) was 0 at t=0 and blanked frame 0 (C3-8).
+  assert.equal(posterFade(0, 0.8), 1);
+  assert.equal(posterFade(0), 1);
+  assert.equal(posterFade(0.4, 0.8), 0.5);
+  assert.equal(posterFade(2, 0.8), 1);
+  // Title baselines sit at or below 0.14h (C3-7), portrait and landscape.
+  assert.equal(titleBaselineY(1920), 269);
+  assert.ok(titleBaselineY(1080) >= 0.14 * 1080);
+  assert.ok(titleBaselineY(720) >= 0.14 * 720);
+  // Blank-poster detection matches the dead-air reading.
+  assert.equal(isBlankPoster({ uniformFraction: 1 }), true);
+  assert.equal(isBlankPoster({ uniformFraction: 0.995 }), true);
+  assert.equal(isBlankPoster({ uniformFraction: 0.9 }), false);
+  assert.equal(isBlankPoster(null), false);
 });

@@ -497,7 +497,16 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			return nil, nil, failure("output_validation_failed", "canvas_compose runner returned invalid JSON", map[string]any{"output": bounded(string(stdout))})
 		}
 		if len(propWarnings) > 0 {
-			parsed["warnings"] = propWarnings
+			merged := append([]string{}, propWarnings...)
+			if runnerWarnings, ok := parsed["warnings"].([]any); ok {
+				for _, w := range runnerWarnings {
+					if text, ok := w.(string); ok {
+						merged = append(merged, text)
+					}
+				}
+			}
+			parsed["warnings"] = merged
+			propWarnings = merged
 		}
 		parsed["operation"] = operation
 		parsed["contract"] = string(recipes.ContractCanvasFrame)

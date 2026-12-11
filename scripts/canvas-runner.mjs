@@ -14,6 +14,12 @@
  * across the duration, and footer is an opt-in label. They arrive in
  * opts.props / frameOpts.props alongside recipe-specific props.
  *
+ * Poster rule (facet#89): frame 0 is the poster — settled, never a
+ * fade-from-blank. Use frameOpts.posterFade(t, seconds) for entrances
+ * (1 at t=0) and keep title baselines at or below
+ * frameOpts.titleBaselineY(height) = 0.14h, clear of the top overlay
+ * band. Validate reports a poster_check and warns on a blank frame 0.
+ *
  * Works offline on Node 18+ using only Node built-in modules, Chromium CDP, and
  * FFmpeg. Never allows external network requests or Math.random().
  */
@@ -115,6 +121,34 @@ export function resolveSliceBounds(totalFrames, fromFrame, toFrame) {
     throw new Error(`from_frame (${start}) cannot exceed to_frame (${end})`);
   }
   return { fromFrame: start, toFrame: end, count: end - start + 1 };
+}
+
+/**
+ * Entrance fade that honours the poster rule: fully settled at t=0
+ * (frame 0 is never blank), then the same ramp a plain fadeIn would
+ * give. Recipes that faded in from alpha 0 produced a blank poster
+ * frame (facet#89, C3-8).
+ */
+export function posterFade(t, fadeSeconds = 0.8) {
+  if (!(t > 0)) return 1;
+  if (!(fadeSeconds > 0)) return 1;
+  return Math.min(1, t / fadeSeconds);
+}
+
+/**
+ * Smallest title baseline (px from the top) that clears the top
+ * overlay band: 0.14 of the frame height (facet#89, C3-7).
+ */
+export function titleBaselineY(height) {
+  return Math.ceil(height * 0.14);
+}
+
+/**
+ * A poster frame is blank when one colour covers (nearly) all of it —
+ * the dead-air gate's reading of a fade-from-blank frame 0.
+ */
+export function isBlankPoster(stats) {
+  return Boolean(stats) && stats.uniformFraction >= 0.99;
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +478,8 @@ function buildHarnessHTML(entryRelUrl) {
         rng: initRng,
         canvas,
         document,
+        posterFade,
+        titleBaselineY,
       });
     }
     return window.__facetState.meta;
@@ -465,8 +501,39 @@ function buildHarnessHTML(entryRelUrl) {
       cues: st.cues,
       rng,
       canvas: st.canvas,
+      posterFade,
+      titleBaselineY,
     });
     return { frame, t };
+  };
+
+  ${posterFade.toString()}
+  ${titleBaselineY.toString()}
+
+  // Sampled pixel stats for the poster check: how much of the frame is
+  // its single most common colour. Strided so validate stays cheap.
+  window.__facetFrameStats = function() {
+    try {
+      const st = window.__facetState;
+      const { width, height } = st.meta;
+      const data = st.ctx.getImageData(0, 0, width, height).data;
+      const counts = new Map();
+      let total = 0;
+      const stride = Math.max(1, Math.floor(Math.min(width, height) / 90));
+      for (let y = 0; y < height; y += stride) {
+        for (let x = 0; x < width; x += stride) {
+          const i = (y * width + x) * 4;
+          const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+          counts.set(key, (counts.get(key) || 0) + 1);
+          total++;
+        }
+      }
+      let top = 0;
+      for (const n of counts.values()) if (n > top) top = n;
+      return { uniformFraction: total ? top / total : 1, distinctColors: counts.size, samples: total };
+    } catch {
+      return null;
+    }
   };
 
   window.__facetReady = true;
@@ -781,6 +848,7 @@ async function captureFramesPass({
     }
 
     const hashes = [];
+    let posterStats = null;
     for (const frame of targetFrames) {
       await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
@@ -800,6 +868,9 @@ async function captureFramesPass({
       const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
       const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
       hashes.push({ frame, sha256, md5 });
+      if (frame === 0) {
+        posterStats = await evalChecked(cdp, "window.__facetFrameStats()");
+      }
       if (onFrameBuffer) {
         await onFrameBuffer(pngBuf, frame);
       }
@@ -814,7 +885,7 @@ async function captureFramesPass({
       throw new Error(`Recipe runtime error: ${consoleErrors[0]}`);
     }
 
-    return { meta: validated, hashes };
+    return { meta: validated, hashes, posterStats };
   } finally {
     cdp?.close();
     chrome.cleanup();
@@ -914,6 +985,22 @@ export async function runCanvasComposition(opts) {
     let determinismResult = null;
     let effectiveMeta = null;
     let slice = null;
+    let posterCheck = null;
+    const collectPoster = (stats) => {
+      if (!stats) return;
+      const blank = isBlankPoster(stats);
+      posterCheck = {
+        frame: 0,
+        uniform_fraction: stats.uniformFraction,
+        distinct_colors: stats.distinctColors,
+        settled: !blank,
+        rule: "frame 0 is the poster: settled, never fade-from-blank; title baselines >= 0.14h",
+      };
+    };
+    const posterWarnings = () =>
+      posterCheck && !posterCheck.settled
+        ? [`frame 0 is blank (${(posterCheck.uniform_fraction * 100).toFixed(1)}% one colour): the poster frame must be settled — use posterFade(t) for entrances instead of fading in from alpha 0`]
+        : [];
 
     if (opts.determinismCheck || opts.validateOnly) {
       let checkFrames = null;
@@ -955,9 +1042,10 @@ export async function runCanvasComposition(opts) {
           );
         }
       }
+      collectPoster(pass1.posterStats);
       determinismResult = { passed: true, frames: comparisons };
       if (opts.validateOnly) {
-        return {
+        const result = {
           ok: true,
           operation: "validate",
           width: effectiveMeta.width,
@@ -969,6 +1057,10 @@ export async function runCanvasComposition(opts) {
           to_frame: slice.toFrame,
           determinism_check: determinismResult,
         };
+        if (posterCheck) result.poster_check = posterCheck;
+        const warnings = posterWarnings();
+        if (warnings.length) result.warnings = warnings;
+        return result;
       }
     }
 
@@ -1023,6 +1115,10 @@ export async function runCanvasComposition(opts) {
     if (determinismResult) {
       result.determinism_check = determinismResult;
     }
+    collectPoster(pass.posterStats);
+    if (posterCheck) result.poster_check = posterCheck;
+    const warnings = posterWarnings();
+    if (warnings.length) result.warnings = warnings;
     return result;
   } finally {
     await new Promise((r) => server.close(r));
