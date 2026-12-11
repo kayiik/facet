@@ -126,12 +126,14 @@ type canvasComposeRequest struct {
 // contract; a directory without one is a legacy canvas-frame recipe whose
 // entry is recipe.mjs.
 type canvasRecipe struct {
-	dir        string
-	id         string
-	contract   recipes.Contract
-	entryRel   string // entry relative to dir, slash-separated
-	entryAbs   string
-	defaultFPS int
+	dir         string
+	id          string
+	contract    recipes.Contract
+	entryRel    string // entry relative to dir, slash-separated
+	entryAbs    string
+	defaultFPS  int
+	shapes      []string
+	propsSchema map[string]any
 }
 
 // resolveCanvasRecipe reads recipe.json in recipeDir when present and
@@ -158,6 +160,8 @@ func resolveCanvasRecipe(recipeDir, explicitEntry string) (*canvasRecipe, error)
 			resolved.id = manifest.ID
 		}
 		resolved.defaultFPS = manifest.DefaultFPS
+		resolved.shapes = manifest.Shapes
+		resolved.propsSchema = manifest.PropsSchema
 		switch contract := manifest.Contract; contract {
 		case "", recipes.ContractRemotion, recipes.ContractHyperFrames, recipes.ContractCanvasFrame:
 			if contract != "" {
@@ -218,9 +222,8 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 		}
 	}
 	if r.Duration > 0 {
-		if _, ok := props["durationSeconds"]; !ok {
-			props["durationSeconds"] = r.Duration
-		}
+		props["durationSeconds"] = r.Duration
+		props["duration"] = r.Duration
 	}
 	bespoke := map[string]any{"entry": resolved.entryAbs, "composition_id": resolved.id}
 	if len(props) > 0 {
@@ -296,6 +299,16 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 		}
 		if err := copyFile(gsapSrc, filepath.Join(vendorDir, "gsap.min.js")); err != nil {
 			return nil, nil, failure("command_failed", "cannot stage gsap.min.js: "+err.Error(), nil)
+		}
+	}
+	// Stage the prop contract into the composition: props used to be
+	// silently dropped for hyperframes recipes (facet#100).
+	if len(entryData) > 0 {
+		injected := injectHyperframesProps(string(entryData), r.Props, r.Duration, r.Width, r.Height)
+		if injected != string(entryData) {
+			if err := os.WriteFile(filepath.Join(staged, filepath.FromSlash(resolved.entryRel)), []byte(injected), 0o644); err != nil {
+				return nil, nil, failure("command_failed", "cannot stage hyperframes props: "+err.Error(), nil)
+			}
 		}
 	}
 	fps := r.FPS
@@ -405,23 +418,33 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		if err != nil {
 			return nil, nil, err
 		}
+		// Standard duration/content prop contract + props_schema
+		// validation, before any renderer starts (facet#100).
+		propWarnings, err := normalizeCanvasProps(&r, resolved)
+		if err != nil {
+			return nil, nil, err
+		}
 		switch resolved.contract {
 		case recipes.ContractRemotion:
 			if operation == "validate" {
 				return map[string]any{
 					"operation": "validate", "contract": string(recipes.ContractRemotion),
 					"recipe": resolved.id, "entry": resolved.entryRel, "composition_id": resolved.id,
-				}, nil, nil
+					"duration": r.Duration,
+				}, propWarnings, nil
 			}
-			return renderCanvasRemotion(ctx, r, resolved, tmo)
+			result, warnings, err := renderCanvasRemotion(ctx, r, resolved, tmo)
+			return result, append(propWarnings, warnings...), err
 		case recipes.ContractHyperFrames:
 			if operation == "validate" {
 				return map[string]any{
 					"operation": "validate", "contract": string(recipes.ContractHyperFrames),
 					"recipe": resolved.id, "entry": resolved.entryRel,
-				}, nil, nil
+					"duration": r.Duration,
+				}, propWarnings, nil
 			}
-			return renderCanvasHyperframes(ctx, r, resolved, tmo)
+			result, warnings, err := renderCanvasHyperframes(ctx, r, resolved, tmo)
+			return result, append(propWarnings, warnings...), err
 		}
 
 		runnerPath, cleanup, err := materializeCanvasRunner()
@@ -473,6 +496,18 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		if err := json.Unmarshal(stdout, &parsed); err != nil {
 			return nil, nil, failure("output_validation_failed", "canvas_compose runner returned invalid JSON", map[string]any{"output": bounded(string(stdout))})
 		}
+		if len(propWarnings) > 0 {
+			merged := append([]string{}, propWarnings...)
+			if runnerWarnings, ok := parsed["warnings"].([]any); ok {
+				for _, w := range runnerWarnings {
+					if text, ok := w.(string); ok {
+						merged = append(merged, text)
+					}
+				}
+			}
+			parsed["warnings"] = merged
+			propWarnings = merged
+		}
 		parsed["operation"] = operation
 		parsed["contract"] = string(recipes.ContractCanvasFrame)
 		parsed["recipe"] = resolved.id
@@ -484,7 +519,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			}
 			parsed["output"] = outPath
 		}
-		return parsed, nil, nil
+		return parsed, propWarnings, nil
 
 	default:
 		return nil, nil, failure("invalid_request", "unknown operation: "+operation, nil)

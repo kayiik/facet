@@ -8,6 +8,25 @@
  *   export async function init(ctx, opts) { ... }        // optional
  *   export function renderFrame(ctx, frameOpts) { ... }  // required
  *
+ * Standard long-form props (facet#100): duration (alias durationSeconds)
+ * stretches the animation — progress is t/duration, never a loop —
+ * title/subtitle carry content text, beats are content lines sequenced
+ * across the duration, and footer is an opt-in label. They arrive in
+ * opts.props / frameOpts.props alongside recipe-specific props.
+ *
+ * Poster rule (facet#89): frame 0 is the poster — settled, never a
+ * fade-from-blank. Use frameOpts.posterFade(t, seconds) for entrances
+ * (1 at t=0) and keep title baselines at or below
+ * frameOpts.titleBaselineY(height) = 0.14h, clear of the top overlay
+ * band. Validate reports a poster_check and warns on a blank frame 0.
+ *
+ * Stock video (facet#90): use frameOpts.drawVideo(ctx, video, t, ...)
+ * — it seeks and awaits the `seeked` event (timeout fallback) before
+ * drawing, so stock renders are frame-deterministic. Setting
+ * currentTime and drawing immediately captures whatever frame the
+ * decoder happened to hold. Validate's determinism check samples
+ * frame 0 plus the 25% and 75% frames.
+ *
  * Works offline on Node 18+ using only Node built-in modules, Chromium CDP, and
  * FFmpeg. Never allows external network requests or Math.random().
  */
@@ -109,6 +128,99 @@ export function resolveSliceBounds(totalFrames, fromFrame, toFrame) {
     throw new Error(`from_frame (${start}) cannot exceed to_frame (${end})`);
   }
   return { fromFrame: start, toFrame: end, count: end - start + 1 };
+}
+
+/**
+ * Entrance fade that honours the poster rule: fully settled at t=0
+ * (frame 0 is never blank), then the same ramp a plain fadeIn would
+ * give. Recipes that faded in from alpha 0 produced a blank poster
+ * frame (facet#89, C3-8).
+ */
+export function posterFade(t, fadeSeconds = 0.8) {
+  if (!(t > 0)) return 1;
+  if (!(fadeSeconds > 0)) return 1;
+  return Math.min(1, t / fadeSeconds);
+}
+
+/**
+ * Smallest title baseline (px from the top) that clears the top
+ * overlay band: 0.14 of the frame height (facet#89, C3-7).
+ */
+export function titleBaselineY(height) {
+  return Math.ceil(height * 0.14);
+}
+
+/**
+ * A poster frame is blank when one colour covers (nearly) all of it —
+ * the dead-air gate's reading of a fade-from-blank frame 0.
+ */
+export function isBlankPoster(stats) {
+  return Boolean(stats) && stats.uniformFraction >= 0.99;
+}
+
+/**
+ * Frames the determinism check samples: the slice start (poster) plus
+ * 25% and 75% through the slice, so a stock-video seek that lands on
+ * the wrong frame mid-clip is caught, not just frame 0 (facet#90).
+ */
+export function determinismSampleFrames(fromFrame, toFrame) {
+  const span = toFrame - fromFrame;
+  return Array.from(new Set([
+    fromFrame,
+    fromFrame + Math.round(span * 0.25),
+    fromFrame + Math.round(span * 0.75),
+  ]));
+}
+
+/**
+ * Seek a <video> to `time` and draw it only once the decoder reports
+ * the seek landed (`seeked`), with a timeout fallback so a wedged
+ * decoder degrades to drawing the held frame instead of hanging the
+ * render. The stopped-clock preload freezes window.setTimeout, so the
+ * fallback timer must be the real one stashed before freezing —
+ * a recipe-side setTimeout fallback would never fire (facet#90).
+ * Extra args pass through to ctx.drawImage after the video.
+ * Resolves { seeked, timedOut }.
+ */
+export async function drawVideoFrame(ctx, video, time, ...drawArgs) {
+  const realSetTimeout = globalThis.__facetRealSetTimeout || setTimeout;
+  const realClearTimeout = globalThis.__facetRealClearTimeout || clearTimeout;
+  let seeked = false;
+  let timedOut = false;
+  const needsSeek =
+    typeof video.currentTime !== "number" ||
+    Math.abs(video.currentTime - time) > 1e-4 ||
+    (typeof video.readyState === "number" && video.readyState < 2);
+  if (needsSeek) {
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        seeked = ok;
+        timedOut = !ok;
+        realClearTimeout(timer);
+        if (typeof video.removeEventListener === "function") {
+          video.removeEventListener("seeked", onSeeked);
+        }
+        resolve();
+      };
+      const onSeeked = () => finish(true);
+      const timer = realSetTimeout(() => finish(false), 2000);
+      if (typeof video.addEventListener === "function") {
+        video.addEventListener("seeked", onSeeked);
+      }
+      try {
+        video.currentTime = time;
+      } catch {
+        finish(false);
+      }
+    });
+  } else {
+    seeked = true;
+  }
+  ctx.drawImage(video, ...drawArgs);
+  return { seeked, timedOut };
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +453,10 @@ const MIME = {
   ".woff2": "font/woff2",
   ".woff": "font/woff",
   ".ttf": "font/ttf",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
 };
 
 function buildHarnessHTML(entryRelUrl) {
@@ -400,7 +516,8 @@ function buildHarnessHTML(entryRelUrl) {
     const width = Number(config.width || meta.width);
     const height = Number(config.height || meta.height);
     const fps = Number(config.fps || meta.fps);
-    const duration = Number(config.duration || meta.duration);
+    const propDuration = Number((config.props || {}).duration || (config.props || {}).durationSeconds || 0);
+    const duration = Number(config.duration || propDuration || meta.duration);
     const totalFrames = Math.max(1, Math.round(duration * fps));
     const seed = config.seed !== undefined && config.seed !== null ? config.seed : (meta.seed ?? 0);
 
@@ -437,6 +554,9 @@ function buildHarnessHTML(entryRelUrl) {
         rng: initRng,
         canvas,
         document,
+        posterFade,
+        titleBaselineY,
+        drawVideo,
       });
     }
     return window.__facetState.meta;
@@ -458,8 +578,42 @@ function buildHarnessHTML(entryRelUrl) {
       cues: st.cues,
       rng,
       canvas: st.canvas,
+      posterFade,
+      titleBaselineY,
+      drawVideo,
     });
     return { frame, t };
+  };
+
+  ${posterFade.toString()}
+  ${titleBaselineY.toString()}
+  ${drawVideoFrame.toString()}
+  const drawVideo = drawVideoFrame;
+
+  // Sampled pixel stats for the poster check: how much of the frame is
+  // its single most common colour. Strided so validate stays cheap.
+  window.__facetFrameStats = function() {
+    try {
+      const st = window.__facetState;
+      const { width, height } = st.meta;
+      const data = st.ctx.getImageData(0, 0, width, height).data;
+      const counts = new Map();
+      let total = 0;
+      const stride = Math.max(1, Math.floor(Math.min(width, height) / 90));
+      for (let y = 0; y < height; y += stride) {
+        for (let x = 0; x < width; x += stride) {
+          const i = (y * width + x) * 4;
+          const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+          counts.set(key, (counts.get(key) || 0) + 1);
+          total++;
+        }
+      }
+      let top = 0;
+      for (const n of counts.values()) if (n > top) top = n;
+      return { uniformFraction: total ? top / total : 1, distinctColors: counts.size, samples: total };
+    } catch {
+      return null;
+    }
   };
 
   window.__facetReady = true;
@@ -496,6 +650,11 @@ function buildStoppedClockPreload() {
         });
       } catch {}
     }
+
+    // Stash the real timers first: drawVideo's seeked timeout fallback
+    // needs a timer that actually fires (facet#90).
+    window.__facetRealSetTimeout = window.setTimeout.bind(window);
+    window.__facetRealClearTimeout = window.clearTimeout.bind(window);
 
     // Freeze wall-clock timers so animations only advance when stepped.
     window.requestAnimationFrame = () => 0;
@@ -774,6 +933,7 @@ async function captureFramesPass({
     }
 
     const hashes = [];
+    let posterStats = null;
     for (const frame of targetFrames) {
       await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
@@ -793,6 +953,9 @@ async function captureFramesPass({
       const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
       const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
       hashes.push({ frame, sha256, md5 });
+      if (frame === 0) {
+        posterStats = await evalChecked(cdp, "window.__facetFrameStats()");
+      }
       if (onFrameBuffer) {
         await onFrameBuffer(pngBuf, frame);
       }
@@ -807,7 +970,7 @@ async function captureFramesPass({
       throw new Error(`Recipe runtime error: ${consoleErrors[0]}`);
     }
 
-    return { meta: validated, hashes };
+    return { meta: validated, hashes, posterStats };
   } finally {
     cdp?.close();
     chrome.cleanup();
@@ -907,6 +1070,22 @@ export async function runCanvasComposition(opts) {
     let determinismResult = null;
     let effectiveMeta = null;
     let slice = null;
+    let posterCheck = null;
+    const collectPoster = (stats) => {
+      if (!stats) return;
+      const blank = isBlankPoster(stats);
+      posterCheck = {
+        frame: 0,
+        uniform_fraction: stats.uniformFraction,
+        distinct_colors: stats.distinctColors,
+        settled: !blank,
+        rule: "frame 0 is the poster: settled, never fade-from-blank; title baselines >= 0.14h",
+      };
+    };
+    const posterWarnings = () =>
+      posterCheck && !posterCheck.settled
+        ? [`frame 0 is blank (${(posterCheck.uniform_fraction * 100).toFixed(1)}% one colour): the poster frame must be settled — use posterFade(t) for entrances instead of fading in from alpha 0`]
+        : [];
 
     if (opts.determinismCheck || opts.validateOnly) {
       let checkFrames = null;
@@ -917,9 +1096,7 @@ export async function runCanvasComposition(opts) {
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
-          checkFrames = Array.from(
-            new Set([slice.fromFrame, Math.floor((slice.fromFrame + slice.toFrame) / 2)])
-          );
+          checkFrames = determinismSampleFrames(slice.fromFrame, slice.toFrame);
           return checkFrames;
         },
       });
@@ -948,9 +1125,10 @@ export async function runCanvasComposition(opts) {
           );
         }
       }
+      collectPoster(pass1.posterStats);
       determinismResult = { passed: true, frames: comparisons };
       if (opts.validateOnly) {
-        return {
+        const result = {
           ok: true,
           operation: "validate",
           width: effectiveMeta.width,
@@ -962,6 +1140,10 @@ export async function runCanvasComposition(opts) {
           to_frame: slice.toFrame,
           determinism_check: determinismResult,
         };
+        if (posterCheck) result.poster_check = posterCheck;
+        const warnings = posterWarnings();
+        if (warnings.length) result.warnings = warnings;
+        return result;
       }
     }
 
@@ -1016,6 +1198,10 @@ export async function runCanvasComposition(opts) {
     if (determinismResult) {
       result.determinism_check = determinismResult;
     }
+    collectPoster(pass.posterStats);
+    if (posterCheck) result.poster_check = posterCheck;
+    const warnings = posterWarnings();
+    if (warnings.length) result.warnings = warnings;
     return result;
   } finally {
     await new Promise((r) => server.close(r));
