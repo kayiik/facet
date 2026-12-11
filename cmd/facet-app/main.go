@@ -3,6 +3,8 @@
 // Facet Toolkit wired in. It needs no terminal: the person double-clicks it.
 //
 //	facet-app [--no-browser] [--data DIR]   run the App
+//	facet-app models [--endpoint URL] [--test MODEL]
+//	                                        detect free models (llmgw-extension/gateway)
 //	facet-app hook                          the hook process the kernel starts
 //	facet-app version
 //
@@ -30,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kayiik/facet/internal/app/freemodels"
 	"github.com/kayiik/facet/internal/app/journeys"
 	"github.com/kayiik/facet/internal/app/kernel"
 	"github.com/kayiik/facet/internal/app/kernel/compa"
@@ -61,6 +64,8 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "models":
+			os.Exit(freemodels.CLI(os.Args[2:], os.Stdout, os.Stderr))
 		case "version", "--version":
 			fmt.Println("facet-app", Version)
 			return
@@ -141,7 +146,10 @@ func defaultDataDir() (string, error) {
 	return "", errors.New("cannot find a folder for the App's data; set FACET_APP_HOME")
 }
 
-func part(env, relative string) (string, error) {
+// part finds one of the App's parts: the env override when set, else the
+// installed layout beside this executable. remedy names the exact fix when
+// the part is missing, so a source build is never told to "reinstall".
+func part(env, relative, remedy string) (string, error) {
 	path := os.Getenv(env)
 	if path == "" {
 		exe, err := os.Executable()
@@ -156,10 +164,16 @@ func part(env, relative string) (string, error) {
 		path = filepath.Join(filepath.Dir(exe), relative)
 	}
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("the App is missing %s (%s); reinstall it", filepath.Base(path), path)
+		return "", fmt.Errorf("the App is missing %s (%s): %s", filepath.Base(path), path, remedy)
 	}
 	return filepath.Abs(path)
 }
+
+const kernelRemedy = "in a source checkout run `python3 scripts/fetch-compa-kernel.py --out build/dev` " +
+	"(or scripts/dev.sh, which also builds the App), set FACET_APP_KERNEL to a compa-kernel, " +
+	"or install a Facet release, which ships the kernel"
+const facetRemedy = "build it beside facet-app (`go build -o build/dev/bin/facet ./cmd/facet`, " +
+	"or scripts/dev.sh), set FACET_APP_FACET to a facet command, or install a Facet release"
 
 // app hosts the window and owns the kernel.
 type app struct {
@@ -223,11 +237,11 @@ func (a *app) SetModel(ctx context.Context, m window.Model) error {
 }
 
 func run(noBrowser bool, data string) error {
-	kernelPath, err := part("FACET_APP_KERNEL", filepath.Join("..", "kernel", exeName("compa-kernel")))
+	kernelPath, err := part("FACET_APP_KERNEL", filepath.Join("..", "kernel", exeName("compa-kernel")), kernelRemedy)
 	if err != nil {
 		return err
 	}
-	facetPath, err := part("FACET_APP_FACET", exeName("facet"))
+	facetPath, err := part("FACET_APP_FACET", exeName("facet"), facetRemedy)
 	if err != nil {
 		return err
 	}

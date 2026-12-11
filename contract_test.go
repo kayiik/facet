@@ -230,8 +230,10 @@ func linkedPackages(t *testing.T, command string) []goPackage {
 }
 
 // The Toolkit never calls a reasoning model: it calls media-generation
-// providers only when such a tool runs. No Go source in the binary's tree may
-// name a model-inference endpoint.
+// providers only when such a tool runs. No Go source in the Toolkit's tree
+// may name a model-inference endpoint. The App tree (internal/app,
+// cmd/facet-app) is exempt: the App is the model-facing surface — its kernel
+// runs the agent, and its free-model setup (#101) test-calls free models.
 func TestToolkitCallsNoReasoningModel(t *testing.T) {
 	forbidden := []string{
 		"/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
@@ -239,6 +241,10 @@ func TestToolkitCallsNoReasoningModel(t *testing.T) {
 	}
 	for _, dir := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
+			slash := filepath.ToSlash(name)
+			if entry != nil && entry.IsDir() && (slash == "internal/app" || slash == "cmd/facet-app") {
+				return filepath.SkipDir
+			}
 			if err != nil || entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				return err
 			}

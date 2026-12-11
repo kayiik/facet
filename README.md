@@ -106,6 +106,23 @@ copilot plugin marketplace add kayiik/facet && copilot plugin install facet@face
 
 Use the plugin or `facet wire` for a CLI, not both.
 
+Free models behind a local llm-gateway extension or gateway can be
+detected without spending anything, in the App's model setup screen or:
+
+```sh
+facet-app models --endpoint http://127.0.0.1:18888            # list, free first
+facet-app models --endpoint http://127.0.0.1:18888 --test mimo-v2.6-flash-free
+```
+
+Only models the catalog marks free can be test-called; a rate limit comes
+back as `rate_limited` with the upstream detail (a listed free model can
+still be limit-blocked). Direct extension callers: the catalog is
+`GET /extension/v1/opencode_zen_anonymous/models` and inference is
+`POST /extension/v1/opencode_zen_anonymous/invoke` with `X-Model` and
+`X-Surface: chat_completions` headers and an OpenAI chat body. To run the
+App's agent on a free model, point its endpoint at your gateway's
+OpenAI-compatible address; the extension surface is detection/test only.
+
 People and scripts can run the same tools directly:
 
 ```sh
@@ -125,10 +142,17 @@ node --test "bin/*.test.js" "scripts/*.test.mjs"
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` into
-`build/dev`, laid out like an installed runtime: the composer is linked to
-this checkout and HyperFrames is installed with `facet install`. They wire the
-build into Claude Code and OpenCode unless you pass `-NoWire` (`NO_WIRE=1`).
+`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` and
+`facet-app` into `build/dev`, laid out like an installed runtime
+(`bin/facet`, `bin/facet-app`, `kernel/compa-kernel`): the composer is
+linked to this checkout and HyperFrames is installed with `facet install`.
+This repo does not build Compa, so the dev scripts fetch the pinned
+`compa-kernel` the release ships (SHA-256 verified, see
+`scripts/fetch-compa-kernel.py`; run it alone with
+`python3 scripts/fetch-compa-kernel.py --out build/dev`, or set
+`FACET_APP_KERNEL` to your own). Then `build/dev/bin/facet-app --no-browser`
+starts the App. They wire the build into Claude Code and OpenCode unless
+you pass `-NoWire` (`NO_WIRE=1`).
 
 The App is `cmd/facet-app`, with its packages in `internal/app`: `kernel`
 (the agent engine, implemented with Compa's web channel and a stdio hook),

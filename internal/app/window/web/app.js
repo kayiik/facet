@@ -329,6 +329,57 @@ $("setup-form").addEventListener("submit", async (e) => {
     e.submitter.disabled = false;
   }
 });
+$("free-detect").addEventListener("click", async () => {
+  const endpoint = $("free-endpoint").value.trim();
+  $("free-error").textContent = "";
+  $("free-result").textContent = "";
+  $("free-list").replaceChildren();
+  try {
+    const data = await api("/api/free-models", { endpoint });
+    const cat = data.catalog;
+    $("free-result").textContent =
+      cat.free_count + " free of " + cat.models.length + " models at " + cat.endpoint +
+      " (" + cat.kind + "). A listed free model can still be rate-limited; test before relying on it.";
+    for (const m of cat.models) {
+      const li = document.createElement("li");
+      li.textContent = m.id + (m.free ? " — free" : " — not free");
+      if (m.free) {
+        const test = document.createElement("button");
+        test.type = "button";
+        test.textContent = "Test";
+        test.addEventListener("click", async () => {
+          $("free-result").textContent = "Testing " + m.id + "…";
+          try {
+            const r = (await api("/api/free-models/test", { endpoint, model: m.id })).test;
+            $("free-result").textContent = r.ok
+              ? m.id + " answered: " + (r.reply || "ok")
+              : m.id + ": " + r.kind.replaceAll("_", " ") + " — " + r.detail;
+          } catch (err) { $("free-result").textContent = err.message; }
+        });
+        li.append(" ", test);
+        if (cat.kind === "openai-compatible") {
+          const use = document.createElement("button");
+          use.type = "button";
+          use.textContent = "Use";
+          use.addEventListener("click", () => {
+            const form = $("setup-form");
+            form.elements.endpoint.value = cat.endpoint;
+            form.elements.model.value = m.id;
+          });
+          li.append(" ", use);
+        }
+      }
+      $("free-list").append(li);
+    }
+    if (cat.kind === "llmgw-extension") {
+      $("free-result").textContent +=
+        " The extension catalog is detection/test only; to run the agent on a free model, point the endpoint above at your gateway's OpenAI-compatible address.";
+    }
+  } catch (err) {
+    $("free-error").textContent = err.message;
+  }
+});
+
 $("change-model").addEventListener("click", () => {
   location.hash = "#/";
   $("setup").hidden = false;
