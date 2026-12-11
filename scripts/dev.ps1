@@ -3,6 +3,8 @@
 # Builds the facet in this checkout and lays it out like an installed runtime:
 #
 #   build/dev/bin/facet.exe
+#   build/dev/bin/facet-app.exe
+#   build/dev/kernel/compa-kernel.exe          (pinned Compa release, fetched+verified)
 #   build/dev/dependencies/remotion-composer   (a junction to this checkout's composer)
 #   build/dev/dependencies/hyperframes         (the pinned HyperFrames, from facet install)
 #
@@ -19,7 +21,8 @@ param(
     [string]$Wire = "claude,opencode",
     [switch]$NoWire,
     [switch]$SkipComposer,
-    [switch]$SkipHyperFrames
+    [switch]$SkipHyperFrames,
+    [switch]$SkipKernel
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -35,7 +38,14 @@ Push-Location $repo
 try {
     go build -trimpath -o $exe ./cmd/facet
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+    go build -trimpath -o (Join-Path $bin "facet-app.exe") ./cmd/facet-app
+    if ($LASTEXITCODE -ne 0) { throw "go build facet-app failed" }
 } finally { Pop-Location }
+if (-not $SkipKernel) {
+    # The repo does not build Compa; fetch the pinned kernel the release ships.
+    python (Join-Path $repo "scripts/fetch-compa-kernel.py") --out $dev
+    if ($LASTEXITCODE -ne 0) { throw "fetch-compa-kernel failed" }
+}
 
 $composer = Join-Path $repo "remotion-composer"
 if (-not $SkipComposer) {
@@ -76,3 +86,4 @@ if (-not $NoWire) {
 
 & $exe version
 Write-Host "facet: ready. Start a new CLI session so it loads the skill, agents and MCP server."
+Write-Host "facet: App: $bin/facet-app.exe --no-browser"

@@ -125,10 +125,17 @@ node --test "bin/*.test.js" "scripts/*.test.mjs"
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` into
-`build/dev`, laid out like an installed runtime: the composer is linked to
-this checkout and HyperFrames is installed with `facet install`. They wire the
-build into Claude Code and OpenCode unless you pass `-NoWire` (`NO_WIRE=1`).
+`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` and
+`facet-app` into `build/dev`, laid out like an installed runtime
+(`bin/facet`, `bin/facet-app`, `kernel/compa-kernel`): the composer is
+linked to this checkout and HyperFrames is installed with `facet install`.
+This repo does not build Compa, so the dev scripts fetch the pinned
+`compa-kernel` the release ships (SHA-256 verified, see
+`scripts/fetch-compa-kernel.py`; run it alone with
+`python3 scripts/fetch-compa-kernel.py --out build/dev`, or set
+`FACET_APP_KERNEL` to your own). Then `build/dev/bin/facet-app --no-browser`
+starts the App. They wire the build into Claude Code and OpenCode unless
+you pass `-NoWire` (`NO_WIRE=1`).
 
 The App is `cmd/facet-app`, with its packages in `internal/app`: `kernel`
 (the agent engine, implemented with Compa's web channel and a stdio hook),
