@@ -69,6 +69,10 @@ test("audio args seek a sliced render into the track and cap it at the slice", (
   assert.ok(args.indexOf("-ss") < args.indexOf("-i"), "-ss must precede the audio -i");
   assert.deepEqual(args.slice(args.indexOf("-ss"), args.indexOf("-ss") + 2), ["-ss", "1"]);
   assert.equal(args[args.indexOf("-t") + 1], "2");
+  // A track shorter than the slice is padded, never -shortest: ffmpeg
+  // must not exit while frames are still being written (EPIPE).
+  assert.equal(args[args.indexOf("-af") + 1], "apad");
+  assert.ok(!args.includes("-shortest"));
   // No slice, no seek: a render from frame 0 passes the whole track.
   assert.deepEqual(ffmpegAudioArgs({ audioPath: "track.mp3" }), [
     "-i", "track.mp3", "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest",
