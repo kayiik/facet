@@ -8,6 +8,12 @@
  *   export async function init(ctx, opts) { ... }        // optional
  *   export function renderFrame(ctx, frameOpts) { ... }  // required
  *
+ * Standard long-form props (facet#100): duration (alias durationSeconds)
+ * stretches the animation — progress is t/duration, never a loop —
+ * title/subtitle carry content text, beats are content lines sequenced
+ * across the duration, and footer is an opt-in label. They arrive in
+ * opts.props / frameOpts.props alongside recipe-specific props.
+ *
  * Works offline on Node 18+ using only Node built-in modules, Chromium CDP, and
  * FFmpeg. Never allows external network requests or Math.random().
  */
@@ -400,7 +406,8 @@ function buildHarnessHTML(entryRelUrl) {
     const width = Number(config.width || meta.width);
     const height = Number(config.height || meta.height);
     const fps = Number(config.fps || meta.fps);
-    const duration = Number(config.duration || meta.duration);
+    const propDuration = Number((config.props || {}).duration || (config.props || {}).durationSeconds || 0);
+    const duration = Number(config.duration || propDuration || meta.duration);
     const totalFrames = Math.max(1, Math.round(duration * fps));
     const seed = config.seed !== undefined && config.seed !== null ? config.seed : (meta.seed ?? 0);
 
