@@ -14,12 +14,20 @@ import (
 // objectiveReview opts into delivery checks. Text geometry is supplied in
 // output pixels, and times are seconds on the reviewed video timeline.
 type objectiveReview struct {
-	Pace           float64         `json:"pace"`
-	Text           []reviewText    `json:"text_blocks"`
-	SafeZones      string          `json:"safe_zones_9x16"`
-	AudioCues      []float64       `json:"audio_cues"`
-	DeliveredFile  string          `json:"delivered_file"`
-	StaticSections []staticSection `json:"static_sections,omitempty"`
+	Pace      float64      `json:"pace"`
+	Text      []reviewText `json:"text_blocks"`
+	SafeZones string       `json:"safe_zones_9x16"`
+	AudioCues []float64    `json:"audio_cues"`
+	// AudioCueToleranceMS widens the audio_cues attack tolerance from its
+	// 20 ms default. Soft TTS onsets over a music bed have no sharp rising
+	// step, so the default gate fails even correctly placed cues; a caller
+	// who knows their onsets are soft declares the tolerance they can
+	// defend, and the declaration is echoed on the gate (like
+	// static_sections) so the wider net is never silent. Zero means the
+	// 20 ms default, unchanged.
+	AudioCueToleranceMS float64         `json:"audio_cue_tolerance_ms,omitempty"`
+	DeliveredFile       string          `json:"delivered_file"`
+	StaticSections      []staticSection `json:"static_sections,omitempty"`
 }
 
 // staticSection is a span of the video the caller declares intentionally
@@ -60,7 +68,19 @@ func objectiveTextGates(req objectiveReview, width, height int, duration float64
 		required := math.Max(.7, .3*float64(len(strings.Fields(block.Text)))*pace)
 		visible := block.End - math.Max(block.Start, block.RevealEnd)
 		if block.Start < 0 || block.End > duration || visible+1e-9 < required {
-			reading = fmt.Sprintf("%s is readable for %.3fs, needs %.3fs within the video", label, visible, required)
+			// State start, end, and the actual defect plainly. The old
+			// message ("readable for 11.150s, needs 0.700s within the
+			// video") reported a block that merely ended 0.02s past the
+			// video's end as though it were unreadable, sending callers
+			// to fix the wrong thing.
+			switch {
+			case block.Start < 0:
+				reading = fmt.Sprintf("%s starts at %.3fs, before the video starts; it runs %.3f–%.3fs and needs %.3fs readable", label, block.Start, block.Start, block.End, required)
+			case block.End > duration:
+				reading = fmt.Sprintf("%s runs %.3f–%.3fs but the video ends at %.3fs, so it ends %.3fs past the end; it needs %.3fs readable within the video", label, block.Start, block.End, duration, block.End-duration, required)
+			default:
+				reading = fmt.Sprintf("%s is readable for %.3fs (%.3f–%.3fs, fully revealed at %.3fs), needs %.3fs", label, visible, block.Start, block.End, math.Max(block.Start, block.RevealEnd), required)
+			}
 		}
 		if portrait && (block.Y < .14*h || block.Y+block.Height > .75*h || block.X+block.Width > .86*w) {
 			safeZones = label + " intersects a social overlay"
@@ -174,7 +194,25 @@ func checkPosterAndFreezes(ctx context.Context, timeout time.Duration, input str
 	return "", note
 }
 
-func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cues []float64) string {
+// defaultAudioCueTolerance is the attack tolerance when the caller declares
+// none: 20 ms, as it has always been. A declared tolerance replaces it for
+// that review only and is echoed on the gate.
+const defaultAudioCueTolerance = 0.020
+
+// maxAudioCueTolerance bounds a declared tolerance: past a second the cue
+// is not being verified against an attack in any meaningful sense.
+const maxAudioCueTolerance = 1.0
+
+func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cues []float64, toleranceMS float64) (string, string) {
+	tolerance := defaultAudioCueTolerance
+	note := ""
+	if toleranceMS != 0 {
+		if toleranceMS < 0 || toleranceMS/1000 > maxAudioCueTolerance || math.IsNaN(toleranceMS) {
+			return fmt.Sprintf("audio_cue_tolerance_ms %g is outside 0–%g", toleranceMS, maxAudioCueTolerance*1000), ""
+		}
+		tolerance = toleranceMS / 1000
+		note = fmt.Sprintf("declared audio cue tolerance: %g ms (default %g ms)", toleranceMS, defaultAudioCueTolerance*1000)
+	}
 	durations, _, err := runCommandDirOutput(ctx, timeout, "", "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", input)
 	var report struct {
 		Streams []struct {
@@ -183,7 +221,7 @@ func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cu
 		} `json:"streams"`
 	}
 	if err != nil || json.Unmarshal(durations, &report) != nil {
-		return "unable to measure stream durations"
+		return "unable to measure stream durations", note
 	}
 	var video, audio float64
 	var foundVideo, foundAudio bool
@@ -196,29 +234,33 @@ func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cu
 		}
 	}
 	if video <= 0 || audio <= 0 || math.Abs(video-audio) > .150+1e-9 {
-		return "audio and video durations are missing or differ by more than 150 ms"
+		return "audio and video durations are missing or differ by more than 150 ms", note
 	}
 	log, err := runCommandDirContext(ctx, timeout, "", "ffmpeg", "-hide_banner", "-nostats", "-i", input, "-map", "0:a:0", "-af", "ebur128=peak=true", "-vn", "-f", "null", "-")
 	if err != nil {
-		return "unable to measure audio true peak"
+		return "unable to measure audio true peak", note
 	}
 	peak := truePeakRE.FindStringSubmatch(string(log))
 	if len(peak) == 0 || parseFloat(peak[1]) <= -70 {
-		return "audio is silent or below -70 dBTP"
+		return "audio is silent or below -70 dBTP", note
 	}
 	if parseFloat(peak[1]) > -1 {
-		return "audio true peak exceeds -1 dBTP"
+		return "audio true peak exceeds -1 dBTP", note
 	}
 	for _, cue := range cues {
 		if cue < 0 || cue >= video {
-			return "audio cue lies outside the video"
+			return "audio cue lies outside the video", note
 		}
-		start := math.Max(0, cue-.100)
+		// The decode window must cover the whole tolerance, or a declared
+		// wider tolerance would search a window too narrow to contain the
+		// attack it is meant to accept.
+		half := tolerance + .050
+		start := math.Max(0, cue-half)
 		// Keep the decoded timeline aligned with video time, including any
 		// initial offset in the first audio stream.
-		pcm, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg", "-v", "error", "-i", input, "-ss", formatFloat(start), "-t", "0.2", "-map", "0:a:0", "-af", "aresample=8000:first_pts=0", "-ac", "1", "-f", "s16le", "-")
+		pcm, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg", "-v", "error", "-i", input, "-ss", formatFloat(start), "-t", formatFloat(2*half), "-map", "0:a:0", "-af", "aresample=8000:first_pts=0", "-ac", "1", "-f", "s16le", "-")
 		if err != nil || len(pcm) < 64 {
-			return "unable to decode the audio cue window"
+			return "unable to decode the audio cue window", note
 		}
 		// Correlate the amplitude envelope with a rising step, comparing
 		// equal 2 ms windows on either side of each possible attack.
@@ -237,11 +279,11 @@ func checkAudioSync(ctx context.Context, timeout time.Duration, input string, cu
 				best, attack = score, i
 			}
 		}
-		if best < 10 || math.Abs(start+float64(attack)/8000-cue) > .020 {
-			return fmt.Sprintf("no matching decoded audio attack within 20 ms of cue %.3fs", cue)
+		if best < 10 || math.Abs(start+float64(attack)/8000-cue) > tolerance {
+			return fmt.Sprintf("no matching decoded audio attack within %g ms of cue %.3fs (nearest rising step at %.3fs; soft onsets over a music bed may need a declared audio_cue_tolerance_ms)", tolerance*1000, cue, start+float64(attack)/8000), note
 		}
 	}
-	return ""
+	return "", note
 }
 
 func objectiveGates(ctx context.Context, timeout time.Duration, input string, facts map[string]any, req objectiveReview) []map[string]any {
@@ -257,7 +299,7 @@ func objectiveGates(ctx context.Context, timeout time.Duration, input string, fa
 	duration := facts["format"].(map[string]any)["duration"].(float64)
 	gates := objectiveTextGates(req, width, height, duration)
 	poster, posterNote := checkPosterAndFreezes(ctx, timeout, input, duration, req.StaticSections)
-	audio := checkAudioSync(ctx, timeout, input, req.AudioCues)
+	audio, audioNote := checkAudioSync(ctx, timeout, input, req.AudioCues, req.AudioCueToleranceMS)
 	chain := "delivered_file is required"
 	if req.DeliveredFile != "" {
 		delivered, _, err := probeWithContext(ctx, req.DeliveredFile, timeout)
@@ -276,10 +318,21 @@ func objectiveGates(ctx context.Context, timeout time.Duration, input string, fa
 		// freeze says so in the open.
 		deadAir["note"] = posterNote
 	}
-	return append(gates, deadAir,
-		gate("audio_loudness_and_sync", audio == "", audio), gate("byte_chain", chain == "", chain))
+	audioGate := gate("audio_loudness_and_sync", audio == "", audio)
+	if audioNote != "" {
+		// A declared tolerance is echoed on the gate, so widening the net
+		// is never silent.
+		audioGate["note"] = audioNote
+	}
+	return append(gates, deadAir, audioGate, gate("byte_chain", chain == "", chain))
 }
 
+// objectiveReviewStatus is the headline a caller reads first, so it must not
+// claim more than the gates verified. A gate marked "assumed" compared the
+// file against itself and verified nothing; when every measured gate passes
+// but some gates were assumed, the headline is "pass_with_assumptions", not
+// "pass" — a bare review with 4 of 6 gates assumed used to headline as a
+// plain pass. Precedence: fail > warn > pass_with_assumptions > pass.
 func objectiveReviewStatus(gates []map[string]any, warnings []string) string {
 	status := "pass"
 	if len(warnings) > 0 {
@@ -291,6 +344,10 @@ func objectiveReviewStatus(gates []map[string]any, warnings []string) string {
 			return "fail"
 		case "warn":
 			status = "warn"
+		case "assumed":
+			if status == "pass" {
+				status = "pass_with_assumptions"
+			}
 		}
 	}
 	return status
@@ -298,10 +355,11 @@ func objectiveReviewStatus(gates []map[string]any, warnings []string) string {
 
 func objectiveReviewSchema() map[string]any {
 	return describedSchema(objectSchema([]string{"delivered_file", "text_blocks"}, map[string]any{
-		"delivered_file":  describedSchema(stringSchema(), "Delivered MP4 to compare by SHA-256."),
-		"pace":            describedSchema(numberSchema(), "Positive reading-time multiplier. Defaults to 1."),
-		"safe_zones_9x16": describedSchema(enumSchema("warn", "fail"), "Severity for vertical social overlay collisions. Defaults to fail."),
-		"audio_cues":      describedSchema(numberArraySchema(), "Expected decoded audio attacks, in seconds on the video timeline."),
+		"delivered_file":         describedSchema(stringSchema(), "Delivered MP4 to compare by SHA-256."),
+		"pace":                   describedSchema(numberSchema(), "Positive reading-time multiplier. Defaults to 1."),
+		"safe_zones_9x16":        describedSchema(enumSchema("warn", "fail"), "Severity for vertical social overlay collisions. Defaults to fail."),
+		"audio_cues":             describedSchema(numberArraySchema(), "Expected decoded audio attacks, in seconds on the video timeline. An attack is the strongest rising step of the amplitude envelope (2 ms windows) near the cue; supply measured first-word onsets, not line starts."),
+		"audio_cue_tolerance_ms": describedSchema(numberSchema(), "Attack tolerance for audio_cues in milliseconds. Defaults to 20. Soft TTS onsets over a music bed have no sharp rising step and fail the default even when correctly placed; declare the wider tolerance you can defend (max 1000) and it is echoed on the gate."),
 		"static_sections": describedSchema(objectArraySchema([]string{"start_sec", "end_sec"}, map[string]any{
 			"start_sec": numberSchema(),
 			"end_sec":   numberSchema(),
