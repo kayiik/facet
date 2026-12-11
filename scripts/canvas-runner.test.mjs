@@ -15,6 +15,8 @@ import {
   posterFade,
   titleBaselineY,
   isBlankPoster,
+  determinismSampleFrames,
+  drawVideoFrame,
   runCanvasComposition,
 } from "./canvas-runner.mjs";
 
@@ -300,4 +302,51 @@ test("poster rule: frame 0 settled, title baseline clears overlay band (#89)", (
   assert.equal(isBlankPoster({ uniformFraction: 0.995 }), true);
   assert.equal(isBlankPoster({ uniformFraction: 0.9 }), false);
   assert.equal(isBlankPoster(null), false);
+});
+
+test("determinism check samples poster + 25% + 75% frames (#90)", () => {
+  assert.deepEqual(determinismSampleFrames(0, 119), [0, 30, 89]);
+  assert.deepEqual(determinismSampleFrames(30, 89), [30, 45, 74]);
+  assert.deepEqual(determinismSampleFrames(0, 0), [0]);
+  assert.deepEqual(determinismSampleFrames(0, 3), [0, 1, 2]);
+});
+
+test("drawVideo awaits seeked before drawing; timeout fallback draws held frame (#90)", async () => {
+  const drawn = [];
+  const ctx = { drawImage: (...a) => drawn.push(a) };
+  // Fake decoder: seek lands asynchronously, like a real <video>.
+  const listeners = {};
+  const video = {
+    currentTime: 0,
+    readyState: 4,
+    addEventListener: (ev, fn) => { listeners[ev] = fn; },
+    removeEventListener: (ev) => { delete listeners[ev]; },
+  };
+  Object.defineProperty(video, "currentTime", {
+    get() { return this._t || 0; },
+    set(v) { this._t = v; setTimeout(() => listeners.seeked && listeners.seeked(), 5); },
+  });
+  const res = await drawVideoFrame(ctx, video, 1.25, 0, 0, 320, 180);
+  assert.deepEqual(res, { seeked: true, timedOut: false });
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(drawn[0].slice(1), [0, 0, 320, 180]);
+
+  // Already at the frame: no seek, draws immediately.
+  const res2 = await drawVideoFrame(ctx, video, 1.25, 0, 0);
+  assert.deepEqual(res2, { seeked: true, timedOut: false });
+
+  // Wedged decoder (seeked never fires): fallback still draws, and
+  // reports the timeout instead of hanging. Shrink the wait by
+  // stubbing the real-timer hook the harness provides.
+  const orig = globalThis.__facetRealSetTimeout;
+  globalThis.__facetRealSetTimeout = (fn) => setTimeout(fn, 10);
+  try {
+    const wedged = { currentTime: 0, readyState: 4, addEventListener() {}, removeEventListener() {} };
+    const res3 = await drawVideoFrame(ctx, wedged, 2, 0, 0);
+    assert.deepEqual(res3, { seeked: false, timedOut: true });
+  } finally {
+    if (orig === undefined) delete globalThis.__facetRealSetTimeout;
+    else globalThis.__facetRealSetTimeout = orig;
+  }
+  assert.equal(drawn.length, 3);
 });

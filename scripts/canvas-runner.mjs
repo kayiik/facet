@@ -20,6 +20,13 @@
  * frameOpts.titleBaselineY(height) = 0.14h, clear of the top overlay
  * band. Validate reports a poster_check and warns on a blank frame 0.
  *
+ * Stock video (facet#90): use frameOpts.drawVideo(ctx, video, t, ...)
+ * — it seeks and awaits the `seeked` event (timeout fallback) before
+ * drawing, so stock renders are frame-deterministic. Setting
+ * currentTime and drawing immediately captures whatever frame the
+ * decoder happened to hold. Validate's determinism check samples
+ * frame 0 plus the 25% and 75% frames.
+ *
  * Works offline on Node 18+ using only Node built-in modules, Chromium CDP, and
  * FFmpeg. Never allows external network requests or Math.random().
  */
@@ -149,6 +156,71 @@ export function titleBaselineY(height) {
  */
 export function isBlankPoster(stats) {
   return Boolean(stats) && stats.uniformFraction >= 0.99;
+}
+
+/**
+ * Frames the determinism check samples: the slice start (poster) plus
+ * 25% and 75% through the slice, so a stock-video seek that lands on
+ * the wrong frame mid-clip is caught, not just frame 0 (facet#90).
+ */
+export function determinismSampleFrames(fromFrame, toFrame) {
+  const span = toFrame - fromFrame;
+  return Array.from(new Set([
+    fromFrame,
+    fromFrame + Math.round(span * 0.25),
+    fromFrame + Math.round(span * 0.75),
+  ]));
+}
+
+/**
+ * Seek a <video> to `time` and draw it only once the decoder reports
+ * the seek landed (`seeked`), with a timeout fallback so a wedged
+ * decoder degrades to drawing the held frame instead of hanging the
+ * render. The stopped-clock preload freezes window.setTimeout, so the
+ * fallback timer must be the real one stashed before freezing —
+ * a recipe-side setTimeout fallback would never fire (facet#90).
+ * Extra args pass through to ctx.drawImage after the video.
+ * Resolves { seeked, timedOut }.
+ */
+export async function drawVideoFrame(ctx, video, time, ...drawArgs) {
+  const realSetTimeout = globalThis.__facetRealSetTimeout || setTimeout;
+  const realClearTimeout = globalThis.__facetRealClearTimeout || clearTimeout;
+  let seeked = false;
+  let timedOut = false;
+  const needsSeek =
+    typeof video.currentTime !== "number" ||
+    Math.abs(video.currentTime - time) > 1e-4 ||
+    (typeof video.readyState === "number" && video.readyState < 2);
+  if (needsSeek) {
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        seeked = ok;
+        timedOut = !ok;
+        realClearTimeout(timer);
+        if (typeof video.removeEventListener === "function") {
+          video.removeEventListener("seeked", onSeeked);
+        }
+        resolve();
+      };
+      const onSeeked = () => finish(true);
+      const timer = realSetTimeout(() => finish(false), 2000);
+      if (typeof video.addEventListener === "function") {
+        video.addEventListener("seeked", onSeeked);
+      }
+      try {
+        video.currentTime = time;
+      } catch {
+        finish(false);
+      }
+    });
+  } else {
+    seeked = true;
+  }
+  ctx.drawImage(video, ...drawArgs);
+  return { seeked, timedOut };
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +453,10 @@ const MIME = {
   ".woff2": "font/woff2",
   ".woff": "font/woff",
   ".ttf": "font/ttf",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
 };
 
 function buildHarnessHTML(entryRelUrl) {
@@ -480,6 +556,7 @@ function buildHarnessHTML(entryRelUrl) {
         document,
         posterFade,
         titleBaselineY,
+        drawVideo,
       });
     }
     return window.__facetState.meta;
@@ -503,12 +580,15 @@ function buildHarnessHTML(entryRelUrl) {
       canvas: st.canvas,
       posterFade,
       titleBaselineY,
+      drawVideo,
     });
     return { frame, t };
   };
 
   ${posterFade.toString()}
   ${titleBaselineY.toString()}
+  ${drawVideoFrame.toString()}
+  const drawVideo = drawVideoFrame;
 
   // Sampled pixel stats for the poster check: how much of the frame is
   // its single most common colour. Strided so validate stays cheap.
@@ -570,6 +650,11 @@ function buildStoppedClockPreload() {
         });
       } catch {}
     }
+
+    // Stash the real timers first: drawVideo's seeked timeout fallback
+    // needs a timer that actually fires (facet#90).
+    window.__facetRealSetTimeout = window.setTimeout.bind(window);
+    window.__facetRealClearTimeout = window.clearTimeout.bind(window);
 
     // Freeze wall-clock timers so animations only advance when stepped.
     window.requestAnimationFrame = () => 0;
@@ -1011,9 +1096,7 @@ export async function runCanvasComposition(opts) {
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
-          checkFrames = Array.from(
-            new Set([slice.fromFrame, Math.floor((slice.fromFrame + slice.toFrame) / 2)])
-          );
+          checkFrames = determinismSampleFrames(slice.fromFrame, slice.toFrame);
           return checkFrames;
         },
       });
