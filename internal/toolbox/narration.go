@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,6 +188,17 @@ func doNarrationContext(ctx context.Context, tool, op string, data []byte) (any,
 			return nil, warnings, failure("probe_failed", fmt.Sprintf("line %s could not be measured", l.ID), nil)
 		}
 		lineWords[i] = providerWords(last, l.Text, durations[i])
+		// Re-anchor the line's words to the measured first-word onset in
+		// the decoded clip: leading TTS near-silence otherwise leaves
+		// every caption cue derived from this record early (#93).
+		if onset, ok := measureFirstOnset(ctx, clips[i]); ok {
+			if anchored, shift, applied := reanchorWords(lineWords[i], onset, durations[i]); applied {
+				lineWords[i] = anchored
+				if shift >= 0.02 || shift <= -0.02 {
+					warnings = append(warnings, fmt.Sprintf("line %s word timings re-anchored %+d ms to the measured first-word onset", l.ID, int(math.Round(shift*1000))))
+				}
+			}
+		}
 		textLength += len(l.Text)
 	}
 	if err := joinNarration(ctx, clips, p.pauses, p.output); err != nil {

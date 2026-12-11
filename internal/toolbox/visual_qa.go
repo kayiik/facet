@@ -342,7 +342,7 @@ func doOutputReviewContext(ctx context.Context, op string, data []byte) (any, []
 		cov, findings := reviewCoverage(ctx, r.Input, duration, r.Coverage.TimingPath, r.Coverage.CaptionsPath)
 		result["coverage"] = cov
 		w = append(w, findings...)
-		if len(findings) > 0 && status == "pass" {
+		if len(findings) > 0 && (status == "pass" || status == "pass_with_assumptions") {
 			result["review_status"] = "warn"
 		}
 	}

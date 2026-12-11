@@ -1251,7 +1251,7 @@ var resultSchemas = map[string]any{
 	"visual_qa": objectSchema([]string{"operation", "input"}, map[string]any{
 		"operation": enumSchema("review", "probe", "audio_levels"), "input": stringSchema(),
 		"frame_count":   describedSchema(integerSchema(), "review"),
-		"review_status": enumSchema("pass", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}},
+		"review_status": enumSchema("pass", "pass_with_assumptions", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}},
 		"frames":   describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
 		"duration": describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
 		"width": describedSchema(integerSchema(), "probe"), "height": describedSchema(integerSchema(), "probe"), "pixel_format": describedSchema(stringSchema(), "probe"),
@@ -1261,7 +1261,7 @@ var resultSchemas = map[string]any{
 		"levels": describedSchema(objectArraySchema([]string{"timestamp"}, map[string]any{"timestamp": numberSchema(), "mean_volume_db": stringSchema(), "max_volume_db": stringSchema(), "error": stringSchema()}), "audio_levels"),
 	}),
 	"output_review": objectSchema([]string{"execution_status", "review_status", "gates", "samples", "volume", "output_facts"}, map[string]any{
-		"execution_status": map[string]any{"const": "succeeded"}, "review_status": enumSchema("pass", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}}, "samples": map[string]any{"type": "array"}, "volume": map[string]any{"type": "object"}, "output_facts": map[string]any{"type": "object"}, "contact_sheet": map[string]any{"type": "object"}, "coverage": map[string]any{"type": "object"},
+		"execution_status": map[string]any{"const": "succeeded"}, "review_status": enumSchema("pass", "pass_with_assumptions", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}}, "samples": map[string]any{"type": "array"}, "volume": map[string]any{"type": "object"}, "output_facts": map[string]any{"type": "object"}, "contact_sheet": map[string]any{"type": "object"}, "coverage": map[string]any{"type": "object"},
 	}),
 	"source_edit": mediaOutputResultSchema([]string{"realized_segments", "silent_inputs_filled"}),
 	"video_trimmer": objectSchema([]string{"operation", "output"}, map[string]any{
