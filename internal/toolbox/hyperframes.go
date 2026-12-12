@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -164,17 +166,19 @@ func doHyperFramesComposeContext(ctx context.Context, op string, data []byte) (a
 		if r.SkipContrast {
 			args = append(args, "--no-contrast")
 		}
-		stdout, stderr, err := runHyperFrames(ctx, tmo, workspace, false, args...)
+		stdout, stderr, events, err := runHyperFrames(ctx, tmo, workspace, false, operation, args...)
 		if err != nil {
 			return nil, nil, hyperframesFailure(operation, stdout, err)
 		}
-		return hyperframesReport(operation, stdout, stderr), nil, nil
+		report := hyperframesReport(operation, stdout, stderr)
+		report["progress_events"] = events
+		return report, nil, nil
 
 	case "add_block":
 		if r.BlockName == "" {
 			return nil, nil, failure("invalid_request", "block_name is required for add_block", nil)
 		}
-		stdout, stderr, err := runHyperFrames(ctx, tmo, workspace, false, "add", r.BlockName, "--json", "--no-clipboard")
+		stdout, stderr, _, err := runHyperFrames(ctx, tmo, workspace, false, "add_block", "add", r.BlockName, "--json", "--no-clipboard")
 		if err != nil {
 			return nil, nil, hyperframesFailure("add", stdout, err)
 		}
@@ -238,7 +242,7 @@ func renderHyperFramesFile(ctx context.Context, tmo time.Duration, r hyperframes
 	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
 	}
-	stdout, _, err := runHyperFrames(ctx, tmo, workspace, true, "render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality)
+	stdout, _, events, err := runHyperFrames(ctx, tmo, workspace, true, operation, "render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality)
 	if err != nil {
 		return nil, nil, hyperframesFailure("render", stdout, err)
 	}
@@ -248,29 +252,68 @@ func renderHyperFramesFile(ctx context.Context, tmo time.Duration, r hyperframes
 		return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
 	}
 	return map[string]any{
-		"operation": operation,
-		"output":    outPath,
-		"workspace": workspace,
+		"operation":       operation,
+		"output":          outPath,
+		"workspace":       workspace,
+		"progress_events": events,
 	}, nil, nil
 }
 
 // runHyperFrames runs the pinned HyperFrames CLI with node in the workspace.
 // Rendering also needs ffmpeg; the checks name what is missing before
 // anything starts.
-func runHyperFrames(ctx context.Context, tmo time.Duration, workspace string, render bool, args ...string) ([]byte, []byte, error) {
+//
+// The CLI's output streams while it runs (facet#97): recognised progress
+// lines become milestones (throttled to one a second), a silent stage
+// heartbeats, and a timeout names the operation stage instead of an
+// opaque "node did not finish". Returns the milestone count too, so the
+// result records that progress was reported.
+func runHyperFrames(ctx context.Context, tmo time.Duration, workspace string, render bool, operation string, args ...string) ([]byte, []byte, int, error) {
 	entry, err := hyperframesEntry()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if _, err := lookPath("node"); err != nil {
-		return nil, nil, failure("dependency_missing", "node is required to run HyperFrames", nil)
+		return nil, nil, 0, failure("dependency_missing", "node is required to run HyperFrames", nil)
 	}
 	if render {
 		if _, err := lookPath("ffmpeg"); err != nil {
-			return nil, nil, failure("dependency_missing", "ffmpeg is required to render with HyperFrames", nil)
+			return nil, nil, 0, failure("dependency_missing", "ffmpeg is required to render with HyperFrames", nil)
 		}
 	}
-	return runCommandDirOutputEnv(ctx, tmo, workspace, hyperframesEnvironment(), "node", append([]string{entry}, args...)...)
+	stage := "hyperframes " + operation
+	events := 0
+	var mu sync.Mutex
+	var lastForward time.Time
+	report := func(message string) {
+		mu.Lock()
+		events++
+		mu.Unlock()
+		reportProgress(ctx, Progress{Tool: "hyperframes_compose", Stage: operation, Message: message})
+	}
+	report(stage + ": starting")
+	stdout, stderr, err := runCommandStreaming(ctx, tmo, workspace, hyperframesEnvironment(), stage,
+		func(stream, line string) {
+			clean, ok := hyperframesProgressLine(line)
+			if !ok {
+				return
+			}
+			mu.Lock()
+			if time.Since(lastForward) < time.Second {
+				mu.Unlock()
+				return
+			}
+			lastForward = time.Now()
+			mu.Unlock()
+			report(stage + ": " + clean)
+		},
+		func(elapsed time.Duration) {
+			report(fmt.Sprintf("%s: still running (%s elapsed)", stage, elapsed))
+		},
+		"node", append([]string{entry}, args...)...)
+	mu.Lock()
+	defer mu.Unlock()
+	return stdout, stderr, events, err
 }
 
 // hyperframesBrowserEnv names the browser HyperFrames renders with.

@@ -318,7 +318,7 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if fps <= 0 {
 		fps = 30
 	}
-	stdout, _, err := runHyperFrames(ctx, tmo, staged, true, "render", "--output", absOut, "--fps", strconv.Itoa(int(math.Round(fps))), "--quality", "standard")
+	stdout, _, events, err := runHyperFrames(ctx, tmo, staged, true, "render", "--output", absOut, "--fps", strconv.Itoa(int(math.Round(fps))), "--quality", "standard")
 	if err != nil {
 		return nil, nil, hyperframesFailure("render", stdout, err)
 	}
@@ -328,6 +328,7 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	return map[string]any{
 		"operation": "render", "contract": string(recipes.ContractHyperFrames),
 		"recipe": resolved.id, "entry": resolved.entryRel, "output": outPath,
+		"progress_events": events,
 	}, nil, nil
 }
 

@@ -209,3 +209,64 @@ func TestCanvasComposeRenderEmitsProgress(t *testing.T) {
 		t.Fatalf("result progress_events = %v, want >= 3", result.(map[string]any)["progress_events"])
 	}
 }
+
+// HyperFrames validate/inspect/render stream progress milestones, record
+// progress_events, and a timeout names the operation stage (facet#97:
+// 19.7min silent, opaque `context canceled` on validate timeout).
+func TestHyperFramesProgressAndStageTimeout(t *testing.T) {
+	if _, err := lookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "hyperframes.mjs")
+	script := `const op = process.argv[2];
+if (op === "validate") {
+  console.error("Rendering frames... 10%");
+  setTimeout(() => console.error("Rendering frames... 60%"), 1100);
+  setTimeout(() => console.log(JSON.stringify({ ok: true })), 2200);
+} else if (op === "inspect") {
+  console.error("Inspecting composition");
+  setTimeout(() => {}, 30000);
+}
+`
+	if err := os.WriteFile(cli, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hyperframesEnv, cli)
+
+	var mu sync.Mutex
+	var got []Progress
+	ctx := WithProgress(context.Background(), func(p Progress) {
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+	})
+	result, _, err := doHyperFramesComposeContext(ctx, "run",
+		[]byte(`{"operation":"validate","workspace_path":"`+dir+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	joined := ""
+	for _, p := range got {
+		joined += p.Message + "|"
+	}
+	mu.Unlock()
+	for _, want := range []string{"hyperframes validate: starting", "10%", "60%"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("progress %q missing %q", joined, want)
+		}
+	}
+	if n, _ := result.(map[string]any)["progress_events"].(int); n < 3 {
+		t.Fatalf("result progress_events = %v, want >= 3", result.(map[string]any)["progress_events"])
+	}
+
+	_, _, err = doHyperFramesComposeContext(ctx, "run",
+		[]byte(`{"operation":"inspect","workspace_path":"`+dir+`","timeout_seconds":2}`))
+	if err == nil || !strings.Contains(err.Error(), "hyperframes inspect") {
+		t.Fatalf("inspect timeout must name its stage, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("inspect timeout is still opaque: %v", err)
+	}
+}
