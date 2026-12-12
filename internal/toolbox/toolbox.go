@@ -1063,6 +1063,11 @@ var schemas = map[string]any{
 		"width":            map[string]any{"type": "integer", "minimum": 16, "default": 1920, "description": "scaffold_workspace: composition width in pixels"},
 		"height":           map[string]any{"type": "integer", "minimum": 16, "default": 1080, "description": "scaffold_workspace: composition height in pixels"},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "scaffold_workspace: composition duration in seconds"},
+		"fps":              map[string]any{"type": "integer", "minimum": 1, "default": 30, "description": "render/render_existing: frames per second"},
+		"quality":          map[string]any{"type": "string", "default": "standard", "description": "render/render_existing: HyperFrames render quality"},
+		"skip_contrast":    map[string]any{"type": "boolean", "default": false, "description": "lint/validate/inspect/check: skip the contrast check"},
+		"edit_decisions":   map[string]any{"type": "object", "description": "scaffold_workspace: the edit decisions record; its cuts are counted in the result"},
+		"timeout_seconds":  map[string]any{"type": "integer", "minimum": 1, "default": 1800},
 	}},
 	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"video", "duration", "output"}, "properties": map[string]any{
 		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
