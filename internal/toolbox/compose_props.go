@@ -28,7 +28,7 @@ var composerCompositions = map[string]bool{
 // facetOnlyKeys are request fields video_compose reads itself; they never
 // reach the composer, whose contract refuses unknown props.
 var facetOnlyKeys = []string{
-	"output", "output_path", "timeout_seconds", "timing_path", "cues_path", "renderer_family", "render_runtime",
+	"operation", "output", "output_path", "timeout_seconds", "timing_path", "cues_path", "renderer_family", "render_runtime",
 	"composition_mode", "composition", "composition_id", "loudness_target", "audio_path", "bespoke",
 	"delivery_promise", "version", "metadata",
 }

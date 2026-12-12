@@ -214,6 +214,7 @@ func TestComposerPropsFollowTheNarration(t *testing.T) {
 		},
 	})
 	plan, err := prepareComposerProps(map[string]any{
+		"operation":       "remotion_render",
 		"renderer_family": "explainer-data", "timing_path": timing, "output": "renders/final.mp4",
 		"delivery_promise": "data_explainer", "metadata": map[string]any{"brief": "sky"},
 		"cuts": []any{
