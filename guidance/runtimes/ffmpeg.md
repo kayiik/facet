@@ -24,7 +24,7 @@ Not for motion graphics, charts or kinetic type. Stills with camera moves are no
 | `color_grade` | one look over the assembled footage: a `profile` and an `intensity` (`guidance/craft/color-grading.md`) |
 | `audio_mix` | narration, music lowered under it (only in chosen `sections` if wanted), `sfx` cues with `at_seconds` and `gain_db`, a target duration, `loudness_target` |
 | `subtitle_gen` | caption files from the `timing_path`: SRT and VTT for players, ASS for burning, a `words` file for compositions |
-| `ffmpeg_caption_burn` | burns captions into a finished video at its own size: `font_size` in pixels at the video's height, `highlight_color`, `font_file` |
+| `ffmpeg_caption_burn` | burns captions into a finished video at its own size: `font_size` in pixels at the video's height, `position` bottom/top/center with `margin_bottom`/`margin_top`/`safe_area_bottom`/`max_width`, `highlight_color`, `font_file` |
 | `video_compose` | with `render_runtime: "ffmpeg"`, assembles media cuts without a composition; `describe` lists what that path accepts |
 
 The cutting craft and these parameters in depth: `guidance/craft/editing.md`.

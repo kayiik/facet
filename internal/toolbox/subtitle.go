@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,17 +46,37 @@ type subtitleGenRequest struct {
 }
 
 type captionBurnRequest struct {
-	InputPath      string              `json:"input_path"`
-	OutputPath     string              `json:"output_path"`
-	Segments       []transcriptSegment `json:"segments,omitempty"`
-	TimingPath     string              `json:"timing_path,omitempty"`
-	SRTPath        string              `json:"srt_path,omitempty"`
-	WordsPerPage   int                 `json:"words_per_page,omitempty"`
-	FontSize       int                 `json:"font_size,omitempty"`
-	HighlightColor string              `json:"highlight_color,omitempty"`
-	Corrections    map[string]string   `json:"corrections,omitempty"`
-	Overlays       []any               `json:"overlays,omitempty"`
-	TimeoutSeconds int                 `json:"timeout_seconds,omitempty"`
+	InputPath    string              `json:"input_path"`
+	OutputPath   string              `json:"output_path"`
+	Segments     []transcriptSegment `json:"segments,omitempty"`
+	TimingPath   string              `json:"timing_path,omitempty"`
+	SRTPath      string              `json:"srt_path,omitempty"`
+	WordsPerPage int                 `json:"words_per_page,omitempty"`
+	// FontSize is the rendered font size in pixels at the input video's
+	// height (the ASS em size, so glyph ink is somewhat smaller). Zero
+	// defaults to about 4% of the frame height.
+	FontSize int `json:"font_size,omitempty"`
+	// Position is bottom (default), top, or center, matching the
+	// composition captions API.
+	Position string `json:"position,omitempty"`
+	// MarginBottom / MarginTop are pixel distances from the frame edge
+	// for bottom / top captions. Nil uses the safe-area default.
+	MarginBottom *int `json:"margin_bottom,omitempty"`
+	MarginTop    *int `json:"margin_top,omitempty"`
+	// SafeAreaBottom is the lowest edge a bottom caption may reach, as a
+	// share of frame height, matching the composition captions API
+	// (default 0.75 on vertical frames, 0.95 on landscape). MarginBottom
+	// takes precedence when both are given.
+	SafeAreaBottom float64 `json:"safe_area_bottom,omitempty"`
+	// MaxWidth caps the caption line width: a value in (0,1] is a share
+	// of frame width, a value above 1 is pixels. Zero defaults to 90%
+	// of the width (72% on vertical frames, keeping the right edge
+	// inside the platform safe zone).
+	MaxWidth       float64           `json:"max_width,omitempty"`
+	HighlightColor string            `json:"highlight_color,omitempty"`
+	Corrections    map[string]string `json:"corrections,omitempty"`
+	Overlays       []any             `json:"overlays,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 }
 
 type cue struct {
@@ -209,9 +230,12 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := validateCaptionBurnRequest(r); err != nil {
+		return nil, nil, err
+	}
 
 	if op == "estimate" {
-		return estimateResult([]string{"prepare_captions", "render_captions"}), nil, nil
+		return estimateResult([]string{"probe_input", "prepare_captions", "render_captions"}), nil, nil
 	}
 
 	words := []wordTimestamp{}
@@ -244,14 +268,31 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 		return nil, nil, failure("invalid_request", "either segments or srt_path is required", nil)
 	}
 
+	if len(words) == 0 {
+		return nil, nil, failure("invalid_request", "no caption words found in segments or srt_path", nil)
+	}
+
+	// The style is resolved against the input's real size. Burning via a
+	// generated ASS script whose PlayRes is the frame size is what makes
+	// font_size mean pixels at the output height: an SRT handed to
+	// libass carries a small default script resolution, so FontSize and
+	// MarginV were scaled up by roughly 1.8x at 720p and captions landed
+	// near the middle of the frame (issue #98).
+	width, height, err := probeVideoSize(ctx, r.InputPath, tmo)
+	if err != nil {
+		return nil, nil, err
+	}
+	style, err := resolveCaptionStyle(r, width, height)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Group into pages
 	pageSize := r.WordsPerPage
 	if pageSize <= 0 {
 		pageSize = 4
 	}
-	tmpSRT := filepath.Join(filepath.Dir(r.OutputPath), fmt.Sprintf(".captions_%d.srt", time.Now().UnixNano()))
-	srtLines := []string{}
-	idx := 1
+	pages := []captionPage{}
 	for i := 0; i < len(words); i += pageSize {
 		endIdx := i + pageSize
 		if endIdx > len(words) {
@@ -262,23 +303,21 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 		for _, w := range page {
 			txtParts = append(txtParts, w.Word)
 		}
-		srtLines = append(srtLines, strconv.Itoa(idx))
-		srtLines = append(srtLines, fmt.Sprintf("%s --> %s", formatSRTTime(page[0].Start), formatSRTTime(page[len(page)-1].End)))
-		srtLines = append(srtLines, strings.Join(txtParts, " "))
-		srtLines = append(srtLines, "")
-		idx++
+		pages = append(pages, captionPage{
+			Start: page[0].Start,
+			End:   page[len(page)-1].End,
+			Text:  strings.Join(txtParts, " "),
+		})
 	}
-	if err := os.WriteFile(tmpSRT, []byte(strings.Join(srtLines, "\n")), 0644); err != nil {
-		return nil, nil, failure("command_failed", "unable to write temporary caption srt", nil)
+	tmpASS := filepath.Join(filepath.Dir(r.OutputPath), fmt.Sprintf(".captions_%d.ass", time.Now().UnixNano()))
+	if err := os.WriteFile(tmpASS, []byte(renderCaptionASS(pages, style, width, height)), 0644); err != nil {
+		return nil, nil, failure("command_failed", "unable to write temporary caption ass", nil)
 	}
-	defer os.Remove(tmpSRT)
+	defer os.Remove(tmpASS)
 
-	srtEscaped := strings.ReplaceAll(filepath.ToSlash(tmpSRT), ":", `\:`)
-	fontSize := r.FontSize
-	if fontSize <= 0 {
-		fontSize = 24
-	}
-	vf := fmt.Sprintf("subtitles='%s':force_style='FontName=Segoe UI,FontSize=%d,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=3,Shadow=2,Alignment=2,MarginV=100'", srtEscaped, fontSize)
+	assEscaped := strings.ReplaceAll(filepath.ToSlash(tmpASS), ":", `\:`)
+	assEscaped = strings.ReplaceAll(assEscaped, "'", `\'`)
+	vf := fmt.Sprintf("subtitles='%s'", assEscaped)
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", r.InputPath, "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", r.OutputPath}
 	if _, err := runCommandDirContext(ctx, tmo, "", "ffmpeg", args...); err != nil {
 		return nil, nil, err
@@ -289,9 +328,200 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 		"output": r.OutputPath,
 		// Captions are pages of up to words_per_page words; both counts are
 		// reported because they answer different questions.
-		"caption_count": idx - 1,
+		"caption_count": len(pages),
 		"word_count":    len(words),
+		"font_size":     style.FontSize,
+		"position":      style.Position,
+		"width":         width,
+		"height":        height,
 	}, nil, nil
+}
+
+type captionPage struct {
+	Start float64
+	End   float64
+	Text  string
+}
+
+// captionStyle is the resolved ASS style, all sizes in output pixels.
+type captionStyle struct {
+	Position   string
+	Alignment  int // ASS numpad alignment: 2 bottom, 8 top, 5 center
+	FontSize   int
+	MarginV    int
+	MarginLR   int
+	Outline    int
+	Shadow     int
+	MaxWidthPx int
+}
+
+func validateCaptionBurnRequest(r captionBurnRequest) error {
+	switch strings.ToLower(strings.TrimSpace(r.Position)) {
+	case "", "bottom", "top", "center":
+	default:
+		return failure("invalid_request", "position must be bottom, top, or center", nil)
+	}
+	if r.FontSize < 0 || (r.FontSize > 0 && r.FontSize < 8) {
+		return failure("invalid_request", "font_size must be at least 8 pixels at the output height", nil)
+	}
+	if r.MarginBottom != nil && *r.MarginBottom < 0 {
+		return failure("invalid_request", "margin_bottom must not be negative", nil)
+	}
+	if r.MarginTop != nil && *r.MarginTop < 0 {
+		return failure("invalid_request", "margin_top must not be negative", nil)
+	}
+	if r.SafeAreaBottom < 0 || r.SafeAreaBottom > 1 {
+		return failure("invalid_request", "safe_area_bottom must be a share of frame height between 0 and 1", nil)
+	}
+	if r.MaxWidth < 0 {
+		return failure("invalid_request", "max_width must be positive (a share of frame width up to 1, or pixels above 1)", nil)
+	}
+	return nil
+}
+
+func resolveCaptionStyle(r captionBurnRequest, width, height int) (captionStyle, error) {
+	if width <= 0 || height <= 0 {
+		return captionStyle{}, failure("input_probe_failed", "input video size is unknown", nil)
+	}
+	if err := validateCaptionBurnRequest(r); err != nil {
+		return captionStyle{}, err
+	}
+	position := strings.ToLower(strings.TrimSpace(r.Position))
+	if position == "" {
+		position = "bottom"
+	}
+	fontSize := r.FontSize
+	if fontSize <= 0 {
+		fontSize = int(math.Round(0.04 * float64(height)))
+		if fontSize < 12 {
+			fontSize = 12
+		}
+	}
+	if fontSize > height/2 {
+		return captionStyle{}, failure("invalid_request", "font_size must not exceed half the frame height", nil)
+	}
+
+	vertical := height > width
+	marginBottom := int(math.Round(0.05 * float64(height)))
+	if vertical {
+		// Lowest edge at 0.75h, clear of the social overlay band, as in
+		// the composition captions API.
+		marginBottom = int(math.Round(0.25 * float64(height)))
+	}
+	if r.SafeAreaBottom > 0 {
+		marginBottom = int(math.Round((1 - r.SafeAreaBottom) * float64(height)))
+	}
+	if r.MarginBottom != nil {
+		marginBottom = *r.MarginBottom
+	}
+	marginTop := int(math.Round(0.05 * float64(height)))
+	if r.MarginTop != nil {
+		marginTop = *r.MarginTop
+	}
+	if marginBottom > height/2 || marginTop > height/2 {
+		return captionStyle{}, failure("invalid_request", "caption margins must not exceed half the frame height", nil)
+	}
+
+	maxWidthPx := int(math.Round(0.9 * float64(width)))
+	if vertical {
+		maxWidthPx = int(math.Round(0.72 * float64(width)))
+	}
+	switch {
+	case r.MaxWidth > 1:
+		maxWidthPx = int(math.Round(r.MaxWidth))
+	case r.MaxWidth > 0:
+		maxWidthPx = int(math.Round(r.MaxWidth * float64(width)))
+	}
+	if maxWidthPx > width {
+		return captionStyle{}, failure("invalid_request", "max_width must not exceed the frame width", nil)
+	}
+	if maxWidthPx < 4*fontSize {
+		return captionStyle{}, failure("invalid_request", "max_width is too narrow for font_size", nil)
+	}
+
+	style := captionStyle{
+		Position:   position,
+		FontSize:   fontSize,
+		MarginLR:   (width - maxWidthPx) / 2,
+		Outline:    max(1, int(math.Round(0.075*float64(fontSize)))),
+		Shadow:     max(1, int(math.Round(0.05*float64(fontSize)))),
+		MaxWidthPx: maxWidthPx,
+	}
+	switch position {
+	case "top":
+		style.Alignment = 8
+		style.MarginV = marginTop
+	case "center":
+		style.Alignment = 5
+		style.MarginV = 0
+	default:
+		style.Alignment = 2
+		style.MarginV = marginBottom
+	}
+	return style, nil
+}
+
+func probeVideoSize(ctx context.Context, path string, timeout time.Duration) (int, int, error) {
+	out, _, err := runCommandDirOutput(ctx, timeout, "", "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", path)
+	if err != nil {
+		return 0, 0, err
+	}
+	var raw ffprobe
+	if err := json.Unmarshal(out, &raw); err != nil || len(raw.Streams) == 0 {
+		return 0, 0, failure("invalid_request", "input has no video stream to burn captions into", nil)
+	}
+	stream := raw.Streams[0]
+	width, height := stream.Width, stream.Height
+	rotation := int(parseFloat(stream.Tags["rotate"]))
+	for _, sd := range stream.SideData {
+		if sd.Rotation != 0 {
+			rotation = sd.Rotation
+		}
+	}
+	if rotation == 90 || rotation == 270 || rotation == -90 || rotation == -270 {
+		width, height = height, width
+	}
+	if width <= 0 || height <= 0 {
+		return 0, 0, failure("input_probe_failed", "input video size is unknown", nil)
+	}
+	return width, height, nil
+}
+
+func renderCaptionASS(pages []captionPage, style captionStyle, width, height int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n", width, height)
+	b.WriteString("[V4+ Styles]\n")
+	b.WriteString("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+	fmt.Fprintf(&b, "Style: Default,Segoe UI,%d,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,%d,%d,%d,%d,%d,%d,1\n\n",
+		style.FontSize, style.Outline, style.Shadow, style.Alignment, style.MarginLR, style.MarginLR, style.MarginV)
+	b.WriteString("[Events]\n")
+	b.WriteString("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	for _, page := range pages {
+		fmt.Fprintf(&b, "Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n",
+			formatASSTime(page.Start), formatASSTime(page.End), escapeASSText(page.Text))
+	}
+	return b.String()
+}
+
+func escapeASSText(text string) string {
+	text = strings.ReplaceAll(text, `\`, `\\`)
+	text = strings.ReplaceAll(text, "{", `\{`)
+	text = strings.ReplaceAll(text, "}", `\}`)
+	text = strings.ReplaceAll(text, "\r\n", `\N`)
+	text = strings.ReplaceAll(text, "\n", `\N`)
+	return text
+}
+
+func formatASSTime(seconds float64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	totalCS := int(seconds*100 + 0.5)
+	h := totalCS / 360000
+	m := (totalCS % 360000) / 6000
+	s := (totalCS % 6000) / 100
+	cs := totalCS % 100
+	return fmt.Sprintf("%d:%02d:%02d.%02d", h, m, s, cs)
 }
 
 func applyWordCorrections(segments []transcriptSegment, corrections map[string]string) []transcriptSegment {

@@ -730,7 +730,9 @@ func summary(name string) map[string]any {
 		// caveat 4).
 		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency(), browserDependency())
 	case "ffmpeg_caption_burn":
-		deps = append(deps, dependency("ffmpeg"))
+		// ffprobe reads the frame size the caption style is resolved
+		// against, so font_size is pixels at the output height.
+		deps = append(deps, dependency("ffmpeg"), dependency("ffprobe"))
 	case "canvas_compose":
 		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
 	case "hyperframes_compose":
@@ -1022,8 +1024,14 @@ var schemas = map[string]any{
 	}},
 	"ffmpeg_caption_burn": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "output_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "segments": map[string]any{"type": "array"}, "timing_path": map[string]any{"type": "string", "description": "a voice tool's narration timing record"},
-		"srt_path": map[string]any{"type": "string"}, "words_per_page": map[string]any{"type": "integer", "default": 4}, "font_size": map[string]any{"type": "integer", "default": 52},
-		"highlight_color": map[string]any{"type": "string", "default": "#22D3EE"},
+		"srt_path": map[string]any{"type": "string"}, "words_per_page": map[string]any{"type": "integer", "default": 4},
+		"font_size":        map[string]any{"type": "integer", "minimum": 8, "description": "rendered font size in pixels at the input video's height (about 4% of height reads well: 43 at 1080, 77 at 1920); default about 4% of frame height"},
+		"position":         map[string]any{"enum": []string{"bottom", "top", "center"}, "default": "bottom", "description": "caption placement, as in the composition captions API"},
+		"margin_bottom":    map[string]any{"type": "integer", "minimum": 0, "description": "pixels from the bottom edge for bottom captions; default keeps the lowest edge at safe_area_bottom"},
+		"margin_top":       map[string]any{"type": "integer", "minimum": 0, "description": "pixels from the top edge for top captions; default 5% of frame height"},
+		"safe_area_bottom": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "lowest edge a bottom caption may reach as a share of frame height, as in the composition captions API; default 0.75 on vertical frames, 0.95 on landscape"},
+		"max_width":        map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "caption line width cap: a share of frame width up to 1, or pixels above 1; default 0.9 landscape, 0.72 vertical"},
+		"highlight_color":  map[string]any{"type": "string", "default": "#22D3EE"},
 	}},
 	"silence_cutter": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "mode": map[string]any{"enum": []string{"remove", "speed_up", "mark"}, "default": "remove"},
@@ -1292,6 +1300,8 @@ var resultSchemas = map[string]any{
 	"ffmpeg_caption_burn": objectSchema([]string{"method", "output", "caption_count", "word_count"}, map[string]any{
 		"method": map[string]any{"const": "ffmpeg"}, "output": stringSchema(),
 		"caption_count": describedSchema(integerSchema(), "captions burned in"), "word_count": describedSchema(integerSchema(), "words across all captions"),
+		"font_size": describedSchema(integerSchema(), "rendered font size in pixels at the frame height"), "position": enumSchema("bottom", "top", "center"),
+		"width": describedSchema(integerSchema(), "input frame width"), "height": describedSchema(integerSchema(), "input frame height"),
 	}),
 	"silence_cutter": objectSchema([]string{"mode", "input", "output"}, map[string]any{
 		"mode": enumSchema("remove", "speed_up", "mark"), "input": stringSchema(),
