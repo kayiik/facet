@@ -240,3 +240,20 @@ func TestHyperFramesScaffoldWarnsWhenLocalGSAPMissing(t *testing.T) {
 		t.Fatalf("warnings = %v, want warning instructing to run facet install hyperframes", warnings)
 	}
 }
+
+// The render subcommand must lead the CLI args; without it the CLI reads the
+// output path as an unknown command. Regression test for the canvas_compose
+// hyperframes dispatch found broken during C5 (facet#94) — deterministic, so
+// it runs even where no HyperFrames install exists to render with.
+func TestHyperframesRenderArgsLeadWithRender(t *testing.T) {
+	args := hyperframesRenderArgs("/tmp/out.mp4", 30, "standard")
+	want := []string{"render", "--output", "/tmp/out.mp4", "--fps", "30", "--quality", "standard"}
+	if len(args) != len(want) {
+		t.Fatalf("args = %v, want %v", args, want)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("args = %v, want %v", args, want)
+		}
+	}
+}
