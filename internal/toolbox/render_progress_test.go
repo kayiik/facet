@@ -2,6 +2,7 @@ package toolbox
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -186,7 +187,8 @@ func TestCanvasComposeRenderEmitsProgress(t *testing.T) {
 		got = append(got, p)
 		mu.Unlock()
 	})
-	req := []byte(`{"operation":"render","recipe_dir":"` + dir + `","output_path":"` + dir + `/out.mp4"}`)
+	req, _ := json.Marshal(map[string]any{"operation": "render", "recipe_dir": dir,
+		"output_path": filepath.Join(dir, "out.mp4")})
 	result, _, err := doCanvasComposeContext(ctx, "run", req)
 	if err != nil {
 		if strings.Contains(err.Error(), "ERR_BLOCKED_BY_ADMINISTRATOR") {
@@ -241,8 +243,8 @@ if (op === "validate") {
 		got = append(got, p)
 		mu.Unlock()
 	})
-	result, _, err := doHyperFramesComposeContext(ctx, "run",
-		[]byte(`{"operation":"validate","workspace_path":"`+dir+`"}`))
+	validateReq, _ := json.Marshal(map[string]any{"operation": "validate", "workspace_path": dir})
+	result, _, err := doHyperFramesComposeContext(ctx, "run", validateReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,8 +263,8 @@ if (op === "validate") {
 		t.Fatalf("result progress_events = %v, want >= 3", result.(map[string]any)["progress_events"])
 	}
 
-	_, _, err = doHyperFramesComposeContext(ctx, "run",
-		[]byte(`{"operation":"inspect","workspace_path":"`+dir+`","timeout_seconds":2}`))
+	inspectReq, _ := json.Marshal(map[string]any{"operation": "inspect", "workspace_path": dir, "timeout_seconds": 2})
+	_, _, err = doHyperFramesComposeContext(ctx, "run", inspectReq)
 	if err == nil || !strings.Contains(err.Error(), "hyperframes inspect") {
 		t.Fatalf("inspect timeout must name its stage, got: %v", err)
 	}
