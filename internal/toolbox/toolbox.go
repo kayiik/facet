@@ -1031,6 +1031,7 @@ var schemas = map[string]any{
 		"margin_top":       map[string]any{"type": "integer", "minimum": 0, "description": "pixels from the top edge for top captions; default 5% of frame height"},
 		"safe_area_bottom": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "lowest edge a bottom caption may reach as a share of frame height, as in the composition captions API; default 0.75 on vertical frames, 0.95 on landscape"},
 		"max_width":        map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "caption line width cap: a share of frame width up to 1, or pixels above 1; default 0.9 landscape, 0.72 vertical"},
+		"font_file":        map[string]any{"type": "string", "description": "path to a .ttf/.otf/.ttc face for the captions; default a system sans"},
 		"highlight_color":  map[string]any{"type": "string", "default": "#22D3EE"},
 	}},
 	"silence_cutter": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{

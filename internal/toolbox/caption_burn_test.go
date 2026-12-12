@@ -2,6 +2,7 @@ package toolbox
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"image"
 	_ "image/png"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func intPtr(v int) *int { return &v }
@@ -289,5 +291,100 @@ func TestCaptionBurnBBoxTopAndCenter(t *testing.T) {
 	mid := float64(center.Min.Y+center.Max.Y) / 2 / 720
 	if mid < 0.4 || mid > 0.6 {
 		t.Fatalf("center caption midpoint = %.3fh, want 0.4-0.6h", mid)
+	}
+}
+
+// syntheticFont builds a minimal sfnt with one name table carrying the
+// given records, so the family parser is tested without a system font.
+func syntheticFont(records []struct {
+	platform, encoding, language, nameID uint16
+	text                                 string
+}) []byte {
+	storage := []byte{}
+	nameTable := make([]byte, 6)
+	binary.BigEndian.PutUint16(nameTable[2:4], uint16(len(records)))
+	for _, r := range records {
+		var raw []byte
+		if r.platform == 1 {
+			raw = []byte(r.text)
+		} else {
+			for _, u := range utf16.Encode([]rune(r.text)) {
+				raw = binary.BigEndian.AppendUint16(raw, u)
+			}
+		}
+		rec := make([]byte, 12)
+		binary.BigEndian.PutUint16(rec[0:2], r.platform)
+		binary.BigEndian.PutUint16(rec[2:4], r.encoding)
+		binary.BigEndian.PutUint16(rec[4:6], r.language)
+		binary.BigEndian.PutUint16(rec[6:8], r.nameID)
+		binary.BigEndian.PutUint16(rec[8:10], uint16(len(raw)))
+		binary.BigEndian.PutUint16(rec[10:12], uint16(len(storage)))
+		nameTable = append(nameTable, rec...)
+		storage = append(storage, raw...)
+	}
+	binary.BigEndian.PutUint16(nameTable[4:6], uint16(6+len(records)*12))
+	nameTable = append(nameTable, storage...)
+
+	font := make([]byte, 12+16)
+	copy(font, []byte{0, 1, 0, 0})
+	binary.BigEndian.PutUint16(font[4:6], 1)
+	copy(font[12:16], "name")
+	binary.BigEndian.PutUint32(font[20:24], uint32(len(font)))
+	binary.BigEndian.PutUint32(font[24:28], uint32(len(nameTable)))
+	return append(font, nameTable...)
+}
+
+func TestFontFamilyName(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// Typographic family (16) beats legacy family (1); a Windows
+	// record beats a Macintosh one.
+	path := write("face.ttf", syntheticFont([]struct {
+		platform, encoding, language, nameID uint16
+		text                                 string
+	}{
+		{1, 0, 0, 1, "Mac Family"},
+		{3, 1, 0x409, 1, "Legacy Family"},
+		{3, 1, 0x409, 16, "Typographic Family"},
+	}))
+	if family, err := fontFamilyName(path); err != nil || family != "Typographic Family" {
+		t.Fatalf("fontFamilyName = %q, %v; want Typographic Family", family, err)
+	}
+	if _, err := fontFamilyName(write("junk.ttf", []byte("not a font at all"))); err == nil {
+		t.Fatal("fontFamilyName accepted a non-font file")
+	}
+}
+
+func TestCaptionBurnFontFileChangesFace(t *testing.T) {
+	candidates := []string{
+		"/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+		"/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
+		"/Library/Fonts/Georgia.ttf",
+		`C:\Windows\Fonts\georgia.ttf`,
+	}
+	fontFile := ""
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			fontFile = c
+			break
+		}
+	}
+	if fontFile == "" {
+		t.Skip("no known serif font file on this machine")
+	}
+	sans := captionBBox(t, 1280, 720, captionRequest("Hello caption world", map[string]any{"font_size": 40}))
+	serif := captionBBox(t, 1280, 720, captionRequest("Hello caption world",
+		map[string]any{"font_size": 40, "font_file": fontFile}))
+	if serif.Dx() == sans.Dx() && serif.Dy() == sans.Dy() {
+		t.Fatalf("font_file %s rendered identical bbox %v to the default face", fontFile, serif)
+	}
+	if bottom := float64(serif.Max.Y) / 720; bottom < 0.88 || bottom > 0.97 {
+		t.Fatalf("font_file caption bottom = %.3fh, want 0.88-0.97", bottom)
 	}
 }

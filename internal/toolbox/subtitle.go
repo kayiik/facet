@@ -2,6 +2,7 @@ package toolbox
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 type wordTimestamp struct {
@@ -72,7 +74,11 @@ type captionBurnRequest struct {
 	// of frame width, a value above 1 is pixels. Zero defaults to 90%
 	// of the width (72% on vertical frames, keeping the right edge
 	// inside the platform safe zone).
-	MaxWidth       float64           `json:"max_width,omitempty"`
+	MaxWidth float64 `json:"max_width,omitempty"`
+	// FontFile is a .ttf/.otf/.ttc face for the captions; its family
+	// name is read from the file and handed to libass via fontsdir.
+	// Empty falls back to a system sans (Segoe UI where present).
+	FontFile       string            `json:"font_file,omitempty"`
 	HighlightColor string            `json:"highlight_color,omitempty"`
 	Corrections    map[string]string `json:"corrections,omitempty"`
 	Overlays       []any             `json:"overlays,omitempty"`
@@ -233,6 +239,11 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 	if err := validateCaptionBurnRequest(r); err != nil {
 		return nil, nil, err
 	}
+	if strings.TrimSpace(r.FontFile) != "" {
+		if err := inputPath(r.FontFile); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	if op == "estimate" {
 		return estimateResult([]string{"probe_input", "prepare_captions", "render_captions"}), nil, nil
@@ -286,6 +297,15 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 	if err != nil {
 		return nil, nil, err
 	}
+	fontsDir := ""
+	if strings.TrimSpace(r.FontFile) != "" {
+		family, err := fontFamilyName(r.FontFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		style.FontName = family
+		fontsDir = filepath.Dir(r.FontFile)
+	}
 
 	// Group into pages
 	pageSize := r.WordsPerPage
@@ -315,9 +335,10 @@ func doFFmpegCaptionBurnContext(ctx context.Context, op string, data []byte) (an
 	}
 	defer os.Remove(tmpASS)
 
-	assEscaped := strings.ReplaceAll(filepath.ToSlash(tmpASS), ":", `\:`)
-	assEscaped = strings.ReplaceAll(assEscaped, "'", `\'`)
-	vf := fmt.Sprintf("subtitles='%s'", assEscaped)
+	vf := fmt.Sprintf("subtitles='%s'", escapeFilterPath(tmpASS))
+	if fontsDir != "" {
+		vf += fmt.Sprintf(":fontsdir='%s'", escapeFilterPath(fontsDir))
+	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", r.InputPath, "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", r.OutputPath}
 	if _, err := runCommandDirContext(ctx, tmo, "", "ffmpeg", args...); err != nil {
 		return nil, nil, err
@@ -347,6 +368,7 @@ type captionPage struct {
 type captionStyle struct {
 	Position   string
 	Alignment  int // ASS numpad alignment: 2 bottom, 8 top, 5 center
+	FontName   string
 	FontSize   int
 	MarginV    int
 	MarginLR   int
@@ -441,6 +463,7 @@ func resolveCaptionStyle(r captionBurnRequest, width, height int) (captionStyle,
 
 	style := captionStyle{
 		Position:   position,
+		FontName:   "Segoe UI",
 		FontSize:   fontSize,
 		MarginLR:   (width - maxWidthPx) / 2,
 		Outline:    max(1, int(math.Round(0.075*float64(fontSize)))),
@@ -492,8 +515,12 @@ func renderCaptionASS(pages []captionPage, style captionStyle, width, height int
 	fmt.Fprintf(&b, "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n", width, height)
 	b.WriteString("[V4+ Styles]\n")
 	b.WriteString("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
-	fmt.Fprintf(&b, "Style: Default,Segoe UI,%d,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,%d,%d,%d,%d,%d,%d,1\n\n",
-		style.FontSize, style.Outline, style.Shadow, style.Alignment, style.MarginLR, style.MarginLR, style.MarginV)
+	fontName := style.FontName
+	if fontName == "" {
+		fontName = "Segoe UI"
+	}
+	fmt.Fprintf(&b, "Style: Default,%s,%d,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,%d,%d,%d,%d,%d,%d,1\n\n",
+		fontName, style.FontSize, style.Outline, style.Shadow, style.Alignment, style.MarginLR, style.MarginLR, style.MarginV)
 	b.WriteString("[Events]\n")
 	b.WriteString("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
 	for _, page := range pages {
@@ -522,6 +549,102 @@ func formatASSTime(seconds float64) string {
 	s := (totalCS % 6000) / 100
 	cs := totalCS % 100
 	return fmt.Sprintf("%d:%02d:%02d.%02d", h, m, s, cs)
+}
+
+func escapeFilterPath(path string) string {
+	escaped := strings.ReplaceAll(filepath.ToSlash(path), ":", `\:`)
+	return strings.ReplaceAll(escaped, "'", `\'`)
+}
+
+// fontFamilyName reads the family name (name ID 16, else 1) from a
+// TrueType/OpenType font file, so libass can be told which face in
+// fontsdir to use. A .ttc collection yields its first face.
+func fontFamilyName(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", failure("input_not_found", "unable to read font_file", nil)
+	}
+	bad := failure("invalid_request", "font_file is not a TrueType/OpenType font with a family name", nil)
+	if len(data) < 12 {
+		return "", bad
+	}
+	base := 0
+	if string(data[:4]) == "ttcf" {
+		if len(data) < 16 {
+			return "", bad
+		}
+		base = int(binary.BigEndian.Uint32(data[12:16]))
+	}
+	if base+12 > len(data) {
+		return "", bad
+	}
+	numTables := int(binary.BigEndian.Uint16(data[base+4 : base+6]))
+	nameOffset, nameLength := 0, 0
+	for i := 0; i < numTables; i++ {
+		rec := base + 12 + i*16
+		if rec+16 > len(data) {
+			return "", bad
+		}
+		if string(data[rec:rec+4]) == "name" {
+			nameOffset = int(binary.BigEndian.Uint32(data[rec+8 : rec+12]))
+			nameLength = int(binary.BigEndian.Uint32(data[rec+12 : rec+16]))
+		}
+	}
+	if nameOffset == 0 || nameOffset+6 > len(data) || nameOffset+nameLength > len(data) {
+		return "", bad
+	}
+	table := data[nameOffset : nameOffset+nameLength]
+	count := int(binary.BigEndian.Uint16(table[2:4]))
+	storage := int(binary.BigEndian.Uint16(table[4:6]))
+	// Prefer typographic family (16) over legacy family (1), and a
+	// Windows/Unicode record over a Macintosh one.
+	best, bestScore := "", -1
+	for i := 0; i < count; i++ {
+		rec := 6 + i*12
+		if rec+12 > len(table) {
+			break
+		}
+		platform := binary.BigEndian.Uint16(table[rec : rec+2])
+		encoding := binary.BigEndian.Uint16(table[rec+2 : rec+4])
+		language := binary.BigEndian.Uint16(table[rec+4 : rec+6])
+		nameID := binary.BigEndian.Uint16(table[rec+6 : rec+8])
+		length := int(binary.BigEndian.Uint16(table[rec+8 : rec+10]))
+		offset := storage + int(binary.BigEndian.Uint16(table[rec+10:rec+12]))
+		if (nameID != 16 && nameID != 1) || offset+length > len(table) || length == 0 {
+			continue
+		}
+		raw := table[offset : offset+length]
+		var name string
+		score := 0
+		switch {
+		case platform == 3 && (encoding == 1 || encoding == 10), platform == 0:
+			units := make([]uint16, len(raw)/2)
+			for j := range units {
+				units[j] = binary.BigEndian.Uint16(raw[j*2 : j*2+2])
+			}
+			name = string(utf16.Decode(units))
+			score = 2
+			if language == 0x409 {
+				score = 3
+			}
+		case platform == 1 && encoding == 0:
+			name = string(raw)
+			score = 1
+		default:
+			continue
+		}
+		if nameID == 16 {
+			score += 4
+		}
+		name = strings.TrimSpace(strings.ReplaceAll(name, ",", " "))
+		if name != "" && score > bestScore {
+			best, bestScore = name, score
+		}
+	}
+	if best == "" {
+		return "", bad
+	}
+	return best, nil
 }
 
 func applyWordCorrections(segments []transcriptSegment, corrections map[string]string) []transcriptSegment {
