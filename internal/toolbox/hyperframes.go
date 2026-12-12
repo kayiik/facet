@@ -40,8 +40,13 @@ type hyperframesRequest struct {
 // installer pins under the runtime's dependencies.
 const hyperframesEnv = "FACET_HYPERFRAMES"
 
-// hyperframesPinned is where the installer places the pinned HyperFrames CLI.
+// hyperframesPinned is the pinned HyperFrames CLI this facet runs: its own
+// runtime's copy, else the installed runtime's under Facet's home, else
+// where its own runtime would keep it (for the missing report).
 func hyperframesPinned() string {
+	if found := runtimeDependencyLookup("hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs"); found != "" {
+		return found
+	}
 	return runtimeDependency("hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs")
 }
 
@@ -55,8 +60,7 @@ func hyperframesGSAP() string {
 			return sibling
 		}
 	}
-	pinned := runtimeDependency("hyperframes", "node_modules", "gsap", "dist", "gsap.min.js")
-	if pinned != "" && fileExists(pinned) {
+	if pinned := runtimeDependencyLookup("hyperframes", "node_modules", "gsap", "dist", "gsap.min.js"); pinned != "" {
 		return pinned
 	}
 	return ""

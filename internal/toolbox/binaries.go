@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kayiik/facet/internal/facethome"
 )
 
 // Runtime layout.
@@ -67,7 +69,8 @@ func UseExecutable(exe string) (restore func()) {
 }
 
 // runtimeDependency joins parts under <runtime>/dependencies, or returns ""
-// when the runtime directory is unknown.
+// when the runtime directory is unknown. This is the install target: where
+// `facet install` puts a component for this executable.
 func runtimeDependency(parts ...string) string {
 	root := runtimeRoot()
 	if root == "" {
@@ -79,35 +82,101 @@ func runtimeDependency(parts ...string) string {
 // RuntimeDependency joins parts under <runtime>/dependencies, or returns "".
 func RuntimeDependency(parts ...string) string { return runtimeDependency(parts...) }
 
+// dependencyRoots are the runtimes whose installed components this facet may
+// run, in order: its own runtime first, then the installed runtime under
+// Facet's home (<home>/current, the installer's symlink to
+// <home>/runtimes/<version>), then Facet's home itself when it is laid out
+// as a runtime. A loose or development binary beside no components still
+// finds the Piper, voices and HyperFrames the installer placed in
+// ~/.facet, instead of reporting them missing while they sit on disk.
+//
+// Facet's home is FACET_HOME-scoped, so a second Toolkit with its own
+// FACET_HOME (the Facet App's) never picks up the user-wide install: its
+// fallback is its own home, or nothing.
+func dependencyRoots() []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(root string) {
+		if root == "" {
+			return
+		}
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		root = filepath.Clean(root)
+		if !seen[root] {
+			seen[root] = true
+			roots = append(roots, root)
+		}
+	}
+	add(runtimeRoot())
+	if home := facethome.Dir(); home != "" {
+		add(filepath.Join(home, "current"))
+		add(home)
+	}
+	return roots
+}
+
+// runtimeDependencyLookup returns the first existing copy of a dependency
+// across dependencyRoots, or "". Resolution uses it; installation does not
+// (runtimeDependency stays this executable's own runtime).
+func runtimeDependencyLookup(parts ...string) string {
+	for _, root := range dependencyRoots() {
+		candidate := filepath.Join(append([]string{root, "dependencies"}, parts...)...)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// RuntimeDependencyLookup returns the first existing copy of a dependency
+// this facet would run, or "".
+func RuntimeDependencyLookup(parts ...string) string {
+	return runtimeDependencyLookup(parts...)
+}
+
+// dependencySearchPaths names every place a dependency was looked for, for
+// a dependency_missing report an agent can act on.
+func dependencySearchPaths(parts ...string) []string {
+	var paths []string
+	for _, root := range dependencyRoots() {
+		paths = append(paths, filepath.Join(append([]string{root, "dependencies"}, parts...)...))
+	}
+	return paths
+}
+
 // runtimeBinary returns the private copy of program installed under
 // <runtime>/dependencies, or "" when there is none. Only programs the
 // installer actually places there are looked up.
 func runtimeBinary(program string) string {
-	var candidate string
+	var parts []string
 	switch name := strings.ToLower(strings.TrimSpace(program)); name {
 	case "ffmpeg", "ffprobe":
 		if runtime.GOOS == "windows" {
-			candidate = runtimeDependency("ffmpeg", "bin", name+".exe")
+			parts = []string{"ffmpeg", "bin", name + ".exe"}
 		} else {
-			candidate = runtimeDependency("ffmpeg", "bin", name)
+			parts = []string{"ffmpeg", "bin", name}
 		}
 	case "node":
 		if runtime.GOOS == "windows" {
-			candidate = runtimeDependency("node", "node.exe")
+			parts = []string{"node", "node.exe"}
 		} else {
-			candidate = runtimeDependency("node", "bin", "node")
+			parts = []string{"node", "bin", "node"}
 		}
 	case "piper":
 		if runtime.GOOS == "windows" {
-			candidate = runtimeDependency("piper", "Scripts", "piper.exe")
+			parts = []string{"piper", "Scripts", "piper.exe"}
 		} else {
-			candidate = runtimeDependency("piper", "bin", "piper")
+			parts = []string{"piper", "bin", "piper"}
 		}
-	}
-	if candidate == "" || !executableFile(candidate) {
+	default:
 		return ""
 	}
-	return candidate
+	if candidate := runtimeDependencyLookup(parts...); candidate != "" && executableFile(candidate) {
+		return candidate
+	}
+	return ""
 }
 
 // privateBrowser returns the Chrome headless shell installed under
@@ -119,7 +188,7 @@ func privateBrowser() string {
 		names = []string{"chrome-headless-shell.exe"}
 	}
 	for _, name := range names {
-		if candidate := runtimeDependency("browser", name); candidate != "" && executableFile(candidate) {
+		if candidate := runtimeDependencyLookup("browser", name); candidate != "" && executableFile(candidate) {
 			return candidate
 		}
 	}
