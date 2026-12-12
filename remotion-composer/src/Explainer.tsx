@@ -1,6 +1,7 @@
 import {
   AbsoluteFill,
   Audio,
+  Freeze,
   Img,
   OffthreadVideo,
   Sequence,
@@ -590,18 +591,45 @@ const BackgroundVideoLayer: React.FC<{
 //
 // `lead` covers the longest entrance in the composer (a comparison card's
 // staggered indicator, ~52 frames; a hero title's per-character stagger,
-// 1.2 frames a character plus settle). It is capped so the cut's local clock
-// never reaches the composition's final fade-out zone (charts, section
-// titles and media fade out in the last ~15 frames): a first cut that runs
-// to the end of the film gets a shorter lead rather than an early fade-out.
-function openLeadFrames(cut: Cut, fps: number, durationInFrames: number, cutFrames: number): number {
+// 1.2 frames a character plus settle).
+//
+// A first cut that ends well before the film does simply starts its clock
+// `lead` frames in, capped so the local clock never reaches the
+// composition's final fade-out zone (charts, section titles and media fade
+// out in the last ~15 frames, keyed to the composition duration).
+//
+// A first cut that runs to the end of the film — the single-cut case —
+// cannot use that cap: cutFrames ≈ durationInFrames, so the cap leaves a
+// lead of 0 and frame 0 is flat again (#91). It gets a real lead instead,
+// and its local clock is warped (see the render below): local time runs
+// from `lead` at frame 0 to durationInFrames at the cut's end, so the
+// entrance is settled in the poster frame, every timed reveal still
+// happens in order, and the final fade-out lands in the film's last
+// frames rather than `lead` frames early. The lead is capped at half the
+// film (and clear of the fade-out zone) so very short films still move.
+function openingClock(
+  cut: Cut,
+  fps: number,
+  durationInFrames: number,
+  cutFrames: number,
+  from: number,
+): { lead: number; warpToEnd: boolean } {
   let lead = 60;
   if (cut.type === "hero_title" && cut.text) {
     const chars = cut.text.replace(/\s+/g, " ").trim().length;
     lead = Math.max(lead, Math.ceil(chars * 1.2) + 25);
   }
   const fadeOutMargin = Math.max(15, Math.ceil(fps * 0.5));
-  return Math.min(lead, Math.max(0, durationInFrames - fadeOutMargin - cutFrames));
+  if (from + cutFrames >= durationInFrames - fadeOutMargin) {
+    return {
+      lead: Math.min(lead, Math.floor(durationInFrames / 2), Math.max(0, durationInFrames - fadeOutMargin - 1)),
+      warpToEnd: true,
+    };
+  }
+  return {
+    lead: Math.min(lead, Math.max(0, durationInFrames - fadeOutMargin - cutFrames)),
+    warpToEnd: false,
+  };
 }
 
 // sceneBackground is the colour a staged scene paints behind its content:
@@ -643,7 +671,7 @@ const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig; openCard?: boolean
   // Use transparent bg so the animated gradient background shows through
   // When no explicit backgroundColor on the cut, inherit from theme.
   // The opening card renders over the animated backdrop instead of a flat
-  // field, so frame 0 is a real poster (see openLeadFrames): a flat card
+  // field, so frame 0 is a real poster (see openingClock): a flat card
   // background plus small text stays more than 95% uniform.
   const bgColor = openCard ? "transparent" : sceneBackground(cut, theme);
   const textColor = cut.color || theme.textColor;
@@ -950,6 +978,7 @@ function isFullFrame(cut: Cut): boolean {
 export const Explainer: React.FC<ExplainerProps> = (props) => {
   const { cuts, overlays, captions, audio, cues, pace } = props;
   const { fps, durationInFrames, width, height } = useVideoConfig();
+  const frame = useCurrentFrame();
   const portrait = height > width;
 
   const theme = resolveTheme(props as Record<string, unknown>);
@@ -993,12 +1022,23 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
             ? Math.max(1, Math.round((cut.transition_duration ?? theme.transitionDuration) * fps))
             : 0;
         // The first cut opens the film: its entrance is already settled at
-        // frame 0 (see openLeadFrames) and it renders over the animated
+        // frame 0 (see openingClock) and it renders over the animated
         // backdrop instead of a flat card field, so the poster frame carries
         // the opening card. Later cuts are untouched.
         const isFirst = i === 0;
         const seqFrames = Math.max(1, end - from + linger);
-        const lead = isFirst ? openLeadFrames(cut, fps, durationInFrames, seqFrames) : 0;
+        const opening = isFirst
+          ? openingClock(cut, fps, durationInFrames, seqFrames, from)
+          : { lead: 0, warpToEnd: false };
+        const lead = opening.lead;
+        // Warped local clock for a first cut that runs to the end (#91):
+        // `lead` at the cut's first frame, durationInFrames at its end, so
+        // the scene clock stays out of the final fade-out zone until the
+        // film's own last frames. Freeze pins the children's frame to it.
+        const warpedLocal = Math.min(
+          durationInFrames,
+          Math.max(lead, lead + ((frame - from) * (durationInFrames - lead)) / seqFrames),
+        );
         const scene = <SceneRenderer cut={cut} theme={theme} openCard={isFirst} />;
         const content = isFullFrame(cut) ? (
           scene
@@ -1014,7 +1054,9 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
         return (
           <Sequence key={cut.id} from={from} durationInFrames={seqFrames}>
             <TransitionFrame kind={enterKind} frames={enterFrames}>
-              {lead > 0 ? (
+              {lead > 0 && opening.warpToEnd ? (
+                <Freeze frame={warpedLocal}>{content}</Freeze>
+              ) : lead > 0 ? (
                 <Sequence from={-lead} durationInFrames={seqFrames + lead}>
                   {content}
                 </Sequence>
