@@ -242,7 +242,7 @@ func renderHyperFramesFile(ctx context.Context, tmo time.Duration, r hyperframes
 	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
 	}
-	stdout, _, events, err := runHyperFrames(ctx, tmo, workspace, true, operation, "render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality)
+	stdout, _, events, err := runHyperFrames(ctx, tmo, workspace, true, operation, hyperframesRenderArgs(absOut, fps, quality)...)
 	if err != nil {
 		return nil, nil, hyperframesFailure("render", stdout, err)
 	}
@@ -257,6 +257,15 @@ func renderHyperFramesFile(ctx context.Context, tmo time.Duration, r hyperframes
 		"workspace":       workspace,
 		"progress_events": events,
 	}, nil, nil
+}
+
+// hyperframesRenderArgs builds the HyperFrames CLI render invocation. The
+// "render" subcommand must be the first argument: runHyperFrames' operation
+// parameter is only a progress label and is never passed to the CLI. The
+// canvas_compose hyperframes dispatch once omitted it, so the CLI read the
+// output path as an unknown command (found running C5, facet#94).
+func hyperframesRenderArgs(absOut string, fps int, quality string) []string {
+	return []string{"render", "--output", absOut, "--fps", strconv.Itoa(fps), "--quality", quality}
 }
 
 // runHyperFrames runs the pinned HyperFrames CLI with node in the workspace.
