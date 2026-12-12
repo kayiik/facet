@@ -172,6 +172,10 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 	for _, key := range []string{"PEXELS_API_KEY", "PIXABAY_API_KEY", "FACET_PIPER_MODEL", hyperframesEnv} {
 		t.Setenv(key, "")
 	}
+	// Resolution falls back to the installed runtime under Facet's home;
+	// isolate it so a developer machine's ~/.facet cannot change what a
+	// scaffold copies (or which components report configured).
+	t.Setenv("FACET_HOME", t.TempDir())
 	out := func(name string) string { return filepath.Join(f.dir, "out", name) }
 	target := map[string]any{"width": 240, "height": 320, "fps": 24, "fit": "cover", "video_codec": "h264", "pixel_format": "yuv420p", "audio_codec": "aac", "audio_sample_rate": 48000, "audio_channels": 2}
 	req := func(v map[string]any) func(*testing.T) any { return func(*testing.T) any { return v } }
