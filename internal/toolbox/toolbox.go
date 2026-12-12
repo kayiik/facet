@@ -1339,6 +1339,7 @@ var resultSchemas = map[string]any{
 		"rendered_frames":   integerSchema(),
 		"frame_hashes":      describedSchema(objectArraySchema([]string{"frame", "sha256", "md5"}, map[string]any{"frame": integerSchema(), "sha256": stringSchema(), "md5": stringSchema()}), "per-frame SHA-256 and MD5 receipts"),
 		"determinism_check": describedSchema(map[string]any{"type": "object"}, "validate and render with determinism_check: pass/fail and frame comparisons"),
+		"progress_events":   describedSchema(integerSchema(), "validate and render: progress milestones reported while running (frames done/total with ETA, via CLI stderr or MCP progress)"),
 	}),
 	"hyperframes_compose": objectSchema([]string{"operation"}, map[string]any{
 		"outputs":          describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "Output files keyed by layout aspect when shapes are requested."),
@@ -1355,6 +1356,7 @@ var resultSchemas = map[string]any{
 		"raw":              describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
 		"block_name":       describedSchema(stringSchema(), "add_block"),
 		"output":           describedSchema(stringSchema(), "render and render_existing: the rendered video"),
+		"progress_events":  describedSchema(integerSchema(), "lint, validate, inspect, check, render and render_existing: progress milestones reported while running (via CLI stderr or MCP progress)"),
 	}),
 	"audio_mix": mediaOutputResultSchema([]string{"loudnorm"}),
 	"music_library": objectSchema([]string{"library_dir", "exists", "track_count", "tracks"}, map[string]any{

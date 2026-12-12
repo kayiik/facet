@@ -589,7 +589,9 @@ function buildHarnessHTML(entryRelUrl) {
       titleBaselineY,
       drawVideo,
     });
-    return { frame, t };
+    // Violations ride back with the frame: a separate evaluate per frame
+    // was a third CDP round-trip for every frame rendered (facet#97).
+    return { frame, t, violations: window.__facetViolations || [] };
   };
 
   ${posterFade.toString()}
@@ -946,19 +948,21 @@ async function captureFramesPass({
     if (onProgress) onProgress({ stage, done: 0, total: targetFrames.length });
     let doneFrames = 0;
     for (const frame of targetFrames) {
-      await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
+      const rendered = await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
         throw new Error(
           `External network request blocked during render: ${networkViolations.join(", ")}`
         );
       }
-      const violations = await evalChecked(cdp, "window.__facetViolations || []");
+      const violations = rendered?.violations;
       if (Array.isArray(violations) && violations.length > 0) {
         throw new Error(violations[0]);
       }
       const shot = await cdp.send("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
+        // No optimizeForSpeed: it changes the PNG bytes, and frame_hashes
+        // are receipts that must stay comparable across versions.
       });
       const pngBuf = Buffer.from(shot.data, "base64");
       const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
@@ -1028,6 +1032,11 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath, audioOffse
   args.push(...ffmpegAudioArgs({ audioPath, audioOffsetSec, audioDurationSec }));
   args.push(
     "-c:v", "libx264",
+    // veryfast at the same CRF: ~2x the encode speed of the medium
+    // default for ~2% larger files (measured, facet#97). Capture is
+    // usually the bottleneck; a cheaper encode stops competing with it
+    // for CPU on small machines.
+    "-preset", "veryfast",
     "-pix_fmt", "yuv420p",
     "-movflags", "+faststart",
     outputPath
@@ -1045,11 +1054,14 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath, audioOffse
     });
   });
 
+  let stdinError = null;
+  proc.stdin.on("error", (err) => { stdinError = err; });
   const writeFrame = (buf) =>
     new Promise((resolve, reject) => {
-      if (!proc.stdin.write(buf)) {
-        proc.stdin.once("drain", resolve);
-        proc.stdin.once("error", reject);
+      if (stdinError) {
+        reject(stdinError);
+      } else if (!proc.stdin.write(buf)) {
+        proc.stdin.once("drain", () => (stdinError ? reject(stdinError) : resolve()));
       } else {
         resolve();
       }
