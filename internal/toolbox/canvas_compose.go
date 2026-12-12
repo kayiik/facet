@@ -318,7 +318,7 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if fps <= 0 {
 		fps = 30
 	}
-	stdout, _, err := runHyperFrames(ctx, tmo, staged, true, "render", "--output", absOut, "--fps", strconv.Itoa(int(math.Round(fps))), "--quality", "standard")
+	stdout, _, events, err := runHyperFrames(ctx, tmo, staged, true, "render", "--output", absOut, "--fps", strconv.Itoa(int(math.Round(fps))), "--quality", "standard")
 	if err != nil {
 		return nil, nil, hyperframesFailure("render", stdout, err)
 	}
@@ -328,6 +328,7 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	return map[string]any{
 		"operation": "render", "contract": string(recipes.ContractHyperFrames),
 		"recipe": resolved.id, "entry": resolved.entryRel, "output": outPath,
+		"progress_events": events,
 	}, nil, nil
 }
 
@@ -471,10 +472,27 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		}
 		args = append(args, canvasRunnerFlags(r, resolved, operation)...)
 
-		stdout, stderr, err := runCommandDirOutputEnv(ctx, tmo, "", nil, "node", args...)
+		// Stream the runner's stderr: facet-progress lines become
+		// milestones as frames complete (facet#97), and a silent stage
+		// heartbeats. The timeout names this stage and last progress.
+		reporter := newCanvasProgressReporter(ctx, operation)
+		stage := "canvas_compose " + operation
+		reportProgress(ctx, Progress{Tool: "canvas_compose", Stage: operation,
+			Message: stage + ": starting (" + resolved.id + ")"})
+		stdout, stderr, err := runCommandStreaming(ctx, tmo, "", nil, stage,
+			func(stream, line string) {
+				if stream == "stderr" {
+					reporter.line(line)
+				}
+			},
+			func(elapsed time.Duration) {
+				reportProgress(ctx, Progress{Tool: "canvas_compose", Stage: operation,
+					Message: fmt.Sprintf("%s: still running (%s elapsed)", stage, elapsed)})
+			},
+			"node", args...)
 		if err != nil {
 			var tf *toolFailure
-			msg := strings.TrimSpace(string(stderr))
+			msg := strings.TrimSpace(stripCanvasProgressLines(string(stderr)))
 			if errors.As(err, &tf) {
 				if msg == "" {
 					if s, ok := tf.err.Details["stderr"].(string); ok {
@@ -508,6 +526,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			parsed["warnings"] = merged
 			propWarnings = merged
 		}
+		parsed["progress_events"] = reporter.count()
 		parsed["operation"] = operation
 		parsed["contract"] = string(recipes.ContractCanvasFrame)
 		parsed["recipe"] = resolved.id
@@ -612,4 +631,17 @@ func materializeCanvasRunner() (string, func(), error) {
 		return "", func() {}, err
 	}
 	return name, func() { _ = os.Remove(name) }, nil
+}
+
+// stripCanvasProgressLines removes facet-progress lines from runner
+// stderr so an error message carries the failure, not progress spam.
+func stripCanvasProgressLines(stderr string) string {
+	var kept []string
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), canvasProgressPrefix) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }

@@ -286,11 +286,11 @@ func MayCharge(tool string) bool { return chargeableTools[tool] }
 // to be non-deterministic; it is simply unproven, and claiming a guarantee
 // nobody measured is how the false documentation in this repo got written.
 var deterministicTools = map[string]bool{
-	"video_trimmer": true,
+	"video_trimmer":  true,
 	"color_grade":    true,
 	"subtitle_gen":   true,
 	"canvas_compose": true,
-	"video_compose": true,
+	"video_compose":  true,
 	"media_probe":    true,
 	"audio_probe":    true,
 	"scene_detect":   true,
@@ -340,9 +340,9 @@ func ChargeableTools() []string {
 // operation writes nothing, but its review operation writes frames, so the
 // tool as a whole is not read-only.
 var readOnlyTools = map[string]bool{
-	"media_probe":   true, "audio_probe":   true, "music_library": true,
+	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check":  true, "plan_check": true,
+	"script_check": true, "plan_check": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -1067,8 +1067,8 @@ var schemas = map[string]any{
 		"delivery_mode":      describedSchema(booleanSchema(), "Reject a render that opens on a blank frame."),
 		"operation":          map[string]any{"enum": []string{"doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"}},
 		"workspace_path":     map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "block_name": map[string]any{"type": "string"},
-		"cues_path": map[string]any{"type": "string", "description": "a cues.json document to inject into the workspace (scaffold_workspace)"},
-		"pace":      map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times (scaffold_workspace)"},
+		"cues_path":        map[string]any{"type": "string", "description": "a cues.json document to inject into the workspace (scaffold_workspace)"},
+		"pace":             map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times (scaffold_workspace)"},
 		"width":            map[string]any{"type": "integer", "minimum": 16, "default": 1920, "description": "scaffold_workspace: composition width in pixels"},
 		"height":           map[string]any{"type": "integer", "minimum": 16, "default": 1080, "description": "scaffold_workspace: composition height in pixels"},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "scaffold_workspace: composition duration in seconds"},
@@ -1339,28 +1339,30 @@ var resultSchemas = map[string]any{
 		"rendered_frames":   integerSchema(),
 		"frame_hashes":      describedSchema(objectArraySchema([]string{"frame", "sha256", "md5"}, map[string]any{"frame": integerSchema(), "sha256": stringSchema(), "md5": stringSchema()}), "per-frame SHA-256 and MD5 receipts"),
 		"determinism_check": describedSchema(map[string]any{"type": "object"}, "validate and render with determinism_check: pass/fail and frame comparisons"),
+		"progress_events":   describedSchema(integerSchema(), "validate and render: progress milestones reported while running (frames done/total with ETA, via CLI stderr or MCP progress)"),
 	}),
 	"hyperframes_compose": objectSchema([]string{"operation"}, map[string]any{
-		"outputs":       describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "Output files keyed by layout aspect when shapes are requested."),
-		"operation":     enumSchema("doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"),
-		"runtime_check": describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
-		"workspace":     describedSchema(stringSchema(), "scaffold_workspace, render and render_existing"),
-		"cut_count":     describedSchema(integerSchema(), "scaffold_workspace"),
+		"outputs":          describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "Output files keyed by layout aspect when shapes are requested."),
+		"operation":        enumSchema("doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"),
+		"runtime_check":    describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
+		"workspace":        describedSchema(stringSchema(), "scaffold_workspace, render and render_existing"),
+		"cut_count":        describedSchema(integerSchema(), "scaffold_workspace"),
 		"width":            describedSchema(integerSchema(), "scaffold_workspace: composition width written"),
 		"height":           describedSchema(integerSchema(), "scaffold_workspace: composition height written"),
 		"duration_seconds": describedSchema(numberSchema(), "scaffold_workspace: composition duration written"),
 		"gsap_vendored":    describedSchema(booleanSchema(), "scaffold_workspace: whether assets/vendor/gsap.min.js was copied from the local install (offline rendering needs it)"),
-		"files":         describedSchema(stringArraySchema(), "scaffold_workspace: the files written"),
-		"report":        describedSchema(map[string]any{}, "lint, validate, inspect, check and add_block: the HyperFrames CLI's own JSON report"),
-		"raw":           describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
-		"block_name":    describedSchema(stringSchema(), "add_block"),
-		"output":        describedSchema(stringSchema(), "render and render_existing: the rendered video"),
+		"files":            describedSchema(stringArraySchema(), "scaffold_workspace: the files written"),
+		"report":           describedSchema(map[string]any{}, "lint, validate, inspect, check and add_block: the HyperFrames CLI's own JSON report"),
+		"raw":              describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
+		"block_name":       describedSchema(stringSchema(), "add_block"),
+		"output":           describedSchema(stringSchema(), "render and render_existing: the rendered video"),
+		"progress_events":  describedSchema(integerSchema(), "lint, validate, inspect, check, render and render_existing: progress milestones reported while running (via CLI stderr or MCP progress)"),
 	}),
 	"audio_mix": mediaOutputResultSchema([]string{"loudnorm"}),
 	"music_library": objectSchema([]string{"library_dir", "exists", "track_count", "tracks"}, map[string]any{
 		"library_dir": stringSchema(), "exists": booleanSchema(), "track_count": integerSchema(), "total_duration_seconds": numberSchema(),
 		"guidance": describedSchema(stringSchema(), "when the library is missing or empty: where tracks come from"),
-		"tracks": objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
+		"tracks":   objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
 	}),
 	"direct_clip_search": objectSchema([]string{"output_dir", "clips_downloaded", "total_clips", "clips"}, map[string]any{
 		"output_dir": stringSchema(), "clips_downloaded": integerSchema(), "total_clips": integerSchema(),
@@ -2051,30 +2053,7 @@ func runCommandDirOutput(parent context.Context, timeout time.Duration, dir, pro
 // runCommandDirOutputEnv is runCommandDirOutput with the program's
 // environment; nil inherits this process's.
 func runCommandDirOutputEnv(parent context.Context, timeout time.Duration, dir string, env []string, program string, args ...string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	resolved, err := lookPath(program)
-	if err != nil {
-		return nil, nil, failure("dependency_missing", program+" is not available", nil)
-	}
-	cmd := newCommand(ctx, resolved, args...)
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	if env != nil {
-		cmd.Env = env
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return []byte(bounded(stdout.String())), nil, failure("command_timeout", timeoutMessage(program, timeout), map[string]any{"stderr": bounded(stderr.String())})
-	}
-	if err != nil && !exitedCleanly(cmd, err) {
-		return nil, nil, failure("command_failed", program+" failed", map[string]any{"stderr": bounded(stderr.String()), "error": bounded(err.Error()), "output": bounded(stdout.String())})
-	}
-	return stdout.Bytes(), stderr.Bytes(), nil
+	return runCommandStreaming(parent, timeout, dir, env, "", nil, nil, program, args...)
 }
 
 func parseFloat(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }

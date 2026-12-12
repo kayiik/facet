@@ -40,6 +40,13 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
+// Progress lines go to stderr as `facet-progress {json}` so stdout stays
+// the single result JSON. The Go caller streams stderr and turns these
+// into progress milestones (facet#97: renders were silent for minutes).
+export function formatProgressLine({ stage, done, total }) {
+  return "facet-progress " + JSON.stringify({ stage, done, total });
+}
+
 // ---------------------------------------------------------------------------
 // Manifest validation, seeded RNG, and slice bounds (exported for unit tests)
 // ---------------------------------------------------------------------------
@@ -582,7 +589,9 @@ function buildHarnessHTML(entryRelUrl) {
       titleBaselineY,
       drawVideo,
     });
-    return { frame, t };
+    // Violations ride back with the frame: a separate evaluate per frame
+    // was a third CDP round-trip for every frame rendered (facet#97).
+    return { frame, t, violations: window.__facetViolations || [] };
   };
 
   ${posterFade.toString()}
@@ -825,6 +834,8 @@ async function captureFramesPass({
   config,
   onReady,
   onFrameBuffer,
+  stage = "render",
+  onProgress,
 }) {
   const chrome = launchChromium(browserPath);
   let cdp = null;
@@ -934,20 +945,24 @@ async function captureFramesPass({
 
     const hashes = [];
     let posterStats = null;
+    if (onProgress) onProgress({ stage, done: 0, total: targetFrames.length });
+    let doneFrames = 0;
     for (const frame of targetFrames) {
-      await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
+      const rendered = await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
         throw new Error(
           `External network request blocked during render: ${networkViolations.join(", ")}`
         );
       }
-      const violations = await evalChecked(cdp, "window.__facetViolations || []");
+      const violations = rendered?.violations;
       if (Array.isArray(violations) && violations.length > 0) {
         throw new Error(violations[0]);
       }
       const shot = await cdp.send("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
+        // No optimizeForSpeed: it changes the PNG bytes, and frame_hashes
+        // are receipts that must stay comparable across versions.
       });
       const pngBuf = Buffer.from(shot.data, "base64");
       const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
@@ -959,6 +974,8 @@ async function captureFramesPass({
       if (onFrameBuffer) {
         await onFrameBuffer(pngBuf, frame);
       }
+      doneFrames++;
+      if (onProgress) onProgress({ stage, done: doneFrames, total: targetFrames.length });
     }
 
     if (networkViolations.length > 0) {
@@ -1015,6 +1032,11 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath, audioOffse
   args.push(...ffmpegAudioArgs({ audioPath, audioOffsetSec, audioDurationSec }));
   args.push(
     "-c:v", "libx264",
+    // veryfast at the same CRF: ~2x the encode speed of the medium
+    // default for ~2% larger files (measured, facet#97). Capture is
+    // usually the bottleneck; a cheaper encode stops competing with it
+    // for CPU on small machines.
+    "-preset", "veryfast",
     "-pix_fmt", "yuv420p",
     "-movflags", "+faststart",
     outputPath
@@ -1032,11 +1054,14 @@ function startFFmpegEncoder({ ffmpegPath, fps, outputPath, audioPath, audioOffse
     });
   });
 
+  let stdinError = null;
+  proc.stdin.on("error", (err) => { stdinError = err; });
   const writeFrame = (buf) =>
     new Promise((resolve, reject) => {
-      if (!proc.stdin.write(buf)) {
-        proc.stdin.once("drain", resolve);
-        proc.stdin.once("error", reject);
+      if (stdinError) {
+        reject(stdinError);
+      } else if (!proc.stdin.write(buf)) {
+        proc.stdin.once("drain", () => (stdinError ? reject(stdinError) : resolve()));
       } else {
         resolve();
       }
@@ -1101,6 +1126,8 @@ export async function runCanvasComposition(opts) {
         browserPath: opts.browserPath,
         origin,
         config,
+        stage: "validate pass 1",
+        onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
@@ -1113,6 +1140,8 @@ export async function runCanvasComposition(opts) {
         origin,
         frames: checkFrames,
         config,
+        stage: "validate pass 2",
+        onProgress: opts.onProgress,
       });
       const comparisons = [];
       for (let i = 0; i < checkFrames.length; i++) {
@@ -1162,6 +1191,8 @@ export async function runCanvasComposition(opts) {
         browserPath: opts.browserPath,
         origin,
         config,
+        stage: "render",
+        onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
@@ -1183,6 +1214,9 @@ export async function runCanvasComposition(opts) {
         },
         onFrameBuffer: (buf) => enc.writeFrame(buf),
       });
+      if (opts.onProgress) {
+        opts.onProgress({ stage: "encode", done: pass.hashes.length, total: pass.hashes.length });
+      }
       await enc.finish();
     } catch (err) {
       if (enc) enc.kill();
@@ -1273,6 +1307,9 @@ if (isMain) {
     if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.browserPath) throw new Error("--browser is required");
     if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
+    opts.onProgress = (progress) => {
+      process.stderr.write(formatProgressLine(progress) + "\n");
+    };
     const result = await runCanvasComposition(opts);
     process.stdout.write(JSON.stringify(result) + "\n");
   } catch (err) {
