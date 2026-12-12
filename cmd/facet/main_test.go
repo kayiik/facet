@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,8 +54,8 @@ func TestHelpAndInvalidInputsDoNotWrite(t *testing.T) {
 		want string
 	}{
 		{"help", []string{"--help"}, true, "Usage:"},
-		{"doctor-help", []string{"doctor", "--help"}, true, "Usage of doctor"},
-		{"mcp-help", []string{"mcp", "--help"}, true, "Usage of mcp"},
+		{"doctor-help", []string{"doctor", "--help"}, true, "usage: facet doctor"},
+		{"mcp-help", []string{"mcp", "--help"}, true, "usage: facet mcp"},
 		{"command", []string{"bogus"}, false, "Unknown command"},
 		{"removed-init", []string{"init"}, false, "Unknown command"},
 		{"removed-ui", []string{"ui"}, false, "Unknown command"},
@@ -97,5 +98,30 @@ func TestVersionComesFromTheSingleVariable(t *testing.T) {
 	out, code := runCLI(t, dir, home, "", "version")
 	if code != 0 || strings.TrimSpace(out) != "facet v"+Version {
 		t.Fatalf("version exit=%d output=%q want facet v%s", code, out, Version)
+	}
+}
+
+// Every command answers --help the same way: usage on stdout, zero exit,
+// no writes. Recipes used to call --help an unknown operation and
+// pipelines answered a JSON error.
+func TestEveryCommandHelpIsUniform(t *testing.T) {
+	for command := range commandHelp {
+		for _, args := range [][]string{{command, "--help"}, {"help", command}} {
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != 0 {
+				t.Errorf("facet %v exit=%d stderr=%s", args, code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "usage:") && !strings.Contains(stdout.String(), "usage:\n") {
+				t.Errorf("facet %v printed no usage:\n%s", args, stdout.String())
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("facet %v wrote to stderr: %s", args, stderr.String())
+			}
+		}
+	}
+	// Tools keeps its JSON help envelope.
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"tools", "--help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"operation": "help"`) {
+		t.Fatalf("tools --help exit=%d output=%s", code, stdout.String())
 	}
 }
