@@ -287,15 +287,15 @@ func MayCharge(tool string) bool { return chargeableTools[tool] }
 // nobody measured is how the false documentation in this repo got written.
 var deterministicTools = map[string]bool{
 	"video_trimmer": true,
-	"color_grade":   true,
-	"subtitle_gen":  true,
+	"color_grade":    true,
+	"subtitle_gen":   true,
 	"canvas_compose": true,
 	"video_compose": true,
-	"media_probe":   true,
-	"audio_probe":   true,
-	"scene_detect":  true,
-	"frame_sample":  true,
-	"script_check":  true,
+	"media_probe":    true,
+	"audio_probe":    true,
+	"scene_detect":   true,
+	"frame_sample":   true,
+	"script_check":   true,
 }
 
 // Deterministic reports whether this Operation is a proven deterministic
@@ -340,9 +340,9 @@ func ChargeableTools() []string {
 // operation writes nothing, but its review operation writes frames, so the
 // tool as a whole is not read-only.
 var readOnlyTools = map[string]bool{
-	"media_probe": true, "audio_probe": true, "music_library": true,
+	"media_probe":   true, "audio_probe":   true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true,
+	"script_check":  true, "plan_check": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -1069,14 +1069,22 @@ var schemas = map[string]any{
 		"workspace_path":     map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "block_name": map[string]any{"type": "string"},
 		"cues_path": map[string]any{"type": "string", "description": "a cues.json document to inject into the workspace (scaffold_workspace)"},
 		"pace":      map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times (scaffold_workspace)"},
+		"width":            map[string]any{"type": "integer", "minimum": 16, "default": 1920, "description": "scaffold_workspace: composition width in pixels"},
+		"height":           map[string]any{"type": "integer", "minimum": 16, "default": 1080, "description": "scaffold_workspace: composition height in pixels"},
+		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "scaffold_workspace: composition duration in seconds"},
+		"fps":              map[string]any{"type": "integer", "minimum": 1, "default": 30, "description": "render/render_existing: frames per second"},
+		"quality":          map[string]any{"type": "string", "default": "standard", "description": "render/render_existing: HyperFrames render quality"},
+		"skip_contrast":    map[string]any{"type": "boolean", "default": false, "description": "lint/validate/inspect/check: skip the contrast check"},
+		"edit_decisions":   map[string]any{"type": "object", "description": "scaffold_workspace: the edit decisions record; its cuts are counted in the result"},
+		"timeout_seconds":  map[string]any{"type": "integer", "minimum": 1, "default": 1800},
 	}},
 	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"video", "duration", "output"}, "properties": map[string]any{
 		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
 		"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
 		"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 	}},
-	"music_library": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"library_dir": map[string]any{"type": "string"},
+	"music_library": map[string]any{"type": "object", "additionalProperties": false, "description": "Index the operator's local music library. Facet ships no music: an empty result carries guidance on where tracks come from.", "properties": map[string]any{
+		"library_dir": map[string]any{"type": "string", "description": "Folder of audio files; default MUSIC_LIBRARY_DIR, else ./music_library"},
 	}},
 	"direct_clip_search": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output_dir", "queries"}, "properties": map[string]any{
 		"output_dir": map[string]any{"type": "string"}, "queries": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string"}, "slot_id": map[string]any{"type": "string"}, "kind": map[string]any{"enum": []string{"video", "image", "any"}}}}},
@@ -1167,13 +1175,13 @@ var schemas = map[string]any{
 		"source_type": map[string]any{"enum": []string{"text_to_video", "image_to_video", "stock", "any"}}, "require_audio": map[string]any{"type": "boolean"},
 	}},
 	"script_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"script_path"}}, map[string]any{"required": []string{"script"}}}, "properties": map[string]any{
-		"script_path": stringSchema(), "script": map[string]any{"type": "object", "description": "a script record (schemas/artifacts/script.schema.json)"},
+		"script_path": stringSchema(), "script": scriptRecordSchema(),
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0}, "words_per_minute": map[string]any{"type": "number", "minimum": 60, "maximum": 260, "default": 150},
 		"hook_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 5}, "max_line_chars": map[string]any{"type": "integer", "minimum": 10, "default": 42},
-		"structure": map[string]any{"type": "object", "description": "the pipeline structure's beats: {beats: [{id, share}]}"},
+		"structure": structureBeatsSchema(),
 	}},
 	"plan_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"scene_plan_path"}}, map[string]any{"required": []string{"scene_plan"}}}, "properties": map[string]any{
-		"scene_plan_path": stringSchema(), "scene_plan": map[string]any{"type": "object", "description": "a scene_plan record"}, "timing_path": stringSchema(),
+		"scene_plan_path": stringSchema(), "scene_plan": scenePlanRecordSchema(), "timing_path": stringSchema(),
 		"delivery_promise": map[string]any{"enum": []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
@@ -1338,6 +1346,10 @@ var resultSchemas = map[string]any{
 		"runtime_check": describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
 		"workspace":     describedSchema(stringSchema(), "scaffold_workspace, render and render_existing"),
 		"cut_count":     describedSchema(integerSchema(), "scaffold_workspace"),
+		"width":            describedSchema(integerSchema(), "scaffold_workspace: composition width written"),
+		"height":           describedSchema(integerSchema(), "scaffold_workspace: composition height written"),
+		"duration_seconds": describedSchema(numberSchema(), "scaffold_workspace: composition duration written"),
+		"gsap_vendored":    describedSchema(booleanSchema(), "scaffold_workspace: whether assets/vendor/gsap.min.js was copied from the local install (offline rendering needs it)"),
 		"files":         describedSchema(stringArraySchema(), "scaffold_workspace: the files written"),
 		"report":        describedSchema(map[string]any{}, "lint, validate, inspect, check and add_block: the HyperFrames CLI's own JSON report"),
 		"raw":           describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
@@ -1347,6 +1359,7 @@ var resultSchemas = map[string]any{
 	"audio_mix": mediaOutputResultSchema([]string{"loudnorm"}),
 	"music_library": objectSchema([]string{"library_dir", "exists", "track_count", "tracks"}, map[string]any{
 		"library_dir": stringSchema(), "exists": booleanSchema(), "track_count": integerSchema(), "total_duration_seconds": numberSchema(),
+		"guidance": describedSchema(stringSchema(), "when the library is missing or empty: where tracks come from"),
 		"tracks": objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
 	}),
 	"direct_clip_search": objectSchema([]string{"output_dir", "clips_downloaded", "total_clips", "clips"}, map[string]any{

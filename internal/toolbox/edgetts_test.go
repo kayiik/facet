@@ -121,3 +121,32 @@ func TestEdgeTTSTimeoutIsReported(t *testing.T) {
 		t.Fatal("the timeout did not return promptly")
 	}
 }
+
+// A proxy/TLS failure names the likely cause and the offline fallback
+// instead of surfacing the raw handshake error alone.
+func TestEdgeTTSNetworkFailureIsActionable(t *testing.T) {
+	previous := edgeSynthesize
+	edgeSynthesize = func(context.Context, string, string, string, string, time.Duration) ([]byte, []edgetts.SpeechMetadata, error) {
+		return nil, nil, errors.New("tls: first record does not look like a TLS handshake")
+	}
+	t.Cleanup(func() { edgeSynthesize = previous })
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:8080")
+	output := filepath.Join(t.TempDir(), "voice.mp3")
+	request, _ := json.Marshal(map[string]any{"text": "Hello", "output_path": output})
+	_, _, err := doEdgeTTSContext(context.Background(), "run", request)
+	var tf *toolFailure
+	if !asToolFailure(err, &tf) || tf.err.Code != "tts_failed" {
+		t.Fatalf("network failure reported as %v", err)
+	}
+	for _, want := range []string{"TLS handshake", "HTTPS_PROXY", "FACET_EDGE_TTS_CA_FILE", "piper_tts"} {
+		if !strings.Contains(tf.err.Message, want) {
+			t.Errorf("error message missing %q: %s", want, tf.err.Message)
+		}
+	}
+	if tf.err.Details["fallback_tool"] != "piper_tts" || tf.err.Details["proxy_configured"] != true {
+		t.Errorf("error details = %#v, want fallback_tool and proxy_configured", tf.err.Details)
+	}
+	if strings.Contains(tf.err.Message, "proxy.invalid") {
+		t.Error("error message leaks the proxy address")
+	}
+}

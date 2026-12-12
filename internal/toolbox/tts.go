@@ -308,7 +308,7 @@ func doPiperTTSContext(parent context.Context, op string, data []byte) (any, []s
 
 	piperPath, err := lookPath("piper")
 	if err != nil {
-		return nil, nil, failure("dependency_missing", "piper is not installed; install Facet's piper component or put piper on PATH", map[string]any{"expected": runtimeDependency("piper")})
+		return nil, nil, failure("dependency_missing", "piper is not installed; install Facet's piper component (facet install piper) or put piper on PATH", map[string]any{"expected": runtimeDependency("piper"), "searched": dependencySearchPaths("piper")})
 	}
 
 	model := resolvePiperModel(r.Model)
@@ -377,7 +377,8 @@ const defaultPiperVoice = "en_US-lessac-medium"
 // resolvePiperModel turns a requested model into what piper should load.
 //
 // Order: FACET_PIPER_MODEL (when nothing, or the same voice, was requested),
-// then the runtime's installed voice <runtime>/dependencies/voices/<voice>.onnx
+// then an installed voice <runtime>/dependencies/voices/<voice>.onnx (this
+// facet's runtime, else the installed runtime under Facet's home)
 // for a bare voice name, then the request itself, which piper resolves on its
 // own (a path, or a name in its data directory).
 func resolvePiperModel(requested string) string {
@@ -412,9 +413,5 @@ func runtimeVoice(name string) string {
 	if name == "" {
 		return ""
 	}
-	path := runtimeDependency("voices", name+".onnx")
-	if path == "" || !fileExists(path) {
-		return ""
-	}
-	return path
+	return runtimeDependencyLookup("voices", name+".onnx")
 }

@@ -30,9 +30,14 @@ type hyperframesRequest struct {
 	Snapshots     bool           `json:"snapshots,omitempty"`
 	// CuesPath is a cues.json document to inject into the workspace; Pace is
 	// the multiplier the composition applies to cue times (default 1.0).
-	CuesPath       string  `json:"cues_path,omitempty"`
-	Pace           float64 `json:"pace,omitempty"`
-	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
+	CuesPath string  `json:"cues_path,omitempty"`
+	Pace     float64 `json:"pace,omitempty"`
+	// Width, Height and DurationSeconds size the scaffolded composition
+	// (scaffold_workspace only; defaults 1920x1080, 10 s).
+	Width           int     `json:"width,omitempty"`
+	Height          int     `json:"height,omitempty"`
+	DurationSeconds float64 `json:"duration_seconds,omitempty"`
+	TimeoutSeconds  int     `json:"timeout_seconds,omitempty"`
 }
 
 // hyperframesEnv names an explicit HyperFrames CLI entry point
@@ -40,8 +45,13 @@ type hyperframesRequest struct {
 // installer pins under the runtime's dependencies.
 const hyperframesEnv = "FACET_HYPERFRAMES"
 
-// hyperframesPinned is where the installer places the pinned HyperFrames CLI.
+// hyperframesPinned is the pinned HyperFrames CLI this facet runs: its own
+// runtime's copy, else the installed runtime's under Facet's home, else
+// where its own runtime would keep it (for the missing report).
 func hyperframesPinned() string {
+	if found := runtimeDependencyLookup("hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs"); found != "" {
+		return found
+	}
 	return runtimeDependency("hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs")
 }
 
@@ -55,8 +65,7 @@ func hyperframesGSAP() string {
 			return sibling
 		}
 	}
-	pinned := runtimeDependency("hyperframes", "node_modules", "gsap", "dist", "gsap.min.js")
-	if pinned != "" && fileExists(pinned) {
+	if pinned := runtimeDependencyLookup("hyperframes", "node_modules", "gsap", "dist", "gsap.min.js"); pinned != "" {
 		return pinned
 	}
 	return ""
@@ -110,6 +119,9 @@ func doHyperFramesComposeContext(ctx context.Context, op string, data []byte) (a
 	}
 	if r.passageOptions.enabled() && operation != "render" && operation != "render_existing" {
 		return nil, nil, failure("invalid_request", "passage options require a render operation", nil)
+	}
+	if operation != "scaffold_workspace" && (r.Width != 0 || r.Height != 0 || r.DurationSeconds != 0) {
+		return nil, nil, failure("invalid_request", "width, height and duration_seconds size a scaffold_workspace composition; a render takes its size from the composition (or shapes)", nil)
 	}
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 1800)
 	if err != nil {
@@ -333,7 +345,21 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		}
 		pace = r.Pace
 	}
-	rootAttrs := `data-composition-id="root" data-start="0" data-duration="10" data-width="1920" data-height="1080"`
+	width, height, duration := r.Width, r.Height, r.DurationSeconds
+	if width == 0 {
+		width = 1920
+	}
+	if height == 0 {
+		height = 1080
+	}
+	if duration == 0 {
+		duration = 10
+	}
+	if width < 16 || height < 16 || duration <= 0 {
+		return nil, nil, failure("invalid_request", "width and height must be at least 16 and duration_seconds positive", map[string]any{"width": r.Width, "height": r.Height, "duration_seconds": r.DurationSeconds})
+	}
+	rootAttrs := `data-composition-id="root" data-start="0" data-duration="` + strconv.FormatFloat(duration, 'g', -1, 64) +
+		`" data-width="` + strconv.Itoa(width) + `" data-height="` + strconv.Itoa(height) + `"`
 	if cues != nil {
 		rootAttrs += ` data-facet-cues="cues.json"`
 	}
@@ -396,6 +422,7 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 		files = append(files, propsPath)
 	}
 	var warnings []string
+	gsapVendored := false
 	if gsapSrc := hyperframesGSAP(); gsapSrc != "" {
 		vendorDir := filepath.Join(workspace, "assets", "vendor")
 		if err := os.MkdirAll(vendorDir, 0o755); err != nil {
@@ -410,18 +437,37 @@ func scaffoldHyperFrames(workspace string, r hyperframesRequest) (any, []string,
 			return nil, nil, failure("command_failed", "unable to write workspace gsap.min.js", map[string]any{"path": gsapDst, "error": bounded(err.Error())})
 		}
 		files = append(files, gsapDst)
+		gsapVendored = true
+		// The vendored file is GSAP under its own license, copied from the
+		// local install; say so beside it rather than letting it travel
+		// as if it were the project's or Facet's code.
+		noticeDst := filepath.Join(vendorDir, "GSAP-NOTICE.txt")
+		notice := "gsap.min.js in this folder is the GSAP animation library, copied by Facet\n" +
+			"from the locally installed HyperFrames component so this composition\n" +
+			"renders offline. GSAP is governed by the GSAP Standard \"no charge\"\n" +
+			"license (https://gsap.com/standard-license), not by this project's\n" +
+			"license and not by Facet's AGPL-3.0 license. Keep this notice with\n" +
+			"the file when the workspace is shared.\n"
+		if err := os.WriteFile(noticeDst, []byte(notice), 0o644); err != nil {
+			return nil, nil, failure("command_failed", "unable to write GSAP notice", map[string]any{"path": noticeDst, "error": bounded(err.Error())})
+		}
+		files = append(files, noticeDst)
 	} else {
-		warnings = append(warnings, "locally installed gsap.min.js not found; run 'facet install hyperframes' so ./assets/vendor/gsap.min.js is available for offline rendering")
+		warnings = append(warnings, "locally installed gsap.min.js not found, so assets/vendor/gsap.min.js was not written and the composition cannot render offline yet; run 'facet install hyperframes', then scaffold again (or copy gsap.min.js from a local HyperFrames install into assets/vendor/)")
 	}
 	cutCount := 0
 	if cuts, ok := r.EditDecisions["cuts"].([]any); ok {
 		cutCount = len(cuts)
 	}
 	return map[string]any{
-		"operation": "scaffold_workspace",
-		"workspace": workspace,
-		"cut_count": cutCount,
-		"files":     files,
+		"operation":        "scaffold_workspace",
+		"workspace":        workspace,
+		"cut_count":        cutCount,
+		"files":            files,
+		"width":            width,
+		"height":           height,
+		"duration_seconds": duration,
+		"gsap_vendored":    gsapVendored,
 	}, warnings, nil
 }
 

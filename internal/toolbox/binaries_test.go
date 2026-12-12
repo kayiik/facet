@@ -18,6 +18,9 @@ func fakeRuntime(t *testing.T) string {
 	previous := executablePath
 	executablePath = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { executablePath = previous })
+	// Isolate Facet's home too: resolution falls back to the installed
+	// runtime under it, and a test must not find the real ~/.facet.
+	t.Setenv("FACET_HOME", filepath.Join(root, "facet-home"))
 	return root
 }
 

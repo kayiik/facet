@@ -77,3 +77,52 @@ func TestPiperMissingIsADependencyFailure(t *testing.T) {
 		t.Fatalf("missing piper reported as %v", err)
 	}
 }
+
+// A loose binary beside no components finds the installed runtime under
+// Facet's home: piper, its voice and the HyperFrames GSAP bundle the
+// installer placed in ~/.facet/current, instead of reporting them missing
+// while they sit on disk.
+func TestInstalledRuntimeUnderFacetHomeResolves(t *testing.T) {
+	fakeRuntime(t) // this facet's own runtime has no dependencies
+	home := t.TempDir()
+	installed := filepath.Join(home, "runtimes", "0.0.1-test")
+	writeExecutable(t, privatePiperPath(installed))
+	voice := filepath.Join(installed, "dependencies", "voices", defaultPiperVoice+".onnx")
+	if err := os.MkdirAll(filepath.Dir(voice), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(voice, []byte("model"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gsap := filepath.Join(installed, "dependencies", "hyperframes", "node_modules", "gsap", "dist", "gsap.min.js")
+	if err := os.MkdirAll(filepath.Dir(gsap), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gsap, []byte("/* gsap */"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(installed, filepath.Join(home, "current")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("FACET_HOME", home)
+	t.Setenv("FACET_PIPER_MODEL", "")
+	t.Setenv(hyperframesEnv, "")
+	t.Setenv("PATH", t.TempDir())
+
+	piper, err := lookPath("piper")
+	if err != nil || !sameFile(piper, privatePiperPath(installed)) {
+		t.Fatalf("lookPath(piper) = %q, %v; want the installed %q", piper, err, privatePiperPath(installed))
+	}
+	if got := resolvePiperModel(""); !sameFile(got, voice) {
+		t.Fatalf("resolvePiperModel(\"\") = %q, want installed voice %q", got, voice)
+	}
+	if got := hyperframesGSAP(); !sameFile(got, gsap) {
+		t.Fatalf("hyperframesGSAP() = %q, want installed %q", got, gsap)
+	}
+
+	// A different FACET_HOME (a second Toolkit) sees none of it.
+	t.Setenv("FACET_HOME", t.TempDir())
+	if _, err := lookPath("piper"); err == nil {
+		t.Fatal("piper resolved through another Facet home")
+	}
+}

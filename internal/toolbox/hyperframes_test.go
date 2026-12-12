@@ -163,8 +163,15 @@ func TestHyperFramesScaffoldUsesLocalGSAP(t *testing.T) {
 
 	files, _ := result.(map[string]any)["files"].([]string)
 	wantGSAP := filepath.Join(workspace, "assets", "vendor", "gsap.min.js")
-	if len(files) != 3 || !sameFile(files[2], wantGSAP) {
-		t.Fatalf("scaffold reported files %v, want %s included", files, wantGSAP)
+	if len(files) != 4 || !sameFile(files[2], wantGSAP) {
+		t.Fatalf("scaffold reported files %v, want %s and its notice included", files, wantGSAP)
+	}
+	if result.(map[string]any)["gsap_vendored"] != true {
+		t.Fatalf("scaffold did not report gsap_vendored: %#v", result)
+	}
+	notice, err := os.ReadFile(filepath.Join(workspace, "assets", "vendor", "GSAP-NOTICE.txt"))
+	if err != nil || !strings.Contains(string(notice), "GSAP Standard") {
+		t.Fatalf("GSAP notice = %q (%v), want the license named beside the vendored file", notice, err)
 	}
 	copied, err := os.ReadFile(wantGSAP)
 	if err != nil || string(copied) != fakeGSAP {
@@ -179,8 +186,43 @@ func TestHyperFramesScaffoldUsesLocalGSAP(t *testing.T) {
 	if !strings.Contains(html, `<script src="./assets/vendor/gsap.min.js"></script>`) {
 		t.Fatalf("index.html missing local relative GSAP script tag:\n%s", html)
 	}
-	if strings.Contains(html, "https://") {
-		t.Fatalf("index.html contains https:// CDN link:\n%s", html)
+	if strings.Contains(html, "https://") || strings.Contains(html, "http://") || strings.Contains(html, "cdn") {
+		t.Fatalf("index.html contains a CDN reference:\n%s", html)
+	}
+}
+
+// Scaffold honours the size and duration it is given instead of always
+// writing a 1920x1080/10s skeleton to hand-edit.
+func TestHyperFramesScaffoldHonoursSizeAndDuration(t *testing.T) {
+	fakeRuntime(t)
+	t.Setenv(hyperframesEnv, "")
+	workspace := filepath.Join(t.TempDir(), "hf-sized")
+	request, _ := json.Marshal(map[string]any{
+		"operation": "scaffold_workspace", "workspace_path": workspace,
+		"width": 1280, "height": 720, "duration_seconds": 24.5,
+	})
+	result, _, err := doHyperFramesCompose("run", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.(map[string]any)
+	if got["width"] != 1280 || got["height"] != 720 || got["duration_seconds"] != 24.5 {
+		t.Fatalf("scaffold reported size %#v, want 1280x720/24.5", got)
+	}
+	html, err := os.ReadFile(filepath.Join(workspace, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`data-width="1280"`, `data-height="720"`, `data-duration="24.5"`} {
+		if !strings.Contains(string(html), want) {
+			t.Fatalf("index.html missing %s:\n%s", want, html)
+		}
+	}
+	// The same fields on a render are refused, not silently ignored.
+	_, _, err = doHyperFramesCompose("run", []byte(`{"operation":"render","workspace_path":"`+filepath.ToSlash(workspace)+`","width":1280}`))
+	var tf *toolFailure
+	if !asToolFailure(err, &tf) || tf.err.Code != "invalid_request" {
+		t.Fatalf("render with width reported as %v, want invalid_request", err)
 	}
 }
 

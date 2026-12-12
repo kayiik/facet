@@ -216,12 +216,15 @@ func StatusOf(c Component) Status {
 
 // origin tells a copy Facet installed from one already on the computer.
 func origin(c Component, path string) State {
-	dir := toolbox.RuntimeDependency(c.Dir)
-	if dir == "" {
-		return System
-	}
-	if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return Installed
+	// This facet's own runtime, and the installed runtime under Facet's
+	// home a loose binary resolves components from: both are Facet's.
+	for _, dir := range []string{toolbox.RuntimeDependency(c.Dir), toolbox.RuntimeDependencyLookup(c.Dir)} {
+		if dir == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return Installed
+		}
 	}
 	return System
 }
