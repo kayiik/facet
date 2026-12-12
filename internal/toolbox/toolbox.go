@@ -1069,8 +1069,8 @@ var schemas = map[string]any{
 		"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
 		"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 	}},
-	"music_library": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"library_dir": map[string]any{"type": "string"},
+	"music_library": map[string]any{"type": "object", "additionalProperties": false, "description": "Index the operator's local music library. Facet ships no music: an empty result carries guidance on where tracks come from.", "properties": map[string]any{
+		"library_dir": map[string]any{"type": "string", "description": "Folder of audio files; default MUSIC_LIBRARY_DIR, else ./music_library"},
 	}},
 	"direct_clip_search": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output_dir", "queries"}, "properties": map[string]any{
 		"output_dir": map[string]any{"type": "string"}, "queries": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string"}, "slot_id": map[string]any{"type": "string"}, "kind": map[string]any{"enum": []string{"video", "image", "any"}}}}},
@@ -1343,6 +1343,7 @@ var resultSchemas = map[string]any{
 	"audio_mix": mediaOutputResultSchema([]string{"loudnorm"}),
 	"music_library": objectSchema([]string{"library_dir", "exists", "track_count", "tracks"}, map[string]any{
 		"library_dir": stringSchema(), "exists": booleanSchema(), "track_count": integerSchema(), "total_duration_seconds": numberSchema(),
+		"guidance": describedSchema(stringSchema(), "when the library is missing or empty: where tracks come from"),
 		"tracks": objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
 	}),
 	"direct_clip_search": objectSchema([]string{"output_dir", "clips_downloaded", "total_clips", "clips"}, map[string]any{
