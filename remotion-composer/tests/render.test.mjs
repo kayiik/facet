@@ -381,3 +381,47 @@ test("first frame carries the opening card when the first cut fades", async (t) 
     `frame 0 is a flat colour with a hard cut: ${dominantShare(cut, 0)}`,
   );
 });
+
+// #91: a single cut runs to the end of the film, so the old lead cap
+// (duration - fadeOutMargin - cutFrames) left a lead of 0 and frame 0 was
+// a flat colour. The single cut now gets a real lead with its local clock
+// warped to the film's end: frame 0 carries the settled card (the
+// dead_air_and_poster poster check), and the chart — which fades out in
+// the composition's last 15 frames — is still visible at 3.5s instead of
+// having faded out a lead early.
+test("single-cut fade film opens on a settled card, not a flat frame 0", async (t) => {
+  const output = await render(
+    t,
+    {
+      width: 320,
+      height: 180,
+      fps: 30,
+      duration_seconds: 4,
+      theme: "clean-professional",
+      cuts: [
+        {
+          id: "only",
+          type: "bar_chart",
+          title: "Only Card",
+          chartData: [
+            {label: "Alpha", value: 40},
+            {label: "Beta", value: 75},
+            {label: "Gamma", value: 55},
+          ],
+          in_seconds: 0,
+          out_seconds: 4,
+          transition: "fade",
+        },
+      ],
+    },
+    {muted: true},
+  );
+  assert.ok(
+    dominantShare(output, 0) < 0.95,
+    `single-cut frame 0 is a flat colour: ${dominantShare(output, 0)}`,
+  );
+  assert.ok(
+    dominantShare(output, 3.5) < 0.95,
+    `single-cut card faded out early: ${dominantShare(output, 3.5)}`,
+  );
+});
