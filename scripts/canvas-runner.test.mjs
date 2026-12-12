@@ -18,6 +18,7 @@ import {
   determinismSampleFrames,
   drawVideoFrame,
   runCanvasComposition,
+  formatProgressLine,
 } from "./canvas-runner.mjs";
 
 function findBinary(candidates) {
@@ -353,4 +354,12 @@ test("drawVideo awaits seeked before drawing; timeout fallback draws held frame 
     else globalThis.__facetRealSetTimeout = orig;
   }
   assert.equal(drawn.length, 3);
+});
+
+test("formatProgressLine emits the facet-progress stderr protocol", () => {
+  const line = formatProgressLine({ stage: "render", done: 40, total: 120 });
+  assert.equal(line, 'facet-progress {"stage":"render","done":40,"total":120}');
+  assert.deepEqual(JSON.parse(line.slice("facet-progress ".length)), {
+    stage: "render", done: 40, total: 120,
+  });
 });

@@ -2,6 +2,8 @@ package toolbox
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,5 +156,56 @@ func TestHyperframesProgressLineRecognition(t *testing.T) {
 		if _, ok := hyperframesProgressLine(line); ok {
 			t.Fatalf("forwarded non-progress line %q", line)
 		}
+	}
+}
+
+// A real canvas render reports frame progress milestones while it runs
+// and records the count in its result (facet#97: zero progress).
+func TestCanvasComposeRenderEmitsProgress(t *testing.T) {
+	if _, err := lookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	if _, err := lookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	if findBrowserExecutable() == "" {
+		t.Skip("chromium browser not available")
+	}
+	dir := t.TempDir()
+	recipe := "export const meta = { id: \"progress-fixture\", width: 320, height: 180, fps: 10, duration: 1, seed: \"p\" };\n" +
+		"export function renderFrame(ctx, { t, width, height }) {\n" +
+		"  ctx.fillStyle = \"#123456\"; ctx.fillRect(0, 0, width, height);\n" +
+		"  ctx.fillStyle = \"#ffffff\"; ctx.fillRect(Math.floor(t * 100), 40, 30, 30);\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "recipe.mjs"), []byte(recipe), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []Progress
+	ctx := WithProgress(context.Background(), func(p Progress) {
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+	})
+	req := []byte(`{"operation":"render","recipe_dir":"` + dir + `","output_path":"` + dir + `/out.mp4"}`)
+	result, _, err := doCanvasComposeContext(ctx, "run", req)
+	if err != nil {
+		if strings.Contains(err.Error(), "ERR_BLOCKED_BY_ADMINISTRATOR") {
+			t.Skipf("sandbox Chromium policy blocks loopback navigation: %v", err)
+		}
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	frameEvents := 0
+	for _, p := range got {
+		if p.Total > 0 {
+			frameEvents++
+		}
+	}
+	if frameEvents < 3 {
+		t.Fatalf("render emitted %d frame progress events (%+v), want >= 3", frameEvents, got)
+	}
+	if n, _ := result.(map[string]any)["progress_events"].(int); n < 3 {
+		t.Fatalf("result progress_events = %v, want >= 3", result.(map[string]any)["progress_events"])
 	}
 }

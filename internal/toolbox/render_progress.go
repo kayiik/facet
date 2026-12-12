@@ -277,3 +277,10 @@ func hyperframesProgressLine(line string) (string, bool) {
 	}
 	return "", false
 }
+
+// count returns how many milestones were reported.
+func (r *canvasProgressReporter) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reported
+}

@@ -40,6 +40,13 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
+// Progress lines go to stderr as `facet-progress {json}` so stdout stays
+// the single result JSON. The Go caller streams stderr and turns these
+// into progress milestones (facet#97: renders were silent for minutes).
+export function formatProgressLine({ stage, done, total }) {
+  return "facet-progress " + JSON.stringify({ stage, done, total });
+}
+
 // ---------------------------------------------------------------------------
 // Manifest validation, seeded RNG, and slice bounds (exported for unit tests)
 // ---------------------------------------------------------------------------
@@ -825,6 +832,8 @@ async function captureFramesPass({
   config,
   onReady,
   onFrameBuffer,
+  stage = "render",
+  onProgress,
 }) {
   const chrome = launchChromium(browserPath);
   let cdp = null;
@@ -934,6 +943,8 @@ async function captureFramesPass({
 
     const hashes = [];
     let posterStats = null;
+    if (onProgress) onProgress({ stage, done: 0, total: targetFrames.length });
+    let doneFrames = 0;
     for (const frame of targetFrames) {
       await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
       if (networkViolations.length > 0) {
@@ -959,6 +970,8 @@ async function captureFramesPass({
       if (onFrameBuffer) {
         await onFrameBuffer(pngBuf, frame);
       }
+      doneFrames++;
+      if (onProgress) onProgress({ stage, done: doneFrames, total: targetFrames.length });
     }
 
     if (networkViolations.length > 0) {
@@ -1101,6 +1114,8 @@ export async function runCanvasComposition(opts) {
         browserPath: opts.browserPath,
         origin,
         config,
+        stage: "validate pass 1",
+        onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
@@ -1113,6 +1128,8 @@ export async function runCanvasComposition(opts) {
         origin,
         frames: checkFrames,
         config,
+        stage: "validate pass 2",
+        onProgress: opts.onProgress,
       });
       const comparisons = [];
       for (let i = 0; i < checkFrames.length; i++) {
@@ -1162,6 +1179,8 @@ export async function runCanvasComposition(opts) {
         browserPath: opts.browserPath,
         origin,
         config,
+        stage: "render",
+        onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
           slice = resolveSliceBounds(meta.totalFrames, opts.fromFrame, opts.toFrame);
@@ -1183,6 +1202,9 @@ export async function runCanvasComposition(opts) {
         },
         onFrameBuffer: (buf) => enc.writeFrame(buf),
       });
+      if (opts.onProgress) {
+        opts.onProgress({ stage: "encode", done: pass.hashes.length, total: pass.hashes.length });
+      }
       await enc.finish();
     } catch (err) {
       if (enc) enc.kill();
@@ -1273,6 +1295,9 @@ if (isMain) {
     if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.browserPath) throw new Error("--browser is required");
     if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
+    opts.onProgress = (progress) => {
+      process.stderr.write(formatProgressLine(progress) + "\n");
+    };
     const result = await runCanvasComposition(opts);
     process.stdout.write(JSON.stringify(result) + "\n");
   } catch (err) {
