@@ -132,11 +132,15 @@ func textOrLines() []any {
 func narrationLinesSchema() map[string]any {
 	return map[string]any{
 		"type": "array", "minItems": 1, "maxItems": 400,
-		"description": "Voice these lines one by one, joined with pauses, and write a narration_timing record (timing_path) with every line's and word's start and end.",
+		"description": "Voice these lines one by one, joined with pauses, and write a narration_timing record (timing_path) with every line's and word's start and end. Each line is an object, not a bare string: text is required, id names the line for cuts and captions, pause_after_seconds overrides pause_seconds for that line.",
+		"examples": []any{[]any{
+			map[string]any{"id": "l1", "text": "The sky is not blue.", "pause_after_seconds": 0.35},
+			map[string]any{"id": "l2", "text": "Your eyes are being fooled."},
+		}},
 		"items": map[string]any{
 			"type": "object", "additionalProperties": false, "required": []string{"text"},
 			"properties": map[string]any{
-				"id":                  map[string]any{"type": "string"},
+				"id":                  map[string]any{"type": "string", "description": "Line id cuts and captions refer to (l1, l2, ...); generated when omitted."},
 				"text":                map[string]any{"type": "string", "minLength": 1},
 				"pause_after_seconds": map[string]any{"type": "number", "minimum": 0, "maximum": 10},
 			},

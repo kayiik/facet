@@ -287,15 +287,15 @@ func MayCharge(tool string) bool { return chargeableTools[tool] }
 // nobody measured is how the false documentation in this repo got written.
 var deterministicTools = map[string]bool{
 	"video_trimmer": true,
-	"color_grade":   true,
-	"subtitle_gen":  true,
+	"color_grade":    true,
+	"subtitle_gen":   true,
 	"canvas_compose": true,
 	"video_compose": true,
-	"media_probe":   true,
-	"audio_probe":   true,
-	"scene_detect":  true,
-	"frame_sample":  true,
-	"script_check":  true,
+	"media_probe":    true,
+	"audio_probe":    true,
+	"scene_detect":   true,
+	"frame_sample":   true,
+	"script_check":   true,
 }
 
 // Deterministic reports whether this Operation is a proven deterministic
@@ -340,9 +340,9 @@ func ChargeableTools() []string {
 // operation writes nothing, but its review operation writes frames, so the
 // tool as a whole is not read-only.
 var readOnlyTools = map[string]bool{
-	"media_probe": true, "audio_probe": true, "music_library": true,
+	"media_probe":   true, "audio_probe":   true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true,
+	"script_check":  true, "plan_check": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -1158,13 +1158,13 @@ var schemas = map[string]any{
 		"source_type": map[string]any{"enum": []string{"text_to_video", "image_to_video", "stock", "any"}}, "require_audio": map[string]any{"type": "boolean"},
 	}},
 	"script_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"script_path"}}, map[string]any{"required": []string{"script"}}}, "properties": map[string]any{
-		"script_path": stringSchema(), "script": map[string]any{"type": "object", "description": "a script record (schemas/artifacts/script.schema.json)"},
+		"script_path": stringSchema(), "script": scriptRecordSchema(),
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0}, "words_per_minute": map[string]any{"type": "number", "minimum": 60, "maximum": 260, "default": 150},
 		"hook_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 5}, "max_line_chars": map[string]any{"type": "integer", "minimum": 10, "default": 42},
-		"structure": map[string]any{"type": "object", "description": "the pipeline structure's beats: {beats: [{id, share}]}"},
+		"structure": structureBeatsSchema(),
 	}},
 	"plan_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"scene_plan_path"}}, map[string]any{"required": []string{"scene_plan"}}}, "properties": map[string]any{
-		"scene_plan_path": stringSchema(), "scene_plan": map[string]any{"type": "object", "description": "a scene_plan record"}, "timing_path": stringSchema(),
+		"scene_plan_path": stringSchema(), "scene_plan": scenePlanRecordSchema(), "timing_path": stringSchema(),
 		"delivery_promise": map[string]any{"enum": []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
