@@ -276,14 +276,26 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if err != nil {
 		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
 	}
+	if r.AudioPath != "" {
+		if err := inputPath(r.AudioPath); err != nil {
+			return nil, nil, err
+		}
+		if samePath(absOut, r.AudioPath) {
+			return nil, nil, failure("invalid_request", "output_path must differ from audio_path", nil)
+		}
+		if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+			return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
 	}
-	staged, err := os.MkdirTemp("", "facet-canvas-hyperframes-*")
+	workDir, err := os.MkdirTemp("", "facet-canvas-hyperframes-*")
 	if err != nil {
 		return nil, nil, failure("command_failed", "cannot stage the hyperframes workspace: "+err.Error(), nil)
 	}
-	defer os.RemoveAll(staged)
+	defer os.RemoveAll(workDir)
+	staged := filepath.Join(workDir, "recipe")
 	if err := copyTree(resolved.dir, staged); err != nil {
 		return nil, nil, failure("command_failed", "cannot stage the hyperframes workspace: "+err.Error(), nil)
 	}
@@ -318,18 +330,53 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if fps <= 0 {
 		fps = 30
 	}
-	stdout, _, events, err := runHyperFrames(ctx, tmo, staged, true, "render", hyperframesRenderArgs(absOut, int(math.Round(fps)), "standard")...)
+	// Keep the intermediate video outside the recipe and off the requested
+	// output path. A failed audio mux must not publish a silent render.
+	renderPath := absOut
+	if r.AudioPath != "" {
+		renderPath = filepath.Join(workDir, "picture.mp4")
+	}
+	ctx, cancel := context.WithTimeout(ctx, tmo)
+	defer cancel()
+	stdout, _, events, err := runHyperFrames(ctx, tmo, staged, true, "render", hyperframesRenderArgs(renderPath, int(math.Round(fps)), "standard")...)
 	if err != nil {
 		return nil, nil, hyperframesFailure("render", stdout, err)
 	}
-	if !fileExists(absOut) {
+	if !fileExists(renderPath) {
 		return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
+	}
+	if r.AudioPath != "" {
+		if err := muxHyperframesAudio(ctx, renderPath, r.AudioPath, absOut); err != nil {
+			return nil, nil, err
+		}
 	}
 	return map[string]any{
 		"operation": "render", "contract": string(recipes.ContractHyperFrames),
 		"recipe": resolved.id, "entry": resolved.entryRel, "output": outPath,
 		"progress_events": events,
 	}, nil, nil
+}
+
+// muxHyperframesAudio uses the requested track in place of any recipe
+// audio. Padding makes the completed video the shortest stream even for
+// short narration, so its actual frame count determines the final length.
+func muxHyperframesAudio(ctx context.Context, video, audio, output string) error {
+	temp, cleanup, err := temporaryOutput(output)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	_, err = runCommandContext(ctx, "ffmpeg", "-v", "error", "-n", "-xerror", "-abort_on", "empty_output_stream",
+		"-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-af", "apad", "-shortest", temp)
+	if err != nil {
+		var tf *toolFailure
+		if errors.As(err, &tf) {
+			tf.err.Message = "canvas_compose hyperframes audio mux failed: " + tf.err.Message
+		}
+		return err
+	}
+	return finalizeOutput(temp, output, true)
 }
 
 // defaultCanvasOutput resolves a render's output path: the request's, else

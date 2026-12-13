@@ -1,11 +1,14 @@
 package toolbox
 
 import (
+	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateCanvasManifest(t *testing.T) {
@@ -406,6 +409,7 @@ registerRoot(TinyComposition);
   <script>
     const tl = gsap.timeline({ paused: true });
     tl.from("#card", { x: -50, opacity: 0, duration: 0.5 });
+    window.__timelines = { root: tl };
   </script>
 </body>
 </html>
@@ -418,4 +422,74 @@ registerRoot(TinyComposition);
 			t.Fatalf("hyperframes render = %v, want contract hyperframes entry index.html", hfRes)
 		}
 	})
+}
+
+// Exercise the real dispatch and mux even on CI without HyperFrames.
+// A tiny CLI stand-in copies an already rendered MP4 to --output.
+func TestCanvasHyperframesAudio(t *testing.T) {
+	requireFFmpeg(t)
+	if _, err := lookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	recipe := &canvasRecipe{dir: t.TempDir(), id: "test", entryRel: "index.html"}
+	if err := os.WriteFile(filepath.Join(recipe.dir, "index.html"), []byte("<body></body>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(t.TempDir(), "render.mjs")
+	if err := os.WriteFile(entry, []byte(`import { copyFileSync } from "node:fs";
+const [, , command, flag, output] = process.argv;
+if (command !== "render" || flag !== "--output") process.exit(1);
+copyFileSync("picture.mp4", output);
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hyperframesEnv, entry)
+	dir := t.TempDir()
+	picture := filepath.Join(recipe.dir, "picture.mp4")
+	ffmpeg(t, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24:duration=1", "-c:v", "libx264", picture)
+	out := filepath.Join(dir, "finished.mp4")
+	render := func(audio string) error {
+		_, _, err := renderCanvasHyperframes(t.Context(), canvasComposeRequest{OutputPath: out, AudioPath: audio}, recipe, 30*time.Second)
+		return err
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if err := render(""); err != nil || !bytes.Equal(read(picture), read(out)) {
+		t.Fatalf("unrequested mux changed the render: %v", err)
+	}
+	for _, duration := range []string{"0.25", "2"} {
+		audio := filepath.Join(dir, "voice "+duration+".wav")
+		ffmpeg(t, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration="+duration, audio)
+		if err := render(audio); err != nil {
+			t.Fatal(err)
+		}
+		facts, _, err := probe(out, 10*time.Second)
+		if err != nil || !hasAudio(facts) || firstVideo(facts)["codec"] != "h264" || facts["audio_streams"].([]map[string]any)[0]["codec"] != "aac" {
+			t.Fatalf("audio %ss: missing video or narration: %v, %v", duration, facts, err)
+		}
+		if got := facts["format"].(map[string]any)["duration"].(float64); math.Abs(got-1) > 0.04 {
+			t.Fatalf("audio %ss changed the 1s video duration to %v", duration, got)
+		}
+		// Check the track itself. Container duration alone would miss an
+		// unpadded voice or an empty replacement track.
+		pcm, err := fixtureCommand(t, "ffmpeg", "-v", "error", "-i", out, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-").Output()
+		if err != nil || math.Abs(float64(len(pcm))/16000-1) > 0.04 || bytes.Equal(pcm[:3200], make([]byte, 3200)) {
+			t.Fatalf("audio %ss: expected a tone and 1s of audio, got %d PCM bytes: %v", duration, len(pcm), err)
+		}
+	}
+	previous := read(out)
+	for _, invalid := range []string{filepath.Join(dir, "missing.wav"), picture, out} {
+		if err := render(invalid); err == nil {
+			t.Fatalf("accepted invalid audio path %q", invalid)
+		}
+		if !bytes.Equal(previous, read(out)) {
+			t.Fatalf("failed mux replaced the previous output for %q", invalid)
+		}
+	}
 }
