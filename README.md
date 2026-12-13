@@ -10,9 +10,11 @@ Facet never calls a model.
 
 | Part | What it is |
 |---|---|
-| **The `facet` command** | 35 media tools that probe, edit, narrate, compose, caption, generate and review video; 12 production pipelines with their stage guides; and an MCP server, `facet mcp`. |
-| **The bundle** | What `facet wire` puts in your agent's CLI: the `facet` skill (the guide) and the MCP server, everywhere; the role agents (researcher, critic, reference analyst) in Claude Code, Copilot CLI and OpenCode, with the `facet` producer agent you can select in Copilot CLI and OpenCode; and an ask before each of the 8 tools that may charge. |
+| **The `facet` command** | Media tools that probe, edit, narrate, compose, caption, generate and review video; 12 production pipelines with their stage guides; and an MCP server, `facet mcp`. |
+| **The bundle** | What `facet wire` puts in your agent's CLI: the `facet` skill (the guide) and the MCP server, everywhere; the role agents (researcher, critic, reference analyst) in Claude Code, Copilot CLI and OpenCode, with the `facet` producer agent you can select in Copilot CLI and OpenCode; and a request for approval before any tool that may charge. |
 | **The App** | Facet in its own window, a page in your browser, for people who don't work in a terminal agent. It runs a private [Compa](https://github.com/kayiik/compa) kernel with Facet wired in, and tools that may charge always ask in the window first. |
+
+[Make a two-second clip with sound](docs/quickstart.md) using only local tools.
 
 ## Install
 
@@ -132,6 +134,8 @@ facet tools run video_compose --input request.json
 ```
 
 ## Development
+
+See [Contributing](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and [private reporting guidance](SECURITY.md).
 
 Go 1.26, Node.js and Python 3.12. FFmpeg for the tool tests.
 
