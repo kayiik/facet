@@ -320,16 +320,27 @@ test('output_review returns structured pass and fail for objective delivery chec
   ]);
   const request = path.join(cwd, 'review.json');
   const block = { text: 'read this title', start_sec: 0, end_sec: 1, x: 16, y: 48, width: 80, height: 20, font_size_px: 12 };
-  for (const status of ['pass', 'fail']) {
+  // A file measured against itself cannot earn an unconditional pass.
+  const expected = {
+    profile: { width: 144, height: 256, fps: 20 },
+    checks: { duration: { expected: 3, tolerance: 0.1 }, video_codec: 'h264', pixel_format: 'yuv420p' },
+  };
+  for (const [status, expectations, end] of [
+    ['pass_with_assumptions', {}, 1],
+    ['pass', expected, 1],
+    ['fail', expected, 0.3],
+  ]) {
     fs.writeFileSync(request, JSON.stringify({
-      input, objective: { delivered_file: input, text_blocks: [block] },
+      input, ...expectations, objective: { delivered_file: input, text_blocks: [{ ...block, end_sec: end }] },
     }));
     const { stdout } = run(['tools', 'run', 'output_review', '--input', request]);
     const envelope = JSON.parse(stdout);
     assert.equal(envelope.ok, true);
     assert.equal(envelope.result.review_status, status, stdout);
-    const reading = envelope.result.gates.find(gate => gate.name === 'reading_time');
-    assert.equal(reading.status, status);
-    block.end_sec = 0.3;
+    const gates = envelope.result.gates;
+    assert.equal(gates.find(g => g.name === 'reading_time').status, status === 'fail' ? 'fail' : 'pass');
+    for (const name of ['profile', 'duration', 'video_codec', 'pixel_format']) {
+      assert.equal(gates.find(g => g.name === name).status, expectations.profile ? 'pass' : 'assumed');
+    }
   }
 });

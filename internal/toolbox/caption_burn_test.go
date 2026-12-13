@@ -143,6 +143,14 @@ func TestRenderCaptionASSUsesFramePlayRes(t *testing.T) {
 // tool and measures the bright-pixel bounding box of a decoded frame.
 func captionBBox(t *testing.T, width, height int, req map[string]any) image.Rectangle {
 	t.Helper()
+	box, _ := captionInk(t, width, height, req)
+	return box
+}
+
+// Count contiguous bands of rows containing ink as well as their bounds.
+// The wrapping fixture uses words with full-height letters on each line.
+func captionInk(t *testing.T, width, height int, req map[string]any) (image.Rectangle, int) {
+	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not available")
 	}
@@ -189,10 +197,14 @@ func captionBBox(t *testing.T, width, height int, req map[string]any) image.Rect
 	}
 	bounds := img.Bounds()
 	box := image.Rectangle{Min: image.Pt(bounds.Max.X, bounds.Max.Y)}
+	bands := 0
+	previousRow := false
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		rowHasInk := false
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			r, g, b, _ := img.At(x, y).RGBA()
 			if r>>8 > 40 || g>>8 > 40 || b>>8 > 40 {
+				rowHasInk = true
 				if x < box.Min.X {
 					box.Min.X = x
 				}
@@ -207,6 +219,10 @@ func captionBBox(t *testing.T, width, height int, req map[string]any) image.Rect
 				}
 			}
 		}
+		if rowHasInk && !previousRow {
+			bands++
+		}
+		previousRow = rowHasInk
 	}
 	if box.Empty() {
 		t.Fatal("no caption pixels found in burned frame")
@@ -215,7 +231,7 @@ func captionBBox(t *testing.T, width, height int, req map[string]any) image.Rect
 		width, height, box.Min.X, box.Max.X, box.Min.Y, box.Max.Y,
 		box.Dx(), box.Dy(), float64(box.Min.Y)/float64(height),
 		float64(box.Max.Y)/float64(height), float64(box.Max.X)/float64(width))
-	return box
+	return box, bands
 }
 
 func captionRequest(text string, extra map[string]any) map[string]any {
@@ -249,9 +265,19 @@ func TestCaptionBurnBBoxLandscapeBottom(t *testing.T) {
 }
 
 func TestCaptionBurnBBoxTwoLines(t *testing.T) {
-	one := captionBBox(t, 1280, 720, captionRequest("Hello caption world", map[string]any{"font_size": 40}))
-	two := captionBBox(t, 1280, 720, captionRequest("Hello caption world this is a longer caption line",
+	// Font fallback changes glyph widths. Verify the same caption needs
+	// more than half a frame before testing the half-width constraint.
+	const text = "This longer caption has enough words to wrap over two lines"
+	one, wideLines := captionInk(t, 1280, 720, captionRequest(text,
+		map[string]any{"font_size": 40, "max_width": 1.0}))
+	if wideLines != 1 || one.Dx() <= 640 {
+		t.Fatalf("full-width caption has %d lines and %dpx of ink, want one line wider than 640px", wideLines, one.Dx())
+	}
+	two, narrowLines := captionInk(t, 1280, 720, captionRequest(text,
 		map[string]any{"font_size": 40, "max_width": 0.5}))
+	if narrowLines != 2 || two.Dx() >= one.Dx() {
+		t.Fatalf("half-width caption has %d lines and %dpx of ink, want two lines narrower than %dpx", narrowLines, two.Dx(), one.Dx())
+	}
 	if two.Dy() < one.Dy()*3/2 {
 		t.Fatalf("two-line ink height = %d, one-line = %d; want wrapping to two lines", two.Dy(), one.Dy())
 	}
