@@ -235,15 +235,29 @@ func extractFramesRGB(ctx context.Context, input string, timeout time.Duration, 
 	}
 	out, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg",
 		"-hide_banner", "-loglevel", "error", "-i", input,
-		"-vf", fmt.Sprintf("select='%s',scale=%d:%d", strings.Join(parts, "+"), width, height),
+		"-vf", fmt.Sprintf("select=%s,scale=%d:%d", strings.Join(parts, "+"), width, height),
 		"-vsync", "vfr", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
-	if err != nil {
-		return frames
-	}
 	stride := width * height * 3
-	for i, n := range sorted {
-		if (i+1)*stride <= len(out) {
-			frames[n] = out[i*stride : (i+1)*stride]
+	if err == nil {
+		for i, n := range sorted {
+			if (i+1)*stride <= len(out) {
+				frames[n] = out[i*stride : (i+1)*stride]
+			}
+		}
+	}
+	// Fallback for hosts where the multi-frame select yields nothing
+	// (observed on Windows CI): extract each missing frame on its own,
+	// the same shape extractPassagePoster already uses there.
+	for _, n := range sorted {
+		if _, ok := frames[n]; ok {
+			continue
+		}
+		out, _, err := runCommandDirOutput(ctx, timeout, "", "ffmpeg",
+			"-hide_banner", "-loglevel", "error", "-i", input,
+			"-vf", fmt.Sprintf("select=eq(n\\,%d),scale=%d:%d", n, width, height),
+			"-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+		if err == nil && len(out) >= stride {
+			frames[n] = out[:stride]
 		}
 	}
 	return frames
