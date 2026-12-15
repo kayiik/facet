@@ -722,6 +722,118 @@ function startRecipeServer(recipeDir, entryRelPath) {
   });
 }
 
+
+// ---------------------------------------------------------------------------
+// Software renderer probe (facet#119): explicit CPU mode, no silent hardware
+// ---------------------------------------------------------------------------
+
+export function chromiumCpuArgs() {
+  return ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"];
+}
+
+export function classifyWebGLBackend(renderer = "", vendor = "") {
+  const text = `${vendor} ${renderer}`.toLowerCase();
+  if (/swiftshader|llvmpipe|softpipe|software|angle \(google, vulkan.*swiftshader/.test(text)) return "software";
+  if (/nvidia|amd|radeon|intel|apple|adreno|mali|powervr|geforce|quadro|arc|iris|uhd|hd graphics/.test(text)) return "hardware";
+  return "unknown";
+}
+
+export function estimateScratchBytes({ width = 0, height = 0, fps = 0, duration = 0, frames = 0 } = {}) {
+  const count = frames > 0 ? frames : Math.max(1, Math.round(duration * fps));
+  // Frames stream through a pipe to ffmpeg; scratch is the encoded output
+  // estimate (~0.12 bytes/pixel/frame at veryfast CRF defaults) plus one
+  // raw frame buffer and fixed headroom, not every raw frame on disk.
+  return Math.ceil(count * width * height * 0.12 + width * height * 4 + 64 * 1024 * 1024);
+}
+
+export function freeScratchBytes(dir) {
+  try {
+    const st = fs.statfsSync(dir || os.tmpdir());
+    return Number(st.bavail) * Number(st.bsize);
+  } catch { return null; }
+}
+
+export function preflightScratch({ dir, width, height, fps, duration, frames } = {}) {
+  const required = estimateScratchBytes({ width, height, fps, duration, frames });
+  const free = freeScratchBytes(dir);
+  const report = { scratch_dir: dir || os.tmpdir(), free_scratch_bytes: free, required_scratch_bytes: required, streaming: true };
+  if (free !== null && free < required) {
+    throw new Error(`insufficient scratch space in ${report.scratch_dir}: ${free} bytes free, need ~${required} bytes for this render (frames already stream to ffmpeg; free space, shorten the render, or choose an output on a larger volume)`);
+  }
+  return report;
+}
+
+const WEBGL_PROBE_EXPRESSION = `(() => {
+  const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
+  const gl = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false, preserveDrawingBuffer: true });
+  if (!gl) return { ok: false, error: 'WebGL2 context unavailable' };
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+  const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 p; layout(location=1) in float bone; uniform mat3 bones[2]; out float v; void main(){ vec3 q = bones[int(bone)] * vec3(p,1.0); v = bone; gl_Position = vec4(q.xy,0.0,1.0); }');
+  gl.compileShader(vs);
+  const fs2 = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs2, '#version 300 es\\nprecision mediump float; in float v; out vec4 c; void main(){ c = v < 0.5 ? vec4(0.1,0.8,0.2,1.0) : vec4(0.9,0.2,0.1,1.0); }');
+  gl.compileShader(fs2);
+  const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs2); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return { ok: false, error: 'WebGL2 program link failed: ' + gl.getProgramInfoLog(prog), vendor, renderer };
+  gl.useProgram(prog);
+  const loc = gl.getUniformLocation(prog, 'bones');
+  // 48-frame valley + skinned fixture in one draw: two bone-weighted
+  // triangles (valley floor / skinned limb), read back both colours.
+  let last = null;
+  for (let frame = 0; frame < 48; frame++) {
+    const lift = Math.sin(frame / 47 * Math.PI) * 0.2;
+    gl.uniformMatrix3fv(loc, false, new Float32Array([1,0,0, 0,1,0, 0,lift,1, 1,0,0, 0,1,0, 0,-lift,1]));
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0, 0,-1,0, -1,1,0, 0,-1,1, 1,-1,1, 1,1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
+    gl.viewport(0,0,64,64); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    const px = new Uint8Array(4); gl.readPixels(8, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const px2 = new Uint8Array(4); gl.readPixels(56, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px2);
+    last = { left: Array.from(px), right: Array.from(px2) };
+    gl.deleteBuffer(buf);
+  }
+  const err = gl.getError();
+  return { ok: err === gl.NO_ERROR && last.left[1] > 100 && last.right[0] > 100, vendor, renderer,
+    version: gl.getParameter(gl.VERSION), shading_language: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+    frames: 48, readback: last, gl_error: err };
+})()`;
+
+export async function probeWebGLRenderer(browserPath, scratchDir) {
+  const chrome = launchChromium(browserPath);
+  let cdp = null;
+  try {
+    const browserWs = await chrome.wsUrlPromise;
+    // Browser version from the browser target.
+    let browserVersion = "";
+    try {
+      const b = new RawCDPClient(browserWs); await b.connect();
+      const v = await b.send("Browser.getVersion", {});
+      browserVersion = v.product || v.userAgent || ""; b.close();
+    } catch { /* version stays empty, reported as unknown */ }
+    const pageWs = await getPageWsUrl(browserWs);
+    cdp = new RawCDPClient(pageWs); await cdp.connect();
+    await cdp.send("Runtime.enable");
+    const probe = await evalChecked(cdp, WEBGL_PROBE_EXPRESSION);
+    const backend = classifyWebGLBackend(probe?.renderer || "", probe?.vendor || "");
+    const report = {
+      mode: "cpu", backend, vendor: probe?.vendor || "", renderer: probe?.renderer || "",
+      webgl_version: probe?.version || "", shading_language: probe?.shading_language || "",
+      browser_path: browserPath, browser_version: browserVersion,
+      frames: probe?.frames || 0, readback: probe?.readback || null,
+      free_scratch_bytes: freeScratchBytes(scratchDir), scratch_dir: scratchDir || os.tmpdir(),
+      capability: probe?.ok && backend === "software" ? "webgl2-software" : "unsupported",
+    };
+    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}); install Facet's browser component or use a Chromium build with SwiftShader — hardware rendering is never used silently`);
+    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software; refusing silent hardware/unknown rendering — use a Chromium build where SwiftShader is available`);
+    return report;
+  } finally { cdp?.close(); chrome.cleanup(); }
+}
+
 // ---------------------------------------------------------------------------
 // Chromium launcher & CDP session helpers
 // ---------------------------------------------------------------------------
@@ -730,7 +842,10 @@ function launchChromium(browserPath) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
   const args = [
     "--headless=new",
-    "--disable-gpu",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--disable-gpu-compositing",
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--disable-background-networking",
@@ -1098,6 +1213,7 @@ export async function runCanvasComposition(opts) {
     cues: opts.cues || [],
   };
 
+  const renderer = await probeWebGLRenderer(opts.browserPath, opts.outputPath ? path.dirname(path.resolve(opts.outputPath)) : os.tmpdir());
   const { server, origin } = await startRecipeServer(recipeDir, relPosix);
   try {
     let determinismResult = null;
@@ -1178,6 +1294,7 @@ export async function runCanvasComposition(opts) {
           determinism_check: determinismResult,
         };
         if (posterCheck) result.poster_check = posterCheck;
+        result.renderer = renderer;
         const warnings = posterWarnings();
         if (warnings.length) result.warnings = warnings;
         return result;
@@ -1201,6 +1318,7 @@ export async function runCanvasComposition(opts) {
           return frames;
         },
         onReady: (meta) => {
+          preflightScratch({ dir: path.dirname(path.resolve(opts.outputPath)), width: meta.width, height: meta.height, fps: meta.fps, frames: slice.count });
           enc = startFFmpegEncoder({
             ffmpegPath: opts.ffmpegPath || "ffmpeg",
             fps: meta.fps,
@@ -1242,6 +1360,7 @@ export async function runCanvasComposition(opts) {
     }
     collectPoster(pass.posterStats);
     if (posterCheck) result.poster_check = posterCheck;
+    result.renderer = renderer;
     const warnings = posterWarnings();
     if (warnings.length) result.warnings = warnings;
     return result;
@@ -1264,6 +1383,8 @@ function parseArgs(argv) {
     browserPath: "",
     ffmpegPath: "ffmpeg",
     determinismCheck: false,
+    probeOnly: false,
+    scratchDir: "",
     validateOnly: false,
     props: {},
     cues: [],
@@ -1293,6 +1414,8 @@ function parseArgs(argv) {
       case "--cues": opts.cues = JSON.parse(next()); break;
       case "--determinism-check": opts.determinismCheck = true; break;
       case "--validate-only": opts.validateOnly = true; break;
+      case "--probe-only": opts.probeOnly = true; break;
+      case "--scratch-dir": opts.scratchDir = next(); break;
       default:
         throw new Error(`unknown flag: ${arg}`);
     }
@@ -1304,8 +1427,13 @@ const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).h
 if (isMain) {
   try {
     const opts = parseArgs(process.argv.slice(2));
-    if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.browserPath) throw new Error("--browser is required");
+    if (opts.probeOnly) {
+      const renderer = await probeWebGLRenderer(opts.browserPath, opts.scratchDir || undefined);
+      process.stdout.write(JSON.stringify({ ok: true, operation: "probe", renderer }) + "\n");
+      process.exit(0);
+    }
+    if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
     opts.onProgress = (progress) => {
       process.stderr.write(formatProgressLine(progress) + "\n");

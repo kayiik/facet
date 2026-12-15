@@ -48,6 +48,11 @@ func Verify(w io.Writer) int {
 			missing = append(missing, id)
 		}
 	}
+	for _, r := range doctor.Generate().Runtimes {
+		if r.Name == "Chromium WebGL2 (CPU)" {
+			fmt.Fprintf(w, "renderer Chromium WebGL2 (CPU) path=%s version=%s %s\n", r.Path, r.Version, r.Details)
+		}
+	}
 	if len(missing) != 0 {
 		fmt.Fprintf(w, "facet verify: %d required component(s) missing: %v; run: facet install %v\n", len(missing), missing, missing)
 		return 1

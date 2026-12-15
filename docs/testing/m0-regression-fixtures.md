@@ -99,12 +99,12 @@ regression test, as #118 has.
    frames 109, 704 and 864, no extras, zero false cuts on flash,
    fast-pan and continuous synthetic controls. Baseline: `scene_detect`
    is threshold-only, with no adaptive mode, confidence or keyframes.
-3. **Renderer capability unchecked**
+3. **Renderer capability unchecked — fixed**
    ([facet#119](https://github.com/kayiik/facet/issues/119)). Named
    input: the 48-frame synthetic control here, plus the 48-frame valley
    and skinned fixture in #119. Expected: WebGL2 draw/readback, backend
    and version reporting, explicit CPU mode, no silent hardware use.
-   Baseline: `canvas_compose` doctor reports availability and paths only.
+   Baseline: `canvas_compose` doctor reports availability and paths only. Now the trusted runner probes WebGL2 in explicit SwiftShader CPU mode (48-frame valley + skinned draw/readback), refuses hardware/unknown backends, preflights scratch space with streaming encode, and doctor/verify report backend, paths, version, free scratch and capability (#119). Chrome 159 without verified software mode is explicitly unsupported by that refusal.
 
 A fourth negative case, the recipe layout/animation warnings
 ([facet-recipes#11](https://github.com/kayiik/facet-recipes/issues/11):

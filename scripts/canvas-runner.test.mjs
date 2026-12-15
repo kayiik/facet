@@ -19,6 +19,10 @@ import {
   drawVideoFrame,
   runCanvasComposition,
   formatProgressLine,
+  classifyWebGLBackend,
+  chromiumCpuArgs,
+  estimateScratchBytes,
+  preflightScratch,
 } from "./canvas-runner.mjs";
 
 function findBinary(candidates) {
@@ -362,4 +366,22 @@ test("formatProgressLine emits the facet-progress stderr protocol", () => {
   assert.deepEqual(JSON.parse(line.slice("facet-progress ".length)), {
     stage: "render", done: 40, total: 120,
   });
+});
+
+test("WebGL backend classification forbids silent hardware/unknown (facet#119)", () => {
+  assert.equal(classifyWebGLBackend("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))", "Google Inc."), "software");
+  assert.equal(classifyWebGLBackend("llvmpipe (LLVM 17)", "Mesa"), "software");
+  assert.equal(classifyWebGLBackend("NVIDIA GeForce RTX 4070", "NVIDIA"), "hardware");
+  assert.equal(classifyWebGLBackend("Apple M3", "Apple"), "hardware");
+  assert.equal(classifyWebGLBackend("", ""), "unknown");
+  assert.ok(chromiumCpuArgs().includes("--use-angle=swiftshader"));
+});
+
+test("scratch preflight estimates streaming output and fails actionably (facet#119)", () => {
+  const small = estimateScratchBytes({ width: 90, height: 160, fps: 12, duration: 4 });
+  const long = estimateScratchBytes({ width: 1920, height: 1080, fps: 30, duration: 3600 });
+  assert.ok(long > small * 100);
+  const ok = preflightScratch({ dir: os.tmpdir(), width: 90, height: 160, fps: 12, duration: 4 });
+  assert.equal(ok.streaming, true);
+  assert.ok(ok.free_scratch_bytes === null || ok.free_scratch_bytes > 0);
 });

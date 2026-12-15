@@ -654,15 +654,17 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		ffmpegPath, ffmpegErr := lookPath("ffmpeg")
 		browserPath := findBrowserExecutable()
 		runnerOK := len(facet.CanvasRunner) > 0
+		renderer, rendererErr := ProbeCanvasRenderer(ctx)
 		return map[string]any{
 			"operation": "doctor",
+			"renderer":  renderer,
 			"routes": []map[string]any{
 				canvasRouteSupport(recipes.ContractCanvasFrame),
 				canvasRouteSupport(recipes.ContractRemotion),
 				canvasRouteSupport(recipes.ContractHyperFrames),
 			},
 			"runtime_check": map[string]any{
-				"runtime_available": nodeErr == nil && ffmpegErr == nil && browserPath != "" && runnerOK,
+				"runtime_available": nodeErr == nil && ffmpegErr == nil && browserPath != "" && runnerOK && rendererErr == nil,
 				"node_available":    nodeErr == nil,
 				"node_path":         nodePath,
 				"browser_available": browserPath != "",
@@ -944,6 +946,50 @@ func canvasRunnerFlags(r canvasComposeRequest, resolved *canvasRecipe, operation
 		args = append(args, "--determinism-check")
 	}
 	return args
+}
+
+
+// ProbeCanvasRenderer runs the trusted runner's WebGL2 software probe
+// (facet#119): explicit CPU/SwiftShader mode, 48-frame valley + skinned
+// draw/readback, backend/version/paths/free scratch. Hardware or unknown
+// backends are unsupported, never silently used.
+func ProbeCanvasRenderer(ctx context.Context) (map[string]any, error) {
+	browserPath := findBrowserExecutable()
+	report := map[string]any{
+		"mode": "cpu", "capability": "unsupported",
+		"browser_path": browserPath, "scratch_dir": os.TempDir(),
+	}
+	if _, err := lookPath("node"); err != nil {
+		report["error"] = "node is required to probe the software renderer"
+		return report, err
+	}
+	if browserPath == "" {
+		report["error"] = "a Chromium browser is required; install Facet's browser component"
+		return report, fmt.Errorf("browser missing")
+	}
+	runnerPath, cleanup, err := materializeCanvasRunner()
+	if err != nil {
+		report["error"] = bounded(err.Error())
+		return report, err
+	}
+	defer cleanup()
+	stdout, stderr, err := runCommandDirOutput(ctx, 60*time.Second, "", "node", runnerPath, "--probe-only", "--browser", browserPath, "--scratch-dir", os.TempDir())
+	if err != nil {
+		msg := strings.TrimSpace(string(stderr))
+		if msg == "" {
+			msg = err.Error()
+		}
+		report["error"] = bounded(msg)
+		return report, err
+	}
+	var parsed struct {
+		Renderer map[string]any `json:"renderer"`
+	}
+	if err := json.Unmarshal(stdout, &parsed); err != nil || parsed.Renderer == nil {
+		report["error"] = "renderer probe returned invalid JSON"
+		return report, fmt.Errorf("invalid probe output")
+	}
+	return parsed.Renderer, nil
 }
 
 func materializeCanvasRunner() (string, func(), error) {

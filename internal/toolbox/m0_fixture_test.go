@@ -122,11 +122,10 @@ func TestM0RegressionFixtureLock(t *testing.T) {
 		if !strings.Contains(f.FixIssue, "github.com/kayiik/") {
 			t.Errorf("failure %q fix issue = %q, want its fix issue", f.ID, f.FixIssue)
 		}
-		// facet#118 fixed the remotion-route audio drop; its case is
-		// now a passing regression test. The #119/#120 cases stay
-		// known-failure records until their fixes land.
+		// facet#118/#119 fixed their cases; #120 stays a known-failure
+		// record until its fix lands.
 		want := "known_failure"
-		if f.ID == "m0-audio-remotion-route" {
+		if f.ID == "m0-audio-remotion-route" || f.ID == "m0-renderer-capability" {
 			want = "fixed"
 		}
 		if f.Status != want {
