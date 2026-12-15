@@ -173,6 +173,11 @@ func generate(checkEdgeTTS bool) *DoctorReport {
 	report.Runtimes = append(report.Runtimes, probeProgram("FFprobe", "ffprobe", "-version"))
 	report.Runtimes = append(report.Runtimes, probeProgram("Node", "node", "-v"))
 	report.Runtimes = append(report.Runtimes, probeRemotionComposer())
+	// Optional 3D authoring tools: reported when present, never required,
+	// and probing them downloads nothing.
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("BoneDry", "bonedry", "bonedry"))
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("Sculta", "forma", "sculta"))
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("Hullyeah", "hullyeah", "hullyeah"))
 	edge := probeEdgeTTS()
 	if checkEdgeTTS {
 		edge = probeEdgeTTSHandshake(edgetts.Probe)
@@ -360,6 +365,18 @@ func probeProgram(name, program, versionArg string) RuntimeCheck {
 		}
 	}
 	return RuntimeCheck{Name: name, Status: StatusOK, Path: target, Version: versionStr, Available: true}
+}
+
+// probeOptionalTool reports an optional authoring tool (facet#123): the
+// program Facet would run for it, or its absence with the install command.
+// Absence is not a fault — a base install works without all three — and
+// probing never downloads anything.
+func probeOptionalTool(name, program, component string) RuntimeCheck {
+	check := probeProgram(name, program, "--version")
+	if !check.Available {
+		check.Details = "optional; not installed (facet install " + component + " adds it)"
+	}
+	return check
 }
 
 // probeRemotionComposer reports the composer video_compose renders with.

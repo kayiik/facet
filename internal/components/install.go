@@ -56,6 +56,9 @@ type receipt struct {
 	Platform    string    `json:"platform"`
 	InstalledAt time.Time `json:"installed_at"`
 	Sources     []string  `json:"sources,omitempty"`
+	// Digests are the pinned SHA-256 of each source, in the same order:
+	// the provenance a later audit checks the installed bytes against.
+	Digests []string `json:"digests,omitempty"`
 	// Also lists other paths under dependencies the component owns.
 	Also []string `json:"also,omitempty"`
 }
@@ -209,8 +212,9 @@ func install(ctx context.Context, c Component, deps string, opts Options) error 
 	}
 	r := receipt{Component: c.ID, Version: c.Version, Platform: platform, InstalledAt: time.Now().UTC()}
 	switch c.ID {
-	case "node", "ffmpeg", "browser":
-		pins := map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins}[c.ID]
+	case "node", "ffmpeg", "browser", "bonedry", "sculta", "hullyeah":
+		pins := map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins,
+			"bonedry": bonedryPins, "sculta": scultaPins, "hullyeah": hullyeahPins}[c.ID]
 		for _, d := range pins[platform] {
 			file, err := fetch(ctx, d, downloads, opts)
 			if err != nil {
@@ -220,6 +224,7 @@ func install(ctx context.Context, c Component, deps string, opts Options) error 
 				return err
 			}
 			r.Sources = append(r.Sources, d.URL)
+			r.Digests = append(r.Digests, d.SHA256)
 		}
 	case "remotion":
 		if err := writeComposer(tree); err != nil {

@@ -1,7 +1,8 @@
 // Package components installs the programs Facet's tools run beside the
 // facet executable, under <runtime>/dependencies: FFmpeg, Node.js, the
 // browser the renderers draw with, Remotion and HyperFrames, and Piper with a
-// voice. Every download is pinned and checked against its SHA-256 before
+// voice, plus the optional 3D authoring tools BoneDry, Sculta and Hullyeah,
+// which only ever download on an explicit `facet install <tool>`. Every download is pinned and checked against its SHA-256 before
 // anything is unpacked; a supported copy already on the computer is used
 // instead, and left alone.
 //
@@ -101,6 +102,12 @@ func All() []Component {
 			Size: "about 300 MB of npm packages", Default: true, Needs: []string{"node", "browser", "ffmpeg"}, Version: hyperframesVersion, Dir: "hyperframes"},
 		{ID: "piper", Name: "Piper", Enables: "Offline narration with an English voice (piper_tts)",
 			Size: "about 125 MB, and needs Python 3.9 or newer", Needs: []string{"ffmpeg"}, Version: piperVersion, Dir: "piper"},
+		{ID: "bonedry", Name: "BoneDry", Enables: "Optional 3D authoring: rigging, kinematics and motion baking",
+			Size: "about 1 MB to download", Version: bonedryVersion, Dir: "bonedry"},
+		{ID: "sculta", Name: "Sculta", Enables: "Optional 3D authoring: prop creation (the forma executable; Linux only)",
+			Size: "about 1.5 MB to download", Version: scultaVersion, Dir: "sculta"},
+		{ID: "hullyeah", Name: "Hullyeah", Enables: "Optional 3D authoring: mesh inspection and conditioning",
+			Size: "about 1.3 MB to download", Version: hullyeahVersion, Dir: "hullyeah"},
 	}
 }
 
@@ -136,6 +143,9 @@ func Statuses() []Status {
 // what they run.
 func StatusOf(c Component) Status {
 	s := Status{Component: c}
+	if tool, ok := lookupOptionalTool(c.ID); ok {
+		return optionalToolStatus(c, tool)
+	}
 	if !supported(c.ID) {
 		s.State, s.Detail = Unavailable, "Facet has no "+c.Name+" for "+platform
 		return s
@@ -240,6 +250,9 @@ func supported(id string) bool {
 	case "piper":
 		// piper-tts publishes no wheels for Windows on Arm.
 		return platform != "windows/arm64"
+	case "bonedry", "sculta", "hullyeah":
+		tool, _ := lookupOptionalTool(id)
+		return len(tool.pins[platform]) != 0
 	}
 	return true
 }
@@ -297,6 +310,12 @@ func ForDependency(name string) string {
 		return "hyperframes"
 	case "piper":
 		return "piper"
+	case "bonedry":
+		return "bonedry"
+	case "forma", "sculta":
+		return "sculta"
+	case "hullyeah":
+		return "hullyeah"
 	}
 	return ""
 }

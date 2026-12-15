@@ -65,19 +65,33 @@ Run with:
 go test ./internal/toolbox/ -run 'TestM0' -count=1 -v
 ```
 
-## The three reported failures (named inputs, known-failure records)
+## The three reported failures (named inputs)
 
 Each is recorded in `fixture.json` with its named input, expected
-behaviour and baseline observation. They are records, not passing
-assertions: each M0 fix flips its own case to a passing regression test.
+behaviour and baseline observation. The unfixed cases are records, not
+passing assertions: each M0 fix flips its own case to a passing
+regression test, as #118 has.
 
-1. **Supplied sound dropped on the remotion route**
+1. **Supplied sound dropped on the remotion route — fixed**
    ([facet#118](https://github.com/kayiik/facet/issues/118)). Named
    input: `launch-kinetic/quick-vertical-hook` through `canvas_compose`
    with `audio_path` set to the generated 733 Hz tone. Expected: 733 Hz
    decodable in each of the four seconds. Baseline: `renderCanvasRemotion`
    never reads `audio_path` (nor seed, cues or slice bounds), so the
    sound is silently dropped; hyperframes and canvas-frame honour it.
+   Now `status: "fixed"` in `fixture.json`: every route honours
+   `audio_path` under the preserve/replace/mix semantics declared in
+   `canvasRouteSupport` (mix is rejected on canvas-frame, which embeds
+   no sound; slices and the determinism check are canvas-frame only
+   and rejected before rendering elsewhere; seed and cues reach
+   remotion/hyperframes as props). Regression coverage:
+   `TestCanvasRemotionSuppliedAudio` (733 Hz in all four seconds,
+   timed impulses, invalid audio and unsupported slices rejected
+   before rendering with the previous file preserved),
+   `TestCanvasMuxAudioModes` (embedded sound under replace/mix, short
+   and long inputs, failed mux preserves the previous file) and
+   `TestCanvasFrameAdjacentSlicesAudio` in
+   `internal/toolbox/canvas_audio_test.go`.
 2. **Scene cuts on the football reference**
    ([facet#120](https://github.com/kayiik/facet/issues/120)) — **fixed**.
    The reference stays private and out of source control; only the compact

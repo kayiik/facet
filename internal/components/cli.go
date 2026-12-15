@@ -116,7 +116,13 @@ func expand(words []string) ([]string, error) {
 					}
 				}
 			case "all":
-				ids = append(ids, IDs()...)
+				// Everything this host can run; a component with no build
+				// here (Sculta off Linux) is refused only when named.
+				for _, id := range IDs() {
+					if supported(id) {
+						ids = append(ids, id)
+					}
+				}
 			default:
 				if _, ok := Lookup(part); !ok {
 					return nil, fmt.Errorf("unknown component %q; components are %s, or defaults, or all", part, strings.Join(IDs(), ", "))
