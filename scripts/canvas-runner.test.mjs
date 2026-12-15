@@ -371,6 +371,7 @@ test("formatProgressLine emits the facet-progress stderr protocol", () => {
 test("WebGL backend classification forbids silent hardware/unknown (facet#119)", () => {
   assert.equal(classifyWebGLBackend("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))", "Google Inc."), "software");
   assert.equal(classifyWebGLBackend("llvmpipe (LLVM 17)", "Mesa"), "software");
+  assert.equal(classifyWebGLBackend("ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)", "Google Inc."), "software");
   assert.equal(classifyWebGLBackend("NVIDIA GeForce RTX 4070", "NVIDIA"), "hardware");
   assert.equal(classifyWebGLBackend("Apple M3", "Apple"), "hardware");
   assert.equal(classifyWebGLBackend("", ""), "unknown");

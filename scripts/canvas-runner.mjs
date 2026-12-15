@@ -733,7 +733,7 @@ export function chromiumCpuArgs() {
 
 export function classifyWebGLBackend(renderer = "", vendor = "") {
   const text = `${vendor} ${renderer}`.toLowerCase();
-  if (/swiftshader|llvmpipe|softpipe|software|angle \(google, vulkan.*swiftshader/.test(text)) return "software";
+  if (/swiftshader|llvmpipe|softpipe|software|basic render|warp|microsoft basic/.test(text)) return "software";
   if (/nvidia|amd|radeon|intel|apple|adreno|mali|powervr|geforce|quadro|arc|iris|uhd|hd graphics/.test(text)) return "hardware";
   return "unknown";
 }
@@ -804,7 +804,7 @@ const WEBGL_PROBE_EXPRESSION = `(() => {
 })()`;
 
 export async function probeWebGLRenderer(browserPath, scratchDir) {
-  const chrome = launchChromium(browserPath);
+  const chrome = launchChromium(browserPath, true);
   let cdp = null;
   try {
     const browserWs = await chrome.wsUrlPromise;
@@ -838,14 +838,11 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
 // Chromium launcher & CDP session helpers
 // ---------------------------------------------------------------------------
 
-function launchChromium(browserPath) {
+function launchChromium(browserPath, cpuMode = false) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
   const args = [
     "--headless=new",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
-    "--disable-gpu-compositing",
+"--disable-gpu",
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--disable-background-networking",
