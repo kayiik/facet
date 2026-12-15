@@ -123,8 +123,23 @@ func referenceAnalyze(ctx context.Context, op string, data []byte) (any, []strin
 	if op == "estimate" {
 		return estimateResult([]string{"analyze video and audio", "make contact sheet"}), nil, nil
 	}
+	// Scene cuts come from the shared core scene_detect uses (facet#120),
+	// at the threshold this tool has always used, so the brief's
+	// scene_cuts keep their meaning and gain scene landmarks. The Node
+	// module no longer runs its own scene pass when cuts are supplied.
+	det, err := detectScenes(ctx, input, 2*time.Minute, sceneOptions{Mode: "threshold", Threshold: 0.3})
+	if err != nil {
+		return nil, nil, err
+	}
+	cuts := []float64{}
+	for _, c := range det.Cuts {
+		cuts = append(cuts, roundFloat(c.Time, 3))
+	}
 	return publishMediaFiles(paths, func(stage []string) error {
-		return runMediaModule(ctx, referenceModule, map[string]any{"input": input, "output": stage[0], "sheet": stage[1]}, "ffmpeg", "ffprobe")
+		return runMediaModule(ctx, referenceModule, map[string]any{
+			"input": input, "output": stage[0], "sheet": stage[1],
+			"scene_cuts": cuts, "scenes": det.Scenes, "scene_mode": det.Mode,
+		}, "ffmpeg", "ffprobe")
 	})
 }
 

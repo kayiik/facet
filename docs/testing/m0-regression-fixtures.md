@@ -93,12 +93,22 @@ regression test, as #118 has.
    `TestCanvasFrameAdjacentSlicesAudio` in
    `internal/toolbox/canvas_audio_test.go`.
 2. **Scene cuts on the football reference**
-   ([facet#120](https://github.com/kayiik/facet/issues/120)). The
-   reference stays private and out of source control; only the compact
+   ([facet#120](https://github.com/kayiik/facet/issues/120)) — **fixed**.
+   The reference stays private and out of source control; only the compact
    measurements already published in #120 are recorded: expected cuts at
    frames 109, 704 and 864, no extras, zero false cuts on flash,
    fast-pan and continuous synthetic controls. Baseline: `scene_detect`
-   is threshold-only, with no adaptive mode, confidence or keyframes.
+   was threshold-only, with no adaptive mode, confidence or keyframes.
+   Now `scene_detect` and `reference_analyze` share one core with an
+   explicit-threshold mode (historical behaviour) and an adaptive mode
+   (local-outlier selection with a persistence check that rejects
+   single-frame flashes and finds dark edits under a fixed threshold),
+   returning per-cut confidence and frame times plus per-scene keyframe,
+   accent colours and editable subject/contact annotations. Regression
+   coverage in `internal/toolbox/scene_detect_test.go`, including a
+   shareable synthetic football-shape control with cuts at frames 109,
+   704 and 864; the private-reference check itself awaits whoever holds
+   the reference.
 3. **Renderer capability unchecked**
    ([facet#119](https://github.com/kayiik/facet/issues/119)). Named
    input: the 48-frame synthetic control here, plus the 48-frame valley
