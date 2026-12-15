@@ -23,6 +23,9 @@ import (
 //	<runtime>/dependencies/piper/             Python venv (Scripts\piper.exe, or bin/piper)
 //	<runtime>/dependencies/voices/<voice>.onnx (+ .onnx.json)
 //	<runtime>/dependencies/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs
+//	<runtime>/dependencies/bonedry/bin/       optional BoneDry (facet install bonedry)
+//	<runtime>/dependencies/sculta/bin/forma   optional Sculta, whose executable is forma
+//	<runtime>/dependencies/hullyeah/bin/      optional Hullyeah
 //
 // `facet install` puts the components there. Resolving them relative to the
 // executable makes an installed Facet independent of PATH, of the working
@@ -170,6 +173,18 @@ func runtimeBinary(program string) string {
 		} else {
 			parts = []string{"piper", "bin", "piper"}
 		}
+	case "bonedry", "forma", "hullyeah":
+		// The optional 3D authoring tools; Sculta's executable is forma
+		// and lives under the sculta component folder.
+		dir := name
+		if name == "forma" {
+			dir = "sculta"
+		}
+		exe := name
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		parts = []string{dir, "bin", exe}
 	default:
 		return ""
 	}

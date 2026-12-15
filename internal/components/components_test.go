@@ -99,7 +99,7 @@ func serve(t *testing.T, bodies map[string][]byte) *httptest.Server {
 
 func allPins() map[string][]download {
 	all := map[string][]download{"voice": voicePins}
-	for component, pins := range map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins} {
+	for component, pins := range map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins, "bonedry": bonedryPins, "sculta": scultaPins, "hullyeah": hullyeahPins} {
 		for p, ds := range pins {
 			all[component+" "+p] = ds
 		}

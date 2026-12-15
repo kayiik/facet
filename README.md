@@ -63,13 +63,16 @@ are not code-signed, so Windows may warn that the publisher is unknown.
 Facet's tools run on programs that `facet` installs beside itself, pinned and
 checked against their SHA-256: FFmpeg, Node.js, a browser (the Chrome headless
 shell), Remotion and HyperFrames by default, and Piper with an English voice
-when you ask for it (it needs Python 3.9 or newer). A supported copy already on
+when you ask for it (it needs Python 3.9 or newer). The optional 3D authoring
+tools BoneDry, Sculta (Linux only; its executable is `forma`) and Hullyeah
+install the same way, each on its own; a base install works with all three
+absent, and nothing downloads them except `facet install <tool>`. A supported copy already on
 your computer is used instead. The installer ends with `facet setup`, which
 asks; later:
 
 ```sh
 facet components          # what is installed, on this computer, or missing
-facet install hyperframes # or ffmpeg, node, browser, remotion, piper, defaults, all
+facet install hyperframes # or ffmpeg, node, browser, remotion, piper, bonedry, sculta, hullyeah, defaults, all
 facet remove piper
 ```
 
