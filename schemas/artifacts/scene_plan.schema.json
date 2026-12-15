@@ -150,6 +150,29 @@
             "description": "Why the scene exists: the information it carries or the feeling it causes. A scene with no stated intent is slideshow filler.",
             "type": "string"
           },
+          "scene3d_ref": {
+            "description": "Optional reference to a versioned 3D scene record (schemas/artifacts/scene3d.schema.json) for this scene. Absent for 2D scenes; existing 2D projects load unchanged.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Project-relative path to the scene3d record; must not escape the project."
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "SHA-256 of the referenced scene3d record bytes."
+              },
+              "scene_id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Id of the scene inside the referenced record, when it holds more than one."
+              }
+            }
+          },
           "narrative_role": {
             "description": "The role the scene plays in the story.",
             "enum": [
