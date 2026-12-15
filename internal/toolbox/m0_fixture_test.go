@@ -44,13 +44,13 @@ type m0Fixture struct {
 			Color     string  `json:"color"`
 		} `json:"beats"`
 		Audio struct {
-			ToneHz         float64   `json:"tone_hz"`
-			SampleRate     int       `json:"sample_rate"`
-			Amplitude      float64   `json:"amplitude"`
-			Duration       float64   `json:"duration_seconds"`
-			ImpulseTimes   []float64 `json:"impulse_times_seconds"`
-			ImpulseWidth   float64   `json:"impulse_width_seconds"`
-			ImpulseAmp     float64   `json:"impulse_amplitude"`
+			ToneHz       float64   `json:"tone_hz"`
+			SampleRate   int       `json:"sample_rate"`
+			Amplitude    float64   `json:"amplitude"`
+			Duration     float64   `json:"duration_seconds"`
+			ImpulseTimes []float64 `json:"impulse_times_seconds"`
+			ImpulseWidth float64   `json:"impulse_width_seconds"`
+			ImpulseAmp   float64   `json:"impulse_amplitude"`
 		} `json:"audio"`
 	} `json:"synthetic_composition"`
 	ReportedFailures []struct {
@@ -119,8 +119,18 @@ func TestM0RegressionFixtureLock(t *testing.T) {
 		if f.ID == "" || f.NamedInput == "" || f.Expected == "" || f.Observed == "" {
 			t.Errorf("failure %+v must name its input, expected and observed behaviour", f)
 		}
-		if f.Status != "known_failure" || !strings.Contains(f.FixIssue, "github.com/kayiik/") {
-			t.Errorf("failure %q status/issue = %q %q, want known_failure with its fix issue", f.ID, f.Status, f.FixIssue)
+		if !strings.Contains(f.FixIssue, "github.com/kayiik/") {
+			t.Errorf("failure %q fix issue = %q, want its fix issue", f.ID, f.FixIssue)
+		}
+		// facet#118 fixed the remotion-route audio drop; its case is
+		// now a passing regression test. The #119/#120 cases stay
+		// known-failure records until their fixes land.
+		want := "known_failure"
+		if f.ID == "m0-audio-remotion-route" {
+			want = "fixed"
+		}
+		if f.Status != want {
+			t.Errorf("failure %q status = %q, want %q", f.ID, f.Status, want)
 		}
 	}
 }

@@ -113,3 +113,35 @@ Fields of every composition and scene type: `guidance/runtimes/scene-types.md`.
 ## What Facet does for you
 
 Props are validated before the first frame (an unknown field fails the render, naming the cut and field); media is staged from project paths, absolute paths or URLs; the style's fonts are installed locally, so nothing is fetched at render time; `captions` with a `timing_path` draws word captions; music is lowered under the narration (`duck_under_narration`); loudness is normalised after every render; `output_review` adds a contact sheet and narration and caption coverage. Each runtime page says which of these apply there.
+
+## Recipe routes (`canvas_compose`)
+
+A recipe pack renders through `canvas_compose` on its declared contract:
+`canvas-frame`, `remotion` or `hyperframes`. Supplied sound (`audio_path`)
+is honoured on every route under one set of semantics, chosen with
+`audio_mode`:
+
+- `preserve` (default without `audio_path`): keep the recipe's embedded
+  sound as rendered. Canvas-frame recipes embed no sound, so preserve is
+  silent there.
+- `replace` (default with `audio_path`): the supplied track replaces any
+  embedded sound. Shorter than the picture it is padded with silence,
+  longer it is truncated; the picture's length never changes. On a sliced
+  canvas-frame render the track is seeked to the slice's first frame.
+- `mix`: the supplied track is summed with the embedded sound, levels
+  adding with no ducking or normalisation. Canvas-frame has no embedded
+  sound to mix with, so `mix` is rejected there — use `replace`.
+
+A supplied track must decode to an audio stream; that, a contradictory
+mode, and anything the route cannot honour are rejected before rendering,
+and a failed render or mux preserves the previous output file. Route
+support, also reported by `canvas_compose` doctor/validate:
+
+| | canvas-frame | remotion | hyperframes |
+|---|---|---|---|
+| audio modes | preserve, replace | preserve, replace, mix | preserve, replace, mix |
+| validate | renders sample frames twice and compares | recipe, props and audio request; renders nothing | recipe, props and audio request; renders nothing |
+| seed | seeded per-frame RNG injected by the runner | delivered as `props.seed` | delivered as `props.seed` |
+| cues | injected into every frame | delivered as `props.cues` | delivered as `props.cues` |
+| slices (`from_frame`/`to_frame`) | supported, audio seeked to the slice | unsupported, rejected | unsupported, rejected |
+| determinism check | supported | unsupported, rejected | unsupported, rejected |

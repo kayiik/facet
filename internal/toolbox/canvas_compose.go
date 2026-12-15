@@ -108,6 +108,7 @@ type canvasComposeRequest struct {
 	Entry            string         `json:"entry,omitempty"`
 	OutputPath       string         `json:"output_path,omitempty"`
 	AudioPath        string         `json:"audio_path,omitempty"`
+	AudioMode        string         `json:"audio_mode,omitempty"`
 	Width            int            `json:"width,omitempty"`
 	Height           int            `json:"height,omitempty"`
 	FPS              float64        `json:"fps,omitempty"`
@@ -197,14 +198,224 @@ func resolveCanvasRecipe(recipeDir, explicitEntry string) (*canvasRecipe, error)
 	return resolved, nil
 }
 
+// Supplied-sound semantics (facet#118), the same on every route:
+//
+//   - preserve: no supplied track; the recipe's own (embedded) sound is
+//     kept exactly as rendered. Canvas-frame recipes embed no sound, so
+//     preserve renders silent there.
+//   - replace: the supplied audio_path track replaces any embedded
+//     sound. A track shorter than the picture is padded with silence, a
+//     longer one is truncated; the picture's length never changes. On a
+//     sliced canvas-frame render the track is seeked to the slice's
+//     first frame first.
+//   - mix: the supplied track is summed with the embedded sound
+//     (levels add; neither is ducked or normalised). Canvas-frame has
+//     no embedded sound to mix with, so mix is rejected there before
+//     rendering — use replace.
+//
+// audio_mode defaults to preserve without audio_path and replace with
+// one, which is what the hyperframes and canvas-frame routes always
+// did; the remotion route used to drop audio_path silently. A mode
+// that contradicts audio_path (preserve with a track, replace/mix
+// without one) is rejected before rendering, as is any supplied track
+// that does not decode to an audio stream.
+const (
+	canvasAudioPreserve = "preserve"
+	canvasAudioReplace  = "replace"
+	canvasAudioMix      = "mix"
+)
+
+// canvasRouteSupport declares, per contract, what canvas_compose
+// honours. Anything declared unsupported is rejected before rendering
+// rather than silently dropped: slices and the determinism check are
+// canvas-frame only (its stopped-clock runner renders frame ranges
+// and re-renders sample frames); seed and cues reach remotion and
+// hyperframes recipes as props.seed / props.cues, where the recipe
+// decides what they do, and canvas-frame's runner injects them into
+// every frame. Validate is a deep check only on canvas-frame (it
+// renders sample frames twice); on the other routes it resolves the
+// recipe, validates props and the audio request, and renders nothing.
+func canvasRouteSupport(contract recipes.Contract) map[string]any {
+	switch contract {
+	case recipes.ContractRemotion, recipes.ContractHyperFrames:
+		return map[string]any{
+			"contract":          string(contract),
+			"audio_modes":       []string{canvasAudioPreserve, canvasAudioReplace, canvasAudioMix},
+			"validation":        "recipe, props and audio request; renders nothing",
+			"seed":              "delivered as props.seed",
+			"cues":              "delivered as props.cues",
+			"slices":            "unsupported",
+			"determinism_check": "unsupported",
+		}
+	default:
+		return map[string]any{
+			"contract":          string(recipes.ContractCanvasFrame),
+			"audio_modes":       []string{canvasAudioPreserve, canvasAudioReplace},
+			"validation":        "renders sample frames twice and compares them",
+			"seed":              "seeded per-frame RNG injected by the runner",
+			"cues":              "injected into every frame by the runner",
+			"slices":            "from_frame/to_frame, audio seeked to the slice",
+			"determinism_check": "supported",
+		}
+	}
+}
+
+// resolveCanvasAudioMode validates the request's audio mode against
+// the route and returns the effective mode.
+func resolveCanvasAudioMode(r canvasComposeRequest, contract recipes.Contract) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(r.AudioMode))
+	if mode == "" {
+		if r.AudioPath != "" {
+			mode = canvasAudioReplace
+		} else {
+			mode = canvasAudioPreserve
+		}
+	}
+	switch mode {
+	case canvasAudioPreserve:
+		if r.AudioPath != "" {
+			return "", failure("invalid_request", "audio_mode preserve keeps the recipe's embedded sound and takes no audio_path; use replace or mix to supply a track", nil)
+		}
+	case canvasAudioReplace, canvasAudioMix:
+		if r.AudioPath == "" {
+			return "", failure("invalid_request", "audio_mode "+mode+" requires audio_path", nil)
+		}
+		if mode == canvasAudioMix && contract == recipes.ContractCanvasFrame {
+			return "", failure("invalid_request", "audio_mode mix is unsupported on the canvas-frame route: canvas-frame recipes embed no sound to mix with; use replace", nil)
+		}
+	default:
+		return "", failure("invalid_request", fmt.Sprintf("audio_mode %q is unknown; want preserve, replace or mix", r.AudioMode), nil)
+	}
+	return mode, nil
+}
+
+// validateCanvasRouteSupport rejects, before any rendering, requests
+// the resolved route cannot honour.
+func validateCanvasRouteSupport(r canvasComposeRequest, resolved *canvasRecipe) (string, error) {
+	mode, err := resolveCanvasAudioMode(r, resolved.contract)
+	if err != nil {
+		return "", err
+	}
+	if resolved.contract != recipes.ContractCanvasFrame {
+		if r.FromFrame != nil || r.ToFrame != nil {
+			return "", failure("invalid_request", fmt.Sprintf("from_frame/to_frame slices are unsupported on the %s route; slices are canvas-frame only", resolved.contract), nil)
+		}
+		if r.DeterminismCheck {
+			return "", failure("invalid_request", fmt.Sprintf("determinism_check is unsupported on the %s route; it is canvas-frame only", resolved.contract), nil)
+		}
+	}
+	return mode, nil
+}
+
+// validateCanvasAudio checks a supplied track before rendering: it
+// must exist, differ from the output, probe with an audio stream of
+// positive duration, and decode end to end. A track that fails here
+// never reaches a renderer, so a previous output file is untouched.
+func validateCanvasAudio(ctx context.Context, audioPath, outputPath string) error {
+	if err := inputPath(audioPath); err != nil {
+		return err
+	}
+	if outputPath != "" && samePath(outputPath, audioPath) {
+		return failure("invalid_request", "output_path must differ from audio_path", nil)
+	}
+	if _, err := lookPath("ffprobe"); err != nil {
+		return failure("dependency_missing", "ffprobe is required to validate audio_path", nil)
+	}
+	if _, err := lookPath("ffmpeg"); err != nil {
+		return failure("dependency_missing", "ffmpeg is required to validate audio_path", nil)
+	}
+	facts, _, err := probeContext(ctx, audioPath)
+	if err != nil {
+		return failure("invalid_request", "audio_path cannot be probed as media: "+audioPath, map[string]any{"path": audioPath})
+	}
+	if !hasAudio(facts) {
+		return failure("invalid_request", "audio_path has no audio stream: "+audioPath, map[string]any{"path": audioPath})
+	}
+	if dur, _ := facts["format"].(map[string]any)["duration"].(float64); !(dur > 0) || math.IsInf(dur, 0) {
+		return failure("invalid_request", "audio_path has no positive duration: "+audioPath, map[string]any{"path": audioPath})
+	}
+	if _, err := runCommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-i", audioPath,
+		"-map", "0:a:0", "-f", "null", "-"); err != nil {
+		return failure("invalid_request", "audio_path does not decode as audio: "+audioPath, map[string]any{"path": audioPath})
+	}
+	return nil
+}
+
+// muxCanvasAudio finishes a remotion/hyperframes render with the
+// supplied track: replace discards the embedded sound, mix sums the
+// two. The supplied track is padded with silence or truncated to the
+// picture's length, so short and long inputs both keep the rendered
+// duration. The result is written beside the output and renamed over
+// it only on success, so a failed mux preserves the previous file.
+func muxCanvasAudio(ctx context.Context, video, audio, output, mode string) error {
+	if samePath(audio, output) {
+		return failure("invalid_request", "output_path must differ from audio_path", nil)
+	}
+	duration, err := probeDurationContext(ctx, video, 30*time.Second)
+	if err != nil || !(duration > 0) {
+		return failure("output_validation_failed", "rendered video has no positive duration to mux audio against", map[string]any{"path": video})
+	}
+	temp, cleanup, err := temporaryOutput(output)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	args := []string{"-v", "error", "-n", "-xerror", "-abort_on", "empty_output_stream",
+		"-i", video, "-i", audio}
+	if mode == canvasAudioMix && hasAudioStream(ctx, video) {
+		args = append(args,
+			"-filter_complex", "[0:a:0]apad[embedded];[1:a:0]apad[supplied];[embedded][supplied]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[mixed]",
+			"-map", "0:v:0", "-map", "[mixed]")
+	} else {
+		// Replace, or mix against a render with no embedded track:
+		// the supplied track is the whole soundtrack either way.
+		args = append(args, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad")
+	}
+	args = append(args, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+		"-t", strconv.FormatFloat(duration, 'f', -1, 64), temp)
+	if _, err := runCommandContext(ctx, "ffmpeg", args...); err != nil {
+		var tf *toolFailure
+		if errors.As(err, &tf) {
+			tf.err.Message = "canvas_compose audio mux failed: " + tf.err.Message
+		}
+		return err
+	}
+	return finalizeOutput(temp, output, true)
+}
+
 // renderCanvasRemotion renders a remotion recipe through the atelier path:
 // the manifest entry is a .tsx registering one composition, whose id is the
 // recipe id by convention. Request dimensions ride in the composition props,
 // where calculateMetadata reads them.
 func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
+	mode, err := validateCanvasRouteSupport(r, resolved)
+	if err != nil {
+		return nil, nil, err
+	}
+	outPath := defaultCanvasOutput(ctx, r)
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
+	}
+	if r.AudioPath != "" {
+		if err := validateCanvasAudio(ctx, r.AudioPath, absOut); err != nil {
+			return nil, nil, err
+		}
+		if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+			return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
+		}
+	}
 	props := map[string]any{}
 	for k, v := range r.Props {
 		props[k] = v
+	}
+	// Seed and cues ride in props, where the recipe reads them; the
+	// request's values win over any props of the same name.
+	if r.Seed != "" {
+		props["seed"] = r.Seed
+	}
+	if r.Cues != nil {
+		props["cues"] = r.Cues
 	}
 	if r.Width > 0 {
 		if _, ok := props["width"]; !ok {
@@ -249,20 +460,54 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 	// recipe's track is usually the silent track Remotion adds, and
 	// loudnorm on (near-)silent audio is undefined — ffmpeg fails the
 	// whole render with NaN. A recipe with real audio keeps it as the
-	// composition mixed it.
-	raw := map[string]any{"output_path": defaultCanvasOutput(ctx, r), "timeout_seconds": float64(tmo / time.Second), "loudness_target": 0.0}
+	// composition mixed it (preserve), or as the embedded half of a
+	// mix; replace discards it for the supplied track.
+	//
+	// With a supplied track the composition renders to an intermediate
+	// beside the output and the mux publishes the final file, so a
+	// failed render or mux preserves the previous output. Preserve
+	// renders straight to the output, which the atelier path already
+	// publishes atomically.
+	renderPath := absOut
+	if mode != canvasAudioPreserve {
+		if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+			return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
+		}
+		intermediate, cleanup, err := temporaryOutput(absOut)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer cleanup()
+		renderPath = intermediate
+	}
+	raw := map[string]any{"output_path": renderPath, "timeout_seconds": float64(tmo / time.Second), "loudness_target": 0.0}
 	result, warnings, err := doAtelierRender(ctx, "run", raw, bespoke)
 	if err != nil {
 		return nil, nil, err
 	}
+	if mode != canvasAudioPreserve {
+		if err := muxCanvasAudio(ctx, renderPath, r.AudioPath, absOut, mode); err != nil {
+			return nil, nil, err
+		}
+	}
 	m, ok := result.(map[string]any)
 	if !ok {
-		return result, warnings, nil
+		m = map[string]any{}
 	}
 	m["operation"] = "render"
 	m["contract"] = string(recipes.ContractRemotion)
 	m["recipe"] = resolved.id
 	m["entry"] = resolved.entryRel
+	m["audio_mode"] = mode
+	m["output"] = outPath
+	if mode != canvasAudioPreserve {
+		// The atelier facts describe the intermediate; report the
+		// published file's.
+		if facts, factWarnings, err := probeContext(ctx, absOut); err == nil {
+			m["output_facts"] = facts
+			warnings = append(warnings, factWarnings...)
+		}
+	}
 	return m, warnings, nil
 }
 
@@ -271,17 +516,18 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 // installed GSAP bundle can be vendored in when the composition references
 // it, exactly as a scaffolded workspace carries it.
 func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
+	mode, err := validateCanvasRouteSupport(r, resolved)
+	if err != nil {
+		return nil, nil, err
+	}
 	outPath := defaultCanvasOutput(ctx, r)
 	absOut, err := filepath.Abs(outPath)
 	if err != nil {
 		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
 	}
 	if r.AudioPath != "" {
-		if err := inputPath(r.AudioPath); err != nil {
+		if err := validateCanvasAudio(ctx, r.AudioPath, absOut); err != nil {
 			return nil, nil, err
-		}
-		if samePath(absOut, r.AudioPath) {
-			return nil, nil, failure("invalid_request", "output_path must differ from audio_path", nil)
 		}
 		if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
 			return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
@@ -314,9 +560,20 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 		}
 	}
 	// Stage the prop contract into the composition: props used to be
-	// silently dropped for hyperframes recipes (facet#100).
+	// silently dropped for hyperframes recipes (facet#100). Seed and
+	// cues ride in props, where the recipe reads them.
 	if len(entryData) > 0 {
-		injected := injectHyperframesProps(string(entryData), r.Props, r.Duration, r.Width, r.Height)
+		props := map[string]any{}
+		for k, v := range r.Props {
+			props[k] = v
+		}
+		if r.Seed != "" {
+			props["seed"] = r.Seed
+		}
+		if r.Cues != nil {
+			props["cues"] = r.Cues
+		}
+		injected := injectHyperframesProps(string(entryData), props, r.Duration, r.Width, r.Height)
 		if injected != string(entryData) {
 			if err := os.WriteFile(filepath.Join(staged, filepath.FromSlash(resolved.entryRel)), []byte(injected), 0o644); err != nil {
 				return nil, nil, failure("command_failed", "cannot stage hyperframes props: "+err.Error(), nil)
@@ -330,12 +587,14 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if fps <= 0 {
 		fps = 30
 	}
-	// Keep the intermediate video outside the recipe and off the requested
-	// output path. A failed audio mux must not publish a silent render.
-	renderPath := absOut
-	if r.AudioPath != "" {
-		renderPath = filepath.Join(workDir, "picture.mp4")
+	// Keep the intermediate video off the requested output path, beside
+	// it so publishing is a rename. A failed render or audio mux must
+	// not publish a silent render or destroy the previous file.
+	renderPath, cleanupRender, err := temporaryOutput(absOut)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer cleanupRender()
 	ctx, cancel := context.WithTimeout(ctx, tmo)
 	defer cancel()
 	stdout, _, events, err := runHyperFrames(ctx, tmo, staged, true, "render", hyperframesRenderArgs(renderPath, int(math.Round(fps)), "standard")...)
@@ -345,38 +604,18 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	if !fileExists(renderPath) {
 		return nil, nil, failure("output_validation_failed", "hyperframes render finished but wrote no output", map[string]any{"path": outPath})
 	}
-	if r.AudioPath != "" {
-		if err := muxHyperframesAudio(ctx, renderPath, r.AudioPath, absOut); err != nil {
+	if mode == canvasAudioPreserve {
+		if err := finalizeOutput(renderPath, absOut, true); err != nil {
 			return nil, nil, err
 		}
+	} else if err := muxCanvasAudio(ctx, renderPath, r.AudioPath, absOut, mode); err != nil {
+		return nil, nil, err
 	}
 	return map[string]any{
 		"operation": "render", "contract": string(recipes.ContractHyperFrames),
 		"recipe": resolved.id, "entry": resolved.entryRel, "output": outPath,
-		"progress_events": events,
+		"audio_mode": mode, "progress_events": events,
 	}, nil, nil
-}
-
-// muxHyperframesAudio uses the requested track in place of any recipe
-// audio. Padding makes the completed video the shortest stream even for
-// short narration, so its actual frame count determines the final length.
-func muxHyperframesAudio(ctx context.Context, video, audio, output string) error {
-	temp, cleanup, err := temporaryOutput(output)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	_, err = runCommandContext(ctx, "ffmpeg", "-v", "error", "-n", "-xerror", "-abort_on", "empty_output_stream",
-		"-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
-		"-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-af", "apad", "-shortest", temp)
-	if err != nil {
-		var tf *toolFailure
-		if errors.As(err, &tf) {
-			tf.err.Message = "canvas_compose hyperframes audio mux failed: " + tf.err.Message
-		}
-		return err
-	}
-	return finalizeOutput(temp, output, true)
 }
 
 // defaultCanvasOutput resolves a render's output path: the request's, else
@@ -417,6 +656,11 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		runnerOK := len(facet.CanvasRunner) > 0
 		return map[string]any{
 			"operation": "doctor",
+			"routes": []map[string]any{
+				canvasRouteSupport(recipes.ContractCanvasFrame),
+				canvasRouteSupport(recipes.ContractRemotion),
+				canvasRouteSupport(recipes.ContractHyperFrames),
+			},
 			"runtime_check": map[string]any{
 				"runtime_available": nodeErr == nil && ffmpegErr == nil && browserPath != "" && runnerOK,
 				"node_available":    nodeErr == nil,
@@ -472,13 +716,31 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		if err != nil {
 			return nil, nil, err
 		}
+		// Route support and the supplied track are validated before
+		// any renderer starts (facet#118): an unsupported slice,
+		// determinism check, audio mode or undecodable track fails
+		// here, with the previous output untouched.
+		audioMode, err := validateCanvasRouteSupport(r, resolved)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r.AudioPath != "" {
+			outForCheck := ""
+			if operation == "render" || r.OutputPath != "" {
+				outForCheck = defaultCanvasOutput(ctx, r)
+			}
+			if err := validateCanvasAudio(ctx, r.AudioPath, outForCheck); err != nil {
+				return nil, nil, err
+			}
+		}
 		switch resolved.contract {
 		case recipes.ContractRemotion:
 			if operation == "validate" {
 				return map[string]any{
 					"operation": "validate", "contract": string(recipes.ContractRemotion),
 					"recipe": resolved.id, "entry": resolved.entryRel, "composition_id": resolved.id,
-					"duration": r.Duration,
+					"duration": r.Duration, "audio_mode": audioMode,
+					"route_support": canvasRouteSupport(resolved.contract),
 				}, propWarnings, nil
 			}
 			result, warnings, err := renderCanvasRemotion(ctx, r, resolved, tmo)
@@ -488,7 +750,8 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 				return map[string]any{
 					"operation": "validate", "contract": string(recipes.ContractHyperFrames),
 					"recipe": resolved.id, "entry": resolved.entryRel,
-					"duration": r.Duration,
+					"duration": r.Duration, "audio_mode": audioMode,
+					"route_support": canvasRouteSupport(resolved.contract),
 				}, propWarnings, nil
 			}
 			result, warnings, err := renderCanvasHyperframes(ctx, r, resolved, tmo)
@@ -503,7 +766,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 
 		args := []string{runnerPath, "--recipe-dir", r.RecipeDir, "--browser", browserPath, "--entry", resolved.entryRel}
 
-		var outPath string
+		var outPath, absOut, renderPath string
 		if operation == "validate" {
 			// No output: the runner only checks the recipe.
 		} else {
@@ -511,11 +774,28 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 			if outPath == "" {
 				outPath = defaultOutput(ctx, "canvas_render.mp4")
 			}
-			absOut, err := filepath.Abs(outPath)
+			var err error
+			absOut, err = filepath.Abs(outPath)
 			if err != nil {
 				return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
 			}
-			args = append(args, "--output", absOut, "--ffmpeg", ffmpegPath)
+			if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+				return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
+			}
+			if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+				return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
+			}
+			// Render beside the output and publish on success only:
+			// the runner's ffmpeg writes its target directly, so
+			// aiming it at the output would destroy the previous
+			// file on any failed render (facet#118).
+			var cleanupRender func()
+			renderPath, cleanupRender, err = temporaryOutput(absOut)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer cleanupRender()
+			args = append(args, "--output", renderPath, "--ffmpeg", ffmpegPath)
 		}
 		args = append(args, canvasRunnerFlags(r, resolved, operation)...)
 
@@ -578,10 +858,14 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		parsed["contract"] = string(recipes.ContractCanvasFrame)
 		parsed["recipe"] = resolved.id
 		parsed["entry"] = resolved.entryRel
+		parsed["audio_mode"] = audioMode
+		parsed["route_support"] = canvasRouteSupport(resolved.contract)
 		if operation == "render" {
-			absOut, _ := filepath.Abs(outPath)
-			if !fileExists(absOut) {
+			if !fileExists(renderPath) {
 				return nil, nil, failure("output_validation_failed", "canvas_compose render finished but wrote no output", map[string]any{"path": outPath})
+			}
+			if err := finalizeOutput(renderPath, absOut, true); err != nil {
+				return nil, nil, err
 			}
 			parsed["output"] = outPath
 		}
