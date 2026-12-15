@@ -1,0 +1,197 @@
+{
+  "fixture": "human-motion",
+  "version": 1,
+  "rights": {
+    "basis": "Procedurally generated in-repo by generate.py; no external asset, scan, marketplace or stock material. Redistributable under the repository licence (AGPL-3.0, see /LICENSE). Missing-rights bundling block does not apply.",
+    "provenance": "fixtures/human-motion/generate.py, deterministic, no seed/randomness, no network input"
+  },
+  "scale": {
+    "units": "meters",
+    "axes": "right_handed_y_up",
+    "hero_height_m": 1.75,
+    "partner_height_m": 1.698,
+    "proportions": "adult, head-to-body ~1:7.5, thigh 0.43m, shin 0.43m, upper arm 0.28m, forearm 0.26m; ball radius 0.11m (size-5 football diameter 0.22m)"
+  },
+  "joints": [
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "upperArm_L",
+    "forearm_L",
+    "hand_L",
+    "upperArm_R",
+    "forearm_R",
+    "hand_R",
+    "thigh_L",
+    "shin_L",
+    "foot_L",
+    "toe_L",
+    "thigh_R",
+    "shin_R",
+    "foot_R",
+    "toe_R"
+  ],
+  "clips": [
+    {
+      "id": "run",
+      "duration_seconds": 0.8,
+      "frames": [
+        0,
+        24
+      ],
+      "fps": 30,
+      "joints_animated": [
+        "foot_L",
+        "foot_R",
+        "hips",
+        "shin_L",
+        "shin_R",
+        "spine",
+        "thigh_L",
+        "thigh_R"
+      ],
+      "hip_knee_ankle_degrees": {
+        "thigh_R": {
+          "min": -35,
+          "max": 40
+        },
+        "shin_R": {
+          "min": 20,
+          "max": 90
+        },
+        "foot_R": {
+          "min": -10,
+          "max": 15
+        },
+        "thigh_L": {
+          "min": -35,
+          "max": 40
+        },
+        "shin_L": {
+          "min": 20,
+          "max": 90
+        },
+        "foot_L": {
+          "min": -10,
+          "max": 15
+        }
+      }
+    },
+    {
+      "id": "plant",
+      "duration_seconds": 0.5,
+      "frames": [
+        0,
+        15
+      ],
+      "fps": 30,
+      "joints_animated": [
+        "foot_L",
+        "foot_R",
+        "hips",
+        "shin_L",
+        "shin_R",
+        "spine",
+        "thigh_L",
+        "thigh_R"
+      ],
+      "hip_knee_ankle_degrees": {
+        "thigh_R": {
+          "min": -38,
+          "max": -20
+        },
+        "shin_R": {
+          "min": 60,
+          "max": 95
+        },
+        "foot_R": {
+          "min": 10,
+          "max": 25
+        },
+        "thigh_L": {
+          "min": 12,
+          "max": 25
+        },
+        "shin_L": {
+          "min": 18,
+          "max": 35
+        },
+        "foot_L": {
+          "min": -20,
+          "max": 0
+        }
+      }
+    },
+    {
+      "id": "kick",
+      "duration_seconds": 1.0,
+      "frames": [
+        0,
+        30
+      ],
+      "fps": 30,
+      "joints_animated": [
+        "foot_L",
+        "foot_R",
+        "hips",
+        "shin_L",
+        "shin_R",
+        "spine",
+        "thigh_L",
+        "thigh_R"
+      ],
+      "hip_knee_ankle_degrees": {
+        "thigh_R": {
+          "min": -38,
+          "max": 75
+        },
+        "shin_R": {
+          "min": 5,
+          "max": 95
+        },
+        "foot_R": {
+          "min": -15,
+          "max": 25
+        },
+        "thigh_L": {
+          "min": 8,
+          "max": 12
+        },
+        "shin_L": {
+          "min": 14,
+          "max": 18
+        },
+        "foot_L": {
+          "min": 0,
+          "max": 0
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "hero-rig",
+      "path": "hero.gltf",
+      "kind": "rig",
+      "sha256": "40746ca6c8ebc6560137ca7a31e486df5f2faba0dd7ad31e113e91706ea3d0a8"
+    },
+    {
+      "id": "partner-rig",
+      "path": "partner.gltf",
+      "kind": "rig",
+      "sha256": "0c960100dce81c0aa0947acf1347b16d8a0a39713567eb226619b0d9c3e259e4"
+    },
+    {
+      "id": "ball",
+      "path": "ball.gltf",
+      "kind": "mesh",
+      "sha256": "13992b47976b4719a3b1751e6db3d26b2aba959b9e63a3d6ecd7e4de07660b74"
+    }
+  ],
+  "samples": {
+    "still": "still.svg",
+    "motion": "motion.svg"
+  }
+}
