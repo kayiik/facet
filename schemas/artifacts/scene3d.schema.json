@@ -1,0 +1,455 @@
+{
+    "$id": "https://kayiik.github.io/facet/schemas/artifacts/scene3d.schema.json",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "One versioned 3D scene, referenced from a scene_plan scene by scene3d_ref. The single schema CLI, MCP and App read. Units and axes are explicit; every asset carries a SHA-256; frame ranges are half-open [start_frame, end_frame) so [0, 1080) is canvas frames 0-1079. Validation (internal/scene3d) rejects unknown versions, missing clips, invalid ranges, path escapes, broken digests and reference cycles, each with a field path.",
+    "properties": {
+        "actors": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "asset_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "material_ids": {
+                        "items": {
+                            "minLength": 1,
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "parent_actor_id": {
+                        "description": "Optional parent actor; cycles are rejected.",
+                        "minLength": 1,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "asset_id"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "assets": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "mesh",
+                            "rig",
+                            "animation",
+                            "texture",
+                            "material",
+                            "audio",
+                            "environment"
+                        ],
+                        "type": "string"
+                    },
+                    "path": {
+                        "description": "Project-relative path; absolute paths and .. escapes are rejected.",
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "sha256": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "kind",
+                    "path",
+                    "sha256"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "axes": {
+            "description": "Coordinate convention; conversions happen at import, never silently.",
+            "enum": [
+                "right_handed_y_up",
+                "right_handed_z_up",
+                "left_handed_y_up"
+            ],
+            "type": "string"
+        },
+        "cameras": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "focal_length_mm": {
+                        "exclusiveMinimum": 0,
+                        "type": "number"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "look_at_actor_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "position": {
+                        "items": {
+                            "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "id"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "clips": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "actor_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "asset_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "end_frame": {
+                        "description": "Exclusive end; must be greater than start_frame.",
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "source_end_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "source_start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "id",
+                    "actor_id",
+                    "start_frame",
+                    "end_frame"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "contacts": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "actor_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "end_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "joint": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "other_actor_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "id",
+                    "actor_id",
+                    "start_frame",
+                    "end_frame"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "delivery": {
+            "additionalProperties": false,
+            "properties": {
+                "end_frame": {
+                    "description": "Exclusive end; [0, 1080) delivers canvas frames 0-1079.",
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "fps": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                },
+                "height": {
+                    "minimum": 1,
+                    "type": "integer"
+                },
+                "start_frame": {
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "width": {
+                    "minimum": 1,
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "fps",
+                "width",
+                "height",
+                "start_frame",
+                "end_frame"
+            ],
+            "type": "object"
+        },
+        "id": {
+            "minLength": 1,
+            "type": "string"
+        },
+        "materials": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "asset_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "base_color": {
+                        "pattern": "^#[0-9a-fA-F]{6}$",
+                        "type": "string"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "paths": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "actor_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "parent_path_id": {
+                        "description": "Optional parent path; cycles are rejected.",
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "points": {
+                        "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                                "frame": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                },
+                                "position": {
+                                    "items": {
+                                        "type": "number"
+                                    },
+                                    "maxItems": 3,
+                                    "minItems": 3,
+                                    "type": "array"
+                                }
+                            },
+                            "required": [
+                                "frame",
+                                "position"
+                            ],
+                            "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "id",
+                    "actor_id",
+                    "points"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "shots": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "camera_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "clip_ids": {
+                        "description": "Clips visible in this shot; missing clips are rejected.",
+                        "items": {
+                            "minLength": 1,
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "end_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "id",
+                    "camera_id",
+                    "start_frame",
+                    "end_frame"
+                ],
+                "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+        },
+        "sound_events": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "asset_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "gain_db": {
+                        "type": "number"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "frame"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "time_maps": {
+            "items": {
+                "additionalProperties": false,
+                "properties": {
+                    "clip_id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "type": "string"
+                    },
+                    "source_end_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "source_start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "target_end_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "target_start_frame": {
+                        "minimum": 0,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "id",
+                    "source_start_frame",
+                    "source_end_frame",
+                    "target_start_frame",
+                    "target_end_frame"
+                ],
+                "type": "object"
+            },
+            "type": "array"
+        },
+        "units": {
+            "description": "World unit for positions, paths and camera placement.",
+            "enum": [
+                "meters",
+                "centimeters",
+                "millimeters"
+            ],
+            "type": "string"
+        },
+        "version": {
+            "const": "1.0",
+            "description": "Record format version. Unknown versions are rejected, never guessed.",
+            "type": "string"
+        }
+    },
+    "required": [
+        "version",
+        "id",
+        "units",
+        "axes",
+        "assets",
+        "actors",
+        "clips",
+        "shots",
+        "delivery"
+    ],
+    "title": "Facet 3D scene",
+    "type": "object"
+}
