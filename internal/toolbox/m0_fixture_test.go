@@ -119,8 +119,8 @@ func TestM0RegressionFixtureLock(t *testing.T) {
 		if f.ID == "" || f.NamedInput == "" || f.Expected == "" || f.Observed == "" {
 			t.Errorf("failure %+v must name its input, expected and observed behaviour", f)
 		}
-		if f.Status != "known_failure" || !strings.Contains(f.FixIssue, "github.com/kayiik/") {
-			t.Errorf("failure %q status/issue = %q %q, want known_failure with its fix issue", f.ID, f.Status, f.FixIssue)
+		if (f.Status != "known_failure" && f.Status != "fixed") || !strings.Contains(f.FixIssue, "github.com/kayiik/") {
+			t.Errorf("failure %q status/issue = %q %q, want known_failure or fixed with its fix issue", f.ID, f.Status, f.FixIssue)
 		}
 	}
 }
@@ -277,8 +277,8 @@ func TestM0SyntheticCompositionRender(t *testing.T) {
 }
 
 // Synthetic scene controls that pass at baseline: hard cuts are found and
-// a continuous take reports no cuts. The flash/pan/dark-edit controls are
-// recorded in fixture.json for facet#120 rather than asserted here.
+// a continuous take reports no cuts. The flash/pan/dark-edit controls
+// reserved for facet#120 are asserted in scene_detect_test.go.
 func TestM0SyntheticSceneControls(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()

@@ -173,18 +173,26 @@ export function run(r) {
     "rawvideo",
     "pipe:1",
   ]);
-  const scene = ff(r.ffmpeg, [
-    ...base,
-    "-an",
-    "-vf",
-    "scale=160:-2,select='gt(scene,0.3)',metadata=mode=print:file=-",
-    "-f",
-    "null",
-    "-",
-  ]).toString();
-  const cuts = Array.from(scene.matchAll(/pts_time:([\d.e+-]+)/g), (m) =>
-    Number(m[1]),
-  ).filter((t) => t > 0 && t < duration);
+  // Scene cuts are computed by the shared Go core behind scene_detect
+  // and passed in; the local pass remains only as a fallback for direct
+  // module use without them.
+  let cuts;
+  if (Array.isArray(r.scene_cuts)) {
+    cuts = r.scene_cuts.filter((t) => t > 0 && t < duration);
+  } else {
+    const scene = ff(r.ffmpeg, [
+      ...base,
+      "-an",
+      "-vf",
+      "scale=160:-2,select='gt(scene,0.3)',metadata=mode=print:file=-",
+      "-f",
+      "null",
+      "-",
+    ]).toString();
+    cuts = Array.from(scene.matchAll(/pts_time:([\d.e+-]+)/g), (m) =>
+      Number(m[1]),
+    ).filter((t) => t > 0 && t < duration);
+  }
   const pcm = probe.streams.some((s) => s.codec_type === "audio")
     ? ff(r.ffmpeg, [
         ...base,
@@ -216,6 +224,8 @@ export function run(r) {
     width: video.width,
     height: video.height,
     scene_cuts: cuts,
+    scenes: Array.isArray(r.scenes) ? r.scenes : [],
+    scene_mode: r.scene_mode ?? "threshold",
     average_shot_seconds: duration / (cuts.length + 1),
     beat_grid: beatGrid(pcm),
     ...visualSummary(frames, fps),

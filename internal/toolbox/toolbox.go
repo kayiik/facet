@@ -926,8 +926,8 @@ var schemas = map[string]any{
 		"image_format": map[string]any{"enum": []string{"jpg", "png"}, "default": "jpg"}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 60},
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
-		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"},
-		"threshold": map[string]any{"type": "number", "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"},
+		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
+		"threshold": map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
 	}},
 	"visual_qa": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
 		"objective": objectiveReviewSchema(),
@@ -1257,11 +1257,29 @@ var resultSchemas = map[string]any{
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
 	}),
-	"scene_detect": objectSchema([]string{"scene_count", "scenes", "method"}, map[string]any{
+	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
-		"scenes":      objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds"}, map[string]any{"index": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "duration_seconds": numberSchema()}),
-		"method":      stringSchema(),
-		"output":      describedSchema(stringSchema(), "the scene list JSON file written when output_path was given; empty otherwise"),
+		"scenes": objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds", "start_frame", "end_frame", "keyframe", "accent_colours", "annotations"}, map[string]any{
+			"index": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "duration_seconds": numberSchema(),
+			"start_frame": integerSchema(), "end_frame": describedSchema(integerSchema(), "exclusive"),
+			"cut":            describedSchema(objectSchema([]string{"frame", "time_seconds", "score", "confidence"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema(), "score": numberSchema(), "confidence": numberSchema()}), "the cut that opens this scene; absent on the first scene"),
+			"keyframe":       describedSchema(objectSchema([]string{"frame", "time_seconds"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema()}), "middle frame of the scene, for frame_sample or an editor to extract"),
+			"accent_colours": describedSchema(stringArraySchema(), "dominant colours measured from the keyframe, most frequent first"),
+			"annotations": describedSchema(objectArraySchema([]string{"id", "kind", "label", "editable", "source", "start_frame", "end_frame", "start_seconds", "end_seconds", "keyframe_frame"}, map[string]any{
+				"id": stringSchema(), "kind": enumSchema("subject", "contact"), "label": stringSchema(), "editable": booleanSchema(),
+				"source":      describedSchema(stringSchema(), "template: an editable landmark anchored to the scene, not a detected subject"),
+				"start_frame": integerSchema(), "end_frame": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(),
+				"keyframe_frame": integerSchema(),
+				"region":         describedSchema(objectSchema([]string{"x", "y", "width", "height"}, map[string]any{"x": numberSchema(), "y": numberSchema(), "width": numberSchema(), "height": numberSchema()}), "subject only: normalized frame region"),
+				"point":          describedSchema(objectSchema([]string{"x", "y"}, map[string]any{"x": numberSchema(), "y": numberSchema()}), "contact only: normalized frame point"),
+			}), "editable subject and contact annotation templates for this scene"),
+		}),
+		"cuts":             describedSchema(objectArraySchema([]string{"frame", "time_seconds", "score", "confidence"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema(), "score": numberSchema(), "confidence": numberSchema()}), "accepted cuts; confidence is 0.5 at the selection boundary and rises toward 1"),
+		"mode":             enumSchema("threshold", "adaptive"),
+		"method":           stringSchema(),
+		"fps":              numberSchema(),
+		"duration_seconds": numberSchema(),
+		"output":           describedSchema(stringSchema(), "the scene list JSON file written when output_path was given; empty otherwise"),
 	}),
 	// One object for all three operations; each property names the operation
 	// that produces it.
