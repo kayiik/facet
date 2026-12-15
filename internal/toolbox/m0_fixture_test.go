@@ -133,7 +133,6 @@ func TestM0RegressionFixtureLock(t *testing.T) {
 		if f.Status != want {
 			t.Errorf("failure %q status = %q, want %q", f.ID, f.Status, want)
 		}
-		}
 	}
 }
 
