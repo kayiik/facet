@@ -13,9 +13,16 @@ var usesPattern = regexp.MustCompile(`uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func TestWorkflowActionsSHAPinned(t *testing.T) {
-	files, err := filepath.Glob(".github/workflows/*.yml")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no workflow files found: %v", err)
+	var files []string
+	for _, pattern := range []string{".github/workflows/*.yml", ".github/workflows/*.yaml"} {
+		matched, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("glob %s: %v", pattern, err)
+		}
+		files = append(files, matched...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no workflow files found")
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
