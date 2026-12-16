@@ -71,6 +71,15 @@ jobs:
       # itself from internal/components/pins.go (SHA-256 checked before
       # unpacking), not an unpinned apt/choco build. --force installs
       # Facet's own copy beside any system FFmpeg on the runner.
+      # Caption-burn tests measure rendered ink; libass needs a real font
+      # to substitute for the default Segoe UI. The old apt FFmpeg pulled
+      # fontconfig/fonts in incidentally — install them explicitly now
+      # that FFmpeg itself is the pinned build.
+      - name: Install caption fonts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends fontconfig fonts-dejavu-core
       - name: Install pinned FFmpeg+ffprobe (facet install ffmpeg)
         shell: bash
         run: |
