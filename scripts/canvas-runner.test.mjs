@@ -21,6 +21,7 @@ import {
   formatProgressLine,
   classifyWebGLBackend,
   chromiumCpuArgs,
+  chromiumLaunchArgs,
   estimateScratchBytes,
   preflightScratch,
 } from "./canvas-runner.mjs";
@@ -376,6 +377,16 @@ test("WebGL backend classification forbids silent hardware/unknown (facet#119)",
   assert.equal(classifyWebGLBackend("Apple M3", "Apple"), "hardware");
   assert.equal(classifyWebGLBackend("", ""), "unknown");
   assert.ok(chromiumCpuArgs().includes("--use-angle=swiftshader"));
+});
+
+test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (facet#119)", () => {
+  const cpu = chromiumLaunchArgs(true, "/tmp/facet-profile");
+  for (const flag of chromiumCpuArgs()) assert.ok(cpu.includes(flag), `CPU launch missing ${flag}`);
+  assert.ok(!cpu.includes("--disable-gpu"), "CPU launch must not keep --disable-gpu");
+  assert.ok(cpu.includes("--user-data-dir=/tmp/facet-profile"));
+  const plain = chromiumLaunchArgs(false, "/tmp/facet-profile");
+  assert.ok(plain.includes("--disable-gpu"));
+  assert.ok(!plain.includes("--use-angle=swiftshader"));
 });
 
 test("scratch preflight estimates streaming output and fails actionably (facet#119)", () => {

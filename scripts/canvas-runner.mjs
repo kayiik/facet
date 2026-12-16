@@ -722,13 +722,36 @@ function startRecipeServer(recipeDir, entryRelPath) {
   });
 }
 
-
 // ---------------------------------------------------------------------------
 // Software renderer probe (facet#119): explicit CPU mode, no silent hardware
 // ---------------------------------------------------------------------------
 
 export function chromiumCpuArgs() {
   return ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"];
+}
+
+// Full Chromium launch arguments. In CPU mode the SwiftShader flags are
+// spliced in replacing --disable-gpu (which can drop WebGL or pick an
+// implicit backend); every launch (probe and capture passes) uses this.
+export function chromiumLaunchArgs(cpuMode = false, userDataDir = "") {
+  return [
+    "--headless=new",
+    ...(cpuMode ? chromiumCpuArgs() : ["--disable-gpu"]),
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-sync",
+    "--metrics-recording-only",
+    "--mute-audio",
+    "--no-first-run",
+    "--no-proxy-server",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "about:blank",
+  ];
 }
 
 export function classifyWebGLBackend(renderer = "", vendor = "") {
@@ -840,24 +863,7 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
 
 function launchChromium(browserPath, cpuMode = false) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
-  const args = [
-    "--headless=new",
-"--disable-gpu",
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-default-apps",
-    "--disable-sync",
-    "--metrics-recording-only",
-    "--mute-audio",
-    "--no-first-run",
-    "--no-proxy-server",
-    "--remote-debugging-address=127.0.0.1",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${userDataDir}`,
-    "about:blank",
-  ];
+  const args = chromiumLaunchArgs(cpuMode, userDataDir);
 
   const childEnv = { ...process.env };
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
@@ -949,7 +955,7 @@ async function captureFramesPass({
   stage = "render",
   onProgress,
 }) {
-  const chrome = launchChromium(browserPath);
+  const chrome = launchChromium(browserPath, true);
   let cdp = null;
   const networkViolations = [];
   const consoleErrors = [];

@@ -578,7 +578,6 @@ func (r *DoctorReport) JSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-
 // probeCanvasRenderer reports the trusted canvas runner's verified
 // software WebGL2 backend (facet#119) for doctor/App surfaces.
 func probeCanvasRenderer() RuntimeCheck {
