@@ -385,7 +385,6 @@ test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (
   const cpu = chromiumLaunchArgs(true, "/tmp/facet-profile");
   for (const flag of chromiumCpuArgs()) assert.ok(cpu.includes(flag), `CPU launch missing ${flag}`);
   assert.ok(!cpu.includes("--disable-gpu"), "CPU launch must not keep --disable-gpu");
-  assert.ok(!cpu.includes("--disable-gpu-compositing"), "CPU launch must not disable GPU compositing (wedges Windows captureScreenshot, facet#119)");
   assert.ok(cpu.includes("--user-data-dir=/tmp/facet-profile"));
   const plain = chromiumLaunchArgs(false, "/tmp/facet-profile");
   assert.ok(plain.includes("--disable-gpu"));

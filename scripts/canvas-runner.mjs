@@ -756,12 +756,11 @@ function startRecipeServer(recipeDir, entryRelPath) {
 // ---------------------------------------------------------------------------
 
 export function chromiumCpuArgs() {
-  // No --disable-gpu-compositing: with SwiftShader ANGLE on Windows it
-  // leaves Page.captureScreenshot(fromSurface) without a compositor
-  // surface and the capture wedges (facet#119 windows Checks). The
-  // SwiftShader ANGLE device already forces software GL/compositing,
-  // and the probe verifies the renderer string before any render.
-  return ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+  // --disable-gpu-compositing stays: dropping it turned ubuntu Checks
+  // red at 4f1755d (capture needs it headless), so it was not the
+  // Windows wedge. That wedge is bounded by the stage timeouts and
+  // the Windows process-tree kill in launchChromium cleanup.
+  return ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"];
 }
 
 // Full Chromium launch arguments. In CPU mode the SwiftShader flags are
