@@ -7,7 +7,7 @@ The `facet-reference-analyst` agent does the analysis and writes `video_analysis
 ## Inspect
 
 1. **`media_probe`** the file: duration, frame size, fps, audio streams. If you only have a link that cannot be fetched, ask for the file or a description.
-2. **`scene_detect`** for the shots. For fast-cut references lower `min_scene_length_seconds` (0.3 to 0.5) so quick cuts are not merged; for slow dissolves try `method: "adaptive"`.
+2. **`scene_detect`** for the shots. For fast-cut references lower `min_scene_length_seconds` (0.3 to 0.5) so quick cuts are not merged; for slow dissolves or dark edits try `method: "adaptive"`, which selects local outliers and rejects single-frame flashes. `reference_analyze` shares the same scene core, so its brief carries the same cuts and scene landmarks.
 3. **`frame_sample`** one frame per shot (`strategy: {"type": "scenes", ...}`), or 12 to 20 evenly spaced frames (`"uniform"`) when detection fails. Sample the first 3 seconds densely (`"timestamps"`: 0, 0.5, 1, 2, 3) to see the hook. Look at every frame yourself.
 4. **Speech:** transcribe only when the `transcription` capability is available or the operator supplies captions. Otherwise note "no transcript" and read any burned-in text from the frames.
 
