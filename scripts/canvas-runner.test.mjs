@@ -23,6 +23,7 @@ import {
   chromiumCpuArgs,
   chromiumLaunchArgs,
   chromiumChildEnv,
+  chromiumTempProfile,
   withStageTimeout,
   estimateScratchBytes,
   preflightScratch,
@@ -393,9 +394,9 @@ test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (
 
 test("chromiumChildEnv isolates HOME/XDG/Windows profile in temp profile, strips proxies (facet#119)", () => {
   const env = chromiumChildEnv("/tmp/facet-profile", {
-    HOME: "/home/real", XDG_CACHE_HOME: "/home/real/.cache",
-    USERPROFILE: "C:\\Users\\real", APPDATA: "C:\\Users\\real\\AppData\\Roaming",
-    LOCALAPPDATA: "C:\\Users\\real\\AppData\\Local",
+    HOME: "/home/user", XDG_CACHE_HOME: "/home/user/.cache",
+    USERPROFILE: "C:\\Users\\user", APPDATA: "C:\\Users\\user\\AppData\\Roaming",
+    LOCALAPPDATA: "C:\\Users\\user\\AppData\\Local",
     HTTP_PROXY: "http://proxy:1", https_proxy: "http://proxy:2", PATH: "/usr/bin",
   });
   assert.equal(env.HOME, "/tmp/facet-profile");
@@ -409,6 +410,24 @@ test("chromiumChildEnv isolates HOME/XDG/Windows profile in temp profile, strips
   assert.equal(env.HTTP_PROXY, undefined);
   assert.equal(env.https_proxy, undefined);
   assert.equal(env.PATH, "/usr/bin");
+});
+
+test("chromiumTempProfile separates profile root from user-data-dir, pre-creates AppData (facet#119)", () => {
+  const { profileRoot, userDataDir } = chromiumTempProfile();
+  try {
+    assert.notEqual(userDataDir, profileRoot);
+    assert.equal(path.dirname(userDataDir), profileRoot);
+    assert.ok(fs.statSync(userDataDir).isDirectory());
+    assert.ok(fs.statSync(path.join(profileRoot, "AppData", "Roaming")).isDirectory());
+    assert.ok(fs.statSync(path.join(profileRoot, "AppData", "Local")).isDirectory());
+    const env = chromiumChildEnv(profileRoot, {});
+    assert.equal(env.HOME, profileRoot);
+    assert.equal(env.USERPROFILE, profileRoot);
+    assert.notEqual(env.APPDATA, userDataDir);
+    assert.ok(chromiumLaunchArgs(true, userDataDir).includes(`--user-data-dir=${userDataDir}`));
+  } finally {
+    fs.rmSync(profileRoot, { recursive: true, force: true });
+  }
 });
 
 test("withStageTimeout fails fast naming the stage (facet#119)", async () => {

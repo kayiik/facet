@@ -450,6 +450,9 @@ class RawCDPClient {
         this.pending.delete(id);
         reject(new Error(`Timed out after ${CDP_CALL_TIMEOUT_MS}ms waiting for ${label}; failing fast instead of hanging`));
       }, CDP_CALL_TIMEOUT_MS);
+      // Unref: a pending send abandoned at close must not keep the
+      // runner process alive for the full timeout after its result.
+      timer.unref?.();
       this.pending.set(id, {
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
@@ -466,6 +469,7 @@ class RawCDPClient {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this._rejectAll(new Error("CDP client closed"));
     try { this.socket?.end(); } catch { /* ignore */ }
     try { this.socket?.destroy(); } catch { /* ignore */ }
   }
@@ -896,29 +900,45 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
 
 // Child env for every Chromium launch: proxies stripped (offline), and
 // HOME/XDG_* (POSIX) plus USERPROFILE/APPDATA/LOCALAPPDATA (Windows)
-// pointed at the temp profile dir so Chrome (crashpad etc.) never writes
+// pointed at a temp profile root so Chrome (crashpad etc.) never writes
 // ~/.cache, ~/.config, ~/.local or AppData — doctor is read-only for
-// real users too, not just in tests (facet#119).
-export function chromiumChildEnv(userDataDir, baseEnv = process.env) {
+// real users too, not just in tests (facet#119). The profile root is
+// deliberately distinct from --user-data-dir (a subdir of it): Chrome
+// treats the user-data dir as its own profile store, and conflating it
+// with the home/AppData root wedges Windows launches.
+export function chromiumChildEnv(profileRoot, baseEnv = process.env) {
   const childEnv = { ...baseEnv };
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
     delete childEnv[k];
   }
-  childEnv.HOME = userDataDir;
-  childEnv.XDG_CACHE_HOME = path.join(userDataDir, ".cache");
-  childEnv.XDG_CONFIG_HOME = path.join(userDataDir, ".config");
-  childEnv.XDG_DATA_HOME = path.join(userDataDir, ".local", "share");
-  childEnv.XDG_STATE_HOME = path.join(userDataDir, ".local", "state");
-  childEnv.USERPROFILE = userDataDir;
-  childEnv.APPDATA = path.join(userDataDir, "AppData", "Roaming");
-  childEnv.LOCALAPPDATA = path.join(userDataDir, "AppData", "Local");
+  childEnv.HOME = profileRoot;
+  childEnv.XDG_CACHE_HOME = path.join(profileRoot, ".cache");
+  childEnv.XDG_CONFIG_HOME = path.join(profileRoot, ".config");
+  childEnv.XDG_DATA_HOME = path.join(profileRoot, ".local", "share");
+  childEnv.XDG_STATE_HOME = path.join(profileRoot, ".local", "state");
+  childEnv.USERPROFILE = profileRoot;
+  childEnv.APPDATA = path.join(profileRoot, "AppData", "Roaming");
+  childEnv.LOCALAPPDATA = path.join(profileRoot, "AppData", "Local");
   return childEnv;
 }
 
+// Fresh temp profile root with a distinct --user-data-dir subdir.
+// AppData/Roaming + AppData/Local are created before spawn: Windows
+// Chrome/crashpad expect them to exist under USERPROFILE and can wedge
+// or fall back to the real profile when they don't (facet#119).
+export function chromiumTempProfile() {
+  const profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-profile-"));
+  const userDataDir = path.join(profileRoot, "user-data");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(path.join(profileRoot, "AppData", "Roaming"), { recursive: true });
+  fs.mkdirSync(path.join(profileRoot, "AppData", "Local"), { recursive: true });
+  return { profileRoot, userDataDir };
+}
+
 function launchChromium(browserPath, cpuMode = false) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
+  const { profileRoot, userDataDir } = chromiumTempProfile();
   const args = chromiumLaunchArgs(cpuMode, userDataDir);
-  const childEnv = chromiumChildEnv(userDataDir);
+  const childEnv = chromiumChildEnv(profileRoot);
   const proc = spawn(browserPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
   let stderr = "";
 
@@ -960,7 +980,8 @@ function launchChromium(browserPath, cpuMode = false) {
         proc.kill("SIGKILL");
       }
     } catch { try { proc.kill("SIGKILL"); } catch { /* ignore */ } }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { proc.stdout?.destroy(); proc.stderr?.destroy(); proc.unref?.(); } catch { /* ignore */ }
+    try { fs.rmSync(profileRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   };
 
   return { proc, wsUrlPromise, cleanup };
@@ -1510,7 +1531,9 @@ if (isMain) {
       process.stderr.write(formatProgressLine(progress) + "\n");
     };
     const result = await runCanvasComposition(opts);
-    process.stdout.write(JSON.stringify(result) + "\n");
+    // Exit once flushed: lingering Chromium-child pipe/socket handles
+    // must not keep the runner (and its Go caller) waiting (facet#119).
+    process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
   } catch (err) {
     process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
     process.exit(1);
