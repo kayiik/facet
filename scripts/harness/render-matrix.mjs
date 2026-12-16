@@ -136,7 +136,7 @@ function negativeRender() {
 
 function negativePin() {
   const facet = requireEnv('FACET_BIN', 'point it at the facet built from the candidate commit');
-  let version = '24.18.0';
+  let version = '24.24.0';
   try {
     const pins = fs.readFileSync(path.resolve('internal/components/pins.go'), 'utf8');
     const match = pins.match(/nodeVersion\s*=\s*"([^"]+)"/);
