@@ -45,6 +45,12 @@ jobs:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      # The pinned Riedl FFmpeg is built with fontconfig under a build
+      # prefix that does not exist on the runner, so libass finds no
+      # fonts and caption burn renders fallback-tiny. Point fontconfig
+      # at the system config (Linux; ignored on Windows).
+      FONTCONFIG_PATH: /etc/fonts
     strategy:
       fail-fast: false
       matrix:
