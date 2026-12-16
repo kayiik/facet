@@ -1348,6 +1348,7 @@ var resultSchemas = map[string]any{
 		"ok":                booleanSchema(),
 		"runtime_check":     describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
 		"routes":            describedSchema(map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "doctor: per-route support declaration (audio modes, validation, seed, cues, slices, determinism)"),
+		"renderer":          describedSchema(map[string]any{"type": "object"}, "doctor: verified software WebGL2 renderer report (mode, backend, vendor/renderer, browser path/version, frames, readback, free scratch, capability)"),
 		"route_support":     describedSchema(map[string]any{"type": "object"}, "validate: the resolved route's support declaration"),
 		"contract":          describedSchema(stringSchema(), "validate and render: the recipe contract that rendered (canvas-frame, remotion or hyperframes)"),
 		"recipe":            describedSchema(stringSchema(), "validate and render: the recipe id"),

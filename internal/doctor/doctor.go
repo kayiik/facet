@@ -173,6 +173,7 @@ func generate(checkEdgeTTS bool) *DoctorReport {
 	report.Runtimes = append(report.Runtimes, probeProgram("FFprobe", "ffprobe", "-version"))
 	report.Runtimes = append(report.Runtimes, probeProgram("Node", "node", "-v"))
 	report.Runtimes = append(report.Runtimes, probeRemotionComposer())
+	report.Runtimes = append(report.Runtimes, probeCanvasRenderer())
 	// Optional 3D authoring tools: reported when present, never required,
 	// and probing them downloads nothing.
 	report.Runtimes = append(report.Runtimes, probeOptionalTool("BoneDry", "bonedry", "bonedry"))
@@ -575,4 +576,19 @@ func (r *DoctorReport) JSON() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// probeCanvasRenderer reports the trusted canvas runner's verified
+// software WebGL2 backend (facet#119) for doctor/App surfaces.
+func probeCanvasRenderer() RuntimeCheck {
+	renderer, err := toolbox.ProbeCanvasRenderer(context.Background())
+	path, _ := renderer["browser_path"].(string)
+	version, _ := renderer["browser_version"].(string)
+	if err != nil {
+		detail, _ := renderer["error"].(string)
+		return RuntimeCheck{Name: "Chromium WebGL2 (CPU)", Status: StatusWarning, Path: path, Version: version, Available: false, Details: detail}
+	}
+	detail := fmt.Sprintf("backend=%v renderer=%v capability=%v free_scratch_bytes=%v scratch=%v",
+		renderer["backend"], renderer["renderer"], renderer["capability"], renderer["free_scratch_bytes"], renderer["scratch_dir"])
+	return RuntimeCheck{Name: "Chromium WebGL2 (CPU)", Status: StatusOK, Path: path, Version: version, Available: true, Details: detail}
 }

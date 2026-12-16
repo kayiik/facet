@@ -19,6 +19,14 @@ import {
   drawVideoFrame,
   runCanvasComposition,
   formatProgressLine,
+  classifyWebGLBackend,
+  chromiumCpuArgs,
+  chromiumLaunchArgs,
+  chromiumChildEnv,
+  chromiumTempProfile,
+  withStageTimeout,
+  estimateScratchBytes,
+  preflightScratch,
 } from "./canvas-runner.mjs";
 
 function findBinary(candidates) {
@@ -362,4 +370,79 @@ test("formatProgressLine emits the facet-progress stderr protocol", () => {
   assert.deepEqual(JSON.parse(line.slice("facet-progress ".length)), {
     stage: "render", done: 40, total: 120,
   });
+});
+
+test("WebGL backend classification forbids silent hardware/unknown (facet#119)", () => {
+  assert.equal(classifyWebGLBackend("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))", "Google Inc."), "software");
+  assert.equal(classifyWebGLBackend("llvmpipe (LLVM 17)", "Mesa"), "software");
+  assert.equal(classifyWebGLBackend("ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)", "Google Inc."), "software");
+  assert.equal(classifyWebGLBackend("NVIDIA GeForce RTX 4070", "NVIDIA"), "hardware");
+  assert.equal(classifyWebGLBackend("Apple M3", "Apple"), "hardware");
+  assert.equal(classifyWebGLBackend("", ""), "unknown");
+  assert.ok(chromiumCpuArgs().includes("--use-angle=swiftshader"));
+});
+
+test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (facet#119)", () => {
+  const cpu = chromiumLaunchArgs(true, "/tmp/facet-profile");
+  for (const flag of chromiumCpuArgs()) assert.ok(cpu.includes(flag), `CPU launch missing ${flag}`);
+  assert.ok(!cpu.includes("--disable-gpu"), "CPU launch must not keep --disable-gpu");
+  assert.ok(cpu.includes("--user-data-dir=/tmp/facet-profile"));
+  const plain = chromiumLaunchArgs(false, "/tmp/facet-profile");
+  assert.ok(plain.includes("--disable-gpu"));
+  assert.ok(!plain.includes("--use-angle=swiftshader"));
+});
+
+test("chromiumChildEnv isolates HOME/XDG/Windows profile in temp profile, strips proxies (facet#119)", () => {
+  const env = chromiumChildEnv("/tmp/facet-profile", {
+    HOME: "/home/user", XDG_CACHE_HOME: "/home/user/.cache",
+    USERPROFILE: "C:\\Users\\user", APPDATA: "C:\\Users\\user\\AppData\\Roaming",
+    LOCALAPPDATA: "C:\\Users\\user\\AppData\\Local",
+    HTTP_PROXY: "http://proxy:1", https_proxy: "http://proxy:2", PATH: "/usr/bin",
+  });
+  assert.equal(env.HOME, "/tmp/facet-profile");
+  assert.equal(env.XDG_CACHE_HOME, path.join("/tmp/facet-profile", ".cache"));
+  assert.equal(env.XDG_CONFIG_HOME, path.join("/tmp/facet-profile", ".config"));
+  assert.equal(env.XDG_DATA_HOME, path.join("/tmp/facet-profile", ".local", "share"));
+  assert.equal(env.XDG_STATE_HOME, path.join("/tmp/facet-profile", ".local", "state"));
+  assert.equal(env.USERPROFILE, "/tmp/facet-profile");
+  assert.equal(env.APPDATA, path.join("/tmp/facet-profile", "AppData", "Roaming"));
+  assert.equal(env.LOCALAPPDATA, path.join("/tmp/facet-profile", "AppData", "Local"));
+  assert.equal(env.HTTP_PROXY, undefined);
+  assert.equal(env.https_proxy, undefined);
+  assert.equal(env.PATH, "/usr/bin");
+});
+
+test("chromiumTempProfile separates profile root from user-data-dir, pre-creates AppData (facet#119)", () => {
+  const { profileRoot, userDataDir } = chromiumTempProfile();
+  try {
+    assert.notEqual(userDataDir, profileRoot);
+    assert.equal(path.dirname(userDataDir), profileRoot);
+    assert.ok(fs.statSync(userDataDir).isDirectory());
+    assert.ok(fs.statSync(path.join(profileRoot, "AppData", "Roaming")).isDirectory());
+    assert.ok(fs.statSync(path.join(profileRoot, "AppData", "Local")).isDirectory());
+    const env = chromiumChildEnv(profileRoot, {});
+    assert.equal(env.HOME, profileRoot);
+    assert.equal(env.USERPROFILE, profileRoot);
+    assert.notEqual(env.APPDATA, userDataDir);
+    assert.ok(chromiumLaunchArgs(true, userDataDir).includes(`--user-data-dir=${userDataDir}`));
+  } finally {
+    fs.rmSync(profileRoot, { recursive: true, force: true });
+  }
+});
+
+test("withStageTimeout fails fast naming the stage (facet#119)", async () => {
+  await assert.rejects(
+    withStageTimeout(new Promise(() => {}), "render frame 0 Page.captureScreenshot", 20),
+    /Timed out after 20ms waiting for render frame 0 Page\.captureScreenshot/
+  );
+  assert.equal(await withStageTimeout(Promise.resolve(42), "render Page.loadEventFired", 1000), 42);
+});
+
+test("scratch preflight estimates streaming output and fails actionably (facet#119)", () => {
+  const small = estimateScratchBytes({ width: 90, height: 160, fps: 12, duration: 4 });
+  const long = estimateScratchBytes({ width: 1920, height: 1080, fps: 30, duration: 3600 });
+  assert.ok(long > small * 100);
+  const ok = preflightScratch({ dir: os.tmpdir(), width: 90, height: 160, fps: 12, duration: 4 });
+  assert.equal(ok.streaming, true);
+  assert.ok(ok.free_scratch_bytes === null || ok.free_scratch_bytes > 0);
 });

@@ -32,7 +32,8 @@ func Verify(w io.Writer) int {
 		"FFmpeg": "ffmpeg", "FFprobe": "ffmpeg",
 		"Node": "node", "Remotion Composer": "remotion",
 	}
-	for _, r := range doctor.Generate().Runtimes {
+	report := doctor.Generate()
+	for _, r := range report.Runtimes {
 		id, ok := needed[r.Name]
 		if !ok || r.Available {
 			continue
@@ -46,6 +47,11 @@ func Verify(w io.Writer) int {
 		if !already {
 			fmt.Fprintf(w, "MISS %-11s %s\n", id, r.Details)
 			missing = append(missing, id)
+		}
+	}
+	for _, r := range report.Runtimes {
+		if r.Name == "Chromium WebGL2 (CPU)" {
+			fmt.Fprintf(w, "renderer Chromium WebGL2 (CPU) path=%s version=%s %s\n", r.Path, r.Version, r.Details)
 		}
 	}
 	if len(missing) != 0 {

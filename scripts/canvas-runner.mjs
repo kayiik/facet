@@ -37,7 +37,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 // Progress lines go to stderr as `facet-progress {json}` so stdout stays
@@ -45,6 +45,22 @@ import { pathToFileURL } from "node:url";
 // into progress milestones (facet#97: renders were silent for minutes).
 export function formatProgressLine({ stage, done, total }) {
   return "facet-progress " + JSON.stringify({ stage, done, total });
+}
+
+// Every CDP call / page-load wait is bounded and names its stage: a wedged
+// Chromium (seen on Windows in facet#119) must fail fast with the stage in
+// the error, not hang until the Go caller's 1800s default timeout.
+export const CDP_CALL_TIMEOUT_MS = 60000;
+
+export function withStageTimeout(promise, stage, timeoutMs = CDP_CALL_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${stage}; failing fast instead of hanging`)),
+      timeoutMs
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 // ---------------------------------------------------------------------------
@@ -243,10 +259,11 @@ class RawCDPClient {
     this.pending = new Map();
     this.listeners = new Map();
     this.closed = false;
+    this.stage = "CDP";
   }
 
   connect() {
-    return new Promise((resolve, reject) => {
+    const attempt = new Promise((resolve, reject) => {
       const key = crypto.randomBytes(16).toString("base64");
       const port = Number(this.wsUrl.port) || 80;
       const host = this.wsUrl.hostname;
@@ -298,6 +315,10 @@ class RawCDPClient {
         }
         this._onData(chunk);
       });
+    });
+    return withStageTimeout(attempt, `${this.stage} CDP WebSocket connect`, 20000).catch((err) => {
+      try { this.socket?.destroy(); } catch { /* ignore */ }
+      throw err;
     });
   }
 
@@ -417,14 +438,25 @@ class RawCDPClient {
     this.socket.write(Buffer.concat([header, mask, masked]));
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, stage = "") {
     return new Promise((resolve, reject) => {
       if (this.closed) {
         reject(new Error(`CDP client closed before ${method}`));
         return;
       }
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject });
+      const label = stage || `${this.stage} ${method}`;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Timed out after ${CDP_CALL_TIMEOUT_MS}ms waiting for ${label}; failing fast instead of hanging`));
+      }, CDP_CALL_TIMEOUT_MS);
+      // Unref: a pending send abandoned at close must not keep the
+      // runner process alive for the full timeout after its result.
+      timer.unref?.();
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
       this._sendFrame(0x01, Buffer.from(JSON.stringify({ id, method, params }), "utf8"));
     });
   }
@@ -437,6 +469,7 @@ class RawCDPClient {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this._rejectAll(new Error("CDP client closed"));
     try { this.socket?.end(); } catch { /* ignore */ }
     try { this.socket?.destroy(); } catch { /* ignore */ }
   }
@@ -723,14 +756,24 @@ function startRecipeServer(recipeDir, entryRelPath) {
 }
 
 // ---------------------------------------------------------------------------
-// Chromium launcher & CDP session helpers
+// Software renderer probe (facet#119): explicit CPU mode, no silent hardware
 // ---------------------------------------------------------------------------
 
-function launchChromium(browserPath) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
-  const args = [
+export function chromiumCpuArgs() {
+  // --disable-gpu-compositing stays: dropping it turned ubuntu Checks
+  // red at 4f1755d (capture needs it headless), so it was not the
+  // Windows wedge. That wedge is bounded by the stage timeouts and
+  // the Windows process-tree kill in launchChromium cleanup.
+  return ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"];
+}
+
+// Full Chromium launch arguments. In CPU mode the SwiftShader flags are
+// spliced in replacing --disable-gpu (which can drop WebGL or pick an
+// implicit backend); every launch (probe and capture passes) uses this.
+export function chromiumLaunchArgs(cpuMode = false, userDataDir = "") {
+  return [
     "--headless=new",
-    "--disable-gpu",
+    ...(cpuMode ? chromiumCpuArgs() : ["--disable-gpu"]),
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--disable-background-networking",
@@ -746,11 +789,156 @@ function launchChromium(browserPath) {
     `--user-data-dir=${userDataDir}`,
     "about:blank",
   ];
+}
 
-  const childEnv = { ...process.env };
+export function classifyWebGLBackend(renderer = "", vendor = "") {
+  const text = `${vendor} ${renderer}`.toLowerCase();
+  if (/swiftshader|llvmpipe|softpipe|software|basic render|warp|microsoft basic/.test(text)) return "software";
+  if (/nvidia|amd|radeon|intel|apple|adreno|mali|powervr|geforce|quadro|arc|iris|uhd|hd graphics/.test(text)) return "hardware";
+  return "unknown";
+}
+
+export function estimateScratchBytes({ width = 0, height = 0, fps = 0, duration = 0, frames = 0 } = {}) {
+  const count = frames > 0 ? frames : Math.max(1, Math.round(duration * fps));
+  // Frames stream through a pipe to ffmpeg; scratch is the encoded output
+  // estimate (~0.12 bytes/pixel/frame at veryfast CRF defaults) plus one
+  // raw frame buffer and fixed headroom, not every raw frame on disk.
+  return Math.ceil(count * width * height * 0.12 + width * height * 4 + 64 * 1024 * 1024);
+}
+
+export function freeScratchBytes(dir) {
+  try {
+    const st = fs.statfsSync(dir || os.tmpdir());
+    return Number(st.bavail) * Number(st.bsize);
+  } catch { return null; }
+}
+
+export function preflightScratch({ dir, width, height, fps, duration, frames } = {}) {
+  const required = estimateScratchBytes({ width, height, fps, duration, frames });
+  const free = freeScratchBytes(dir);
+  const report = { scratch_dir: dir || os.tmpdir(), free_scratch_bytes: free, required_scratch_bytes: required, streaming: true };
+  if (free !== null && free < required) {
+    throw new Error(`insufficient scratch space in ${report.scratch_dir}: ${free} bytes free, need ~${required} bytes for this render (frames already stream to ffmpeg; free space, shorten the render, or choose an output on a larger volume)`);
+  }
+  return report;
+}
+
+const WEBGL_PROBE_EXPRESSION = `(() => {
+  const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
+  const gl = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false, preserveDrawingBuffer: true });
+  if (!gl) return { ok: false, error: 'WebGL2 context unavailable' };
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+  const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 p; layout(location=1) in float bone; uniform mat3 bones[2]; out float v; void main(){ vec3 q = bones[int(bone)] * vec3(p,1.0); v = bone; gl_Position = vec4(q.xy,0.0,1.0); }');
+  gl.compileShader(vs);
+  const fs2 = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs2, '#version 300 es\\nprecision mediump float; in float v; out vec4 c; void main(){ c = v < 0.5 ? vec4(0.1,0.8,0.2,1.0) : vec4(0.9,0.2,0.1,1.0); }');
+  gl.compileShader(fs2);
+  const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs2); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return { ok: false, error: 'WebGL2 program link failed: ' + gl.getProgramInfoLog(prog), vendor, renderer };
+  gl.useProgram(prog);
+  const loc = gl.getUniformLocation(prog, 'bones');
+  // 48-frame valley + skinned fixture in one draw: two bone-weighted
+  // triangles (valley floor / skinned limb), read back both colours.
+  let last = null;
+  for (let frame = 0; frame < 48; frame++) {
+    const lift = Math.sin(frame / 47 * Math.PI) * 0.2;
+    gl.uniformMatrix3fv(loc, false, new Float32Array([1,0,0, 0,1,0, 0,lift,1, 1,0,0, 0,1,0, 0,-lift,1]));
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0, 0,-1,0, -1,1,0, 0,-1,1, 1,-1,1, 1,1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
+    gl.viewport(0,0,64,64); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    const px = new Uint8Array(4); gl.readPixels(8, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const px2 = new Uint8Array(4); gl.readPixels(56, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px2);
+    last = { left: Array.from(px), right: Array.from(px2) };
+    gl.deleteBuffer(buf);
+  }
+  const err = gl.getError();
+  return { ok: err === gl.NO_ERROR && last.left[1] > 100 && last.right[0] > 100, vendor, renderer,
+    version: gl.getParameter(gl.VERSION), shading_language: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+    frames: 48, readback: last, gl_error: err };
+})()`;
+
+export async function probeWebGLRenderer(browserPath, scratchDir) {
+  const chrome = launchChromium(browserPath, true);
+  let cdp = null;
+  try {
+    const browserWs = await chrome.wsUrlPromise;
+    // Browser version from the browser target.
+    let browserVersion = "";
+    try {
+      const b = new RawCDPClient(browserWs); b.stage = "renderer probe"; await b.connect();
+      const v = await b.send("Browser.getVersion", {});
+      browserVersion = v.product || v.userAgent || ""; b.close();
+    } catch { /* version stays empty, reported as unknown */ }
+    const pageWs = await getPageWsUrl(browserWs);
+    cdp = new RawCDPClient(pageWs); cdp.stage = "renderer probe"; await cdp.connect();
+    await cdp.send("Runtime.enable");
+    const probe = await evalChecked(cdp, WEBGL_PROBE_EXPRESSION, "renderer probe WebGL2 eval");
+    const backend = classifyWebGLBackend(probe?.renderer || "", probe?.vendor || "");
+    const report = {
+      mode: "cpu", backend, vendor: probe?.vendor || "", renderer: probe?.renderer || "",
+      webgl_version: probe?.version || "", shading_language: probe?.shading_language || "",
+      browser_path: browserPath, browser_version: browserVersion,
+      frames: probe?.frames || 0, readback: probe?.readback || null,
+      free_scratch_bytes: freeScratchBytes(scratchDir), scratch_dir: scratchDir || os.tmpdir(),
+      capability: probe?.ok && backend === "software" ? "webgl2-software" : "unsupported",
+    };
+    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}); install Facet's browser component or use a Chromium build with SwiftShader — hardware rendering is never used silently`);
+    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software; refusing silent hardware/unknown rendering — use a Chromium build where SwiftShader is available`);
+    return report;
+  } finally { cdp?.close(); chrome.cleanup(); }
+}
+
+// ---------------------------------------------------------------------------
+// Chromium launcher & CDP session helpers
+// ---------------------------------------------------------------------------
+
+// Child env for every Chromium launch: proxies stripped (offline), and
+// HOME/XDG_* (POSIX) plus USERPROFILE/APPDATA/LOCALAPPDATA (Windows)
+// pointed at a temp profile root so Chrome (crashpad etc.) never writes
+// ~/.cache, ~/.config, ~/.local or AppData — doctor is read-only for
+// real users too, not just in tests (facet#119). The profile root is
+// deliberately distinct from --user-data-dir (a subdir of it): Chrome
+// treats the user-data dir as its own profile store, and conflating it
+// with the home/AppData root wedges Windows launches.
+export function chromiumChildEnv(profileRoot, baseEnv = process.env) {
+  const childEnv = { ...baseEnv };
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
     delete childEnv[k];
   }
+  childEnv.HOME = profileRoot;
+  childEnv.XDG_CACHE_HOME = path.join(profileRoot, ".cache");
+  childEnv.XDG_CONFIG_HOME = path.join(profileRoot, ".config");
+  childEnv.XDG_DATA_HOME = path.join(profileRoot, ".local", "share");
+  childEnv.XDG_STATE_HOME = path.join(profileRoot, ".local", "state");
+  childEnv.USERPROFILE = profileRoot;
+  childEnv.APPDATA = path.join(profileRoot, "AppData", "Roaming");
+  childEnv.LOCALAPPDATA = path.join(profileRoot, "AppData", "Local");
+  return childEnv;
+}
+
+// Fresh temp profile root with a distinct --user-data-dir subdir.
+// AppData/Roaming + AppData/Local are created before spawn: Windows
+// Chrome/crashpad expect them to exist under USERPROFILE and can wedge
+// or fall back to the real profile when they don't (facet#119).
+export function chromiumTempProfile() {
+  const profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-profile-"));
+  const userDataDir = path.join(profileRoot, "user-data");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(path.join(profileRoot, "AppData", "Roaming"), { recursive: true });
+  fs.mkdirSync(path.join(profileRoot, "AppData", "Local"), { recursive: true });
+  return { profileRoot, userDataDir };
+}
+
+function launchChromium(browserPath, cpuMode = false) {
+  const { profileRoot, userDataDir } = chromiumTempProfile();
+  const args = chromiumLaunchArgs(cpuMode, userDataDir);
+  const childEnv = chromiumChildEnv(profileRoot);
   const proc = spawn(browserPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
   let stderr = "";
 
@@ -781,8 +969,19 @@ function launchChromium(browserPath) {
   });
 
   const cleanup = () => {
-    try { proc.kill("SIGKILL"); } catch { /* ignore */ }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try {
+      // Windows proc.kill() terminates only the browser main process;
+      // orphaned GPU/renderer/crashpad children keep the profile and
+      // recipe-server connections open and wedge later passes / server
+      // close (facet#119). Kill the whole tree there.
+      if (process.platform === "win32" && proc.pid && proc.exitCode === null) {
+        spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore", timeout: 10000 });
+      } else {
+        proc.kill("SIGKILL");
+      }
+    } catch { try { proc.kill("SIGKILL"); } catch { /* ignore */ } }
+    try { proc.stdout?.destroy(); proc.stderr?.destroy(); proc.unref?.(); } catch { /* ignore */ }
+    try { fs.rmSync(profileRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   };
 
   return { proc, wsUrlPromise, cleanup };
@@ -794,13 +993,15 @@ async function getPageWsUrl(browserWsUrl) {
   for (let attempt = 0; attempt < 40; attempt++) {
     try {
       const data = await new Promise((resolve, reject) => {
-        http.get(listUrl, (res) => {
+        const req = http.get(listUrl, (res) => {
           let body = "";
           res.on("data", (c) => (body += c));
           res.on("end", () => {
             try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
           });
-        }).on("error", reject);
+        });
+        req.setTimeout(2000, () => req.destroy(new Error("Timed out after 2000ms waiting for Chromium page-target list; failing fast instead of hanging")));
+        req.on("error", reject);
       });
       const page = Array.isArray(data) && data.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
       if (page) return page.webSocketDebuggerUrl;
@@ -810,12 +1011,12 @@ async function getPageWsUrl(browserWsUrl) {
   throw new Error("No page target found in Chromium");
 }
 
-async function evalChecked(cdp, expression) {
+async function evalChecked(cdp, expression, stage = "") {
   const res = await cdp.send("Runtime.evaluate", {
     expression,
     awaitPromise: true,
     returnByValue: true,
-  });
+  }, stage);
   if (res.exceptionDetails) {
     const desc =
       res.exceptionDetails.exception?.description ||
@@ -837,7 +1038,7 @@ async function captureFramesPass({
   stage = "render",
   onProgress,
 }) {
-  const chrome = launchChromium(browserPath);
+  const chrome = launchChromium(browserPath, true);
   let cdp = null;
   const networkViolations = [];
   const consoleErrors = [];
@@ -846,6 +1047,7 @@ async function captureFramesPass({
     const browserWs = await chrome.wsUrlPromise;
     const pageWs = await getPageWsUrl(browserWs);
     cdp = new RawCDPClient(pageWs);
+    cdp.stage = stage;
     await cdp.connect();
 
     await cdp.send("Page.enable");
@@ -893,7 +1095,7 @@ async function captureFramesPass({
     if (navRes?.errorText) {
       throw new Error(`Page.navigate failed: ${navRes.errorText}`);
     }
-    await loaded;
+    await withStageTimeout(loaded, `${stage} Page.loadEventFired`);
 
     // Wait briefly for module script to register __facetReady (or fail early on top-level violation).
     let ready = false;
@@ -906,12 +1108,12 @@ async function captureFramesPass({
       if (consoleErrors.length > 0) {
         throw new Error(`Recipe load error: ${consoleErrors[0]}`);
       }
-      ready = await evalChecked(cdp, "Boolean(window.__facetReady)");
+      ready = await evalChecked(cdp, "Boolean(window.__facetReady)", `${stage} harness-ready poll`);
       if (ready) break;
       await new Promise((r) => setTimeout(r, 25));
     }
     if (!ready) {
-      const href = await evalChecked(cdp, "location.href");
+      const href = await evalChecked(cdp, "location.href", `${stage} harness-ready poll`);
       throw new Error(`Harness did not initialize (href=${href}, consoleErrors=${JSON.stringify(consoleErrors)}, networkViolations=${JSON.stringify(networkViolations)})`);
     }
 
@@ -920,14 +1122,15 @@ async function captureFramesPass({
         `External network request blocked during load: ${networkViolations.join(", ")}`
       );
     }
-    const initViolations = await evalChecked(cdp, "window.__facetViolations || []");
+    const initViolations = await evalChecked(cdp, "window.__facetViolations || []", `${stage} init violations`);
     if (Array.isArray(initViolations) && initViolations.length > 0) {
       throw new Error(initViolations[0]);
     }
 
     const meta = await evalChecked(
       cdp,
-      `window.__facetBootstrap(${JSON.stringify(config)})`
+      `window.__facetBootstrap(${JSON.stringify(config)})`,
+      `${stage} bootstrap/init`
     );
     const validated = validateManifest(meta);
 
@@ -948,7 +1151,7 @@ async function captureFramesPass({
     if (onProgress) onProgress({ stage, done: 0, total: targetFrames.length });
     let doneFrames = 0;
     for (const frame of targetFrames) {
-      const rendered = await evalChecked(cdp, `window.__facetRenderFrame(${frame})`);
+      const rendered = await evalChecked(cdp, `window.__facetRenderFrame(${frame})`, `${stage} frame ${frame} render`);
       if (networkViolations.length > 0) {
         throw new Error(
           `External network request blocked during render: ${networkViolations.join(", ")}`
@@ -963,13 +1166,13 @@ async function captureFramesPass({
         fromSurface: true,
         // No optimizeForSpeed: it changes the PNG bytes, and frame_hashes
         // are receipts that must stay comparable across versions.
-      });
+      }, `${stage} frame ${frame} Page.captureScreenshot`);
       const pngBuf = Buffer.from(shot.data, "base64");
       const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
       const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
       hashes.push({ frame, sha256, md5 });
       if (frame === 0) {
-        posterStats = await evalChecked(cdp, "window.__facetFrameStats()");
+        posterStats = await evalChecked(cdp, "window.__facetFrameStats()", `${stage} frame 0 stats`);
       }
       if (onFrameBuffer) {
         await onFrameBuffer(pngBuf, frame);
@@ -1098,6 +1301,7 @@ export async function runCanvasComposition(opts) {
     cues: opts.cues || [],
   };
 
+  const renderer = await probeWebGLRenderer(opts.browserPath, opts.outputPath ? path.dirname(path.resolve(opts.outputPath)) : os.tmpdir());
   const { server, origin } = await startRecipeServer(recipeDir, relPosix);
   try {
     let determinismResult = null;
@@ -1178,6 +1382,7 @@ export async function runCanvasComposition(opts) {
           determinism_check: determinismResult,
         };
         if (posterCheck) result.poster_check = posterCheck;
+        result.renderer = renderer;
         const warnings = posterWarnings();
         if (warnings.length) result.warnings = warnings;
         return result;
@@ -1201,6 +1406,7 @@ export async function runCanvasComposition(opts) {
           return frames;
         },
         onReady: (meta) => {
+          preflightScratch({ dir: path.dirname(path.resolve(opts.outputPath)), width: meta.width, height: meta.height, fps: meta.fps, frames: slice.count });
           enc = startFFmpegEncoder({
             ffmpegPath: opts.ffmpegPath || "ffmpeg",
             fps: meta.fps,
@@ -1242,11 +1448,16 @@ export async function runCanvasComposition(opts) {
     }
     collectPoster(pass.posterStats);
     if (posterCheck) result.poster_check = posterCheck;
+    result.renderer = renderer;
     const warnings = posterWarnings();
     if (warnings.length) result.warnings = warnings;
     return result;
   } finally {
-    await new Promise((r) => server.close(r));
+    // A lingering Chromium child can hold a keep-alive connection and
+    // block server.close() forever on Windows; drop connections and
+    // bound the wait (facet#119).
+    try { server.closeAllConnections?.(); } catch { /* ignore */ }
+    await withStageTimeout(new Promise((r) => server.close(r)), "recipe server close", 5000).catch(() => {});
   }
 }
 
@@ -1264,6 +1475,8 @@ function parseArgs(argv) {
     browserPath: "",
     ffmpegPath: "ffmpeg",
     determinismCheck: false,
+    probeOnly: false,
+    scratchDir: "",
     validateOnly: false,
     props: {},
     cues: [],
@@ -1293,6 +1506,8 @@ function parseArgs(argv) {
       case "--cues": opts.cues = JSON.parse(next()); break;
       case "--determinism-check": opts.determinismCheck = true; break;
       case "--validate-only": opts.validateOnly = true; break;
+      case "--probe-only": opts.probeOnly = true; break;
+      case "--scratch-dir": opts.scratchDir = next(); break;
       default:
         throw new Error(`unknown flag: ${arg}`);
     }
@@ -1304,14 +1519,21 @@ const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).h
 if (isMain) {
   try {
     const opts = parseArgs(process.argv.slice(2));
-    if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.browserPath) throw new Error("--browser is required");
+    if (opts.probeOnly) {
+      const renderer = await probeWebGLRenderer(opts.browserPath, opts.scratchDir || undefined);
+      process.stdout.write(JSON.stringify({ ok: true, operation: "probe", renderer }) + "\n");
+      process.exit(0);
+    }
+    if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
     opts.onProgress = (progress) => {
       process.stderr.write(formatProgressLine(progress) + "\n");
     };
     const result = await runCanvasComposition(opts);
-    process.stdout.write(JSON.stringify(result) + "\n");
+    // Exit once flushed: lingering Chromium-child pipe/socket handles
+    // must not keep the runner (and its Go caller) waiting (facet#119).
+    process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
   } catch (err) {
     process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
     process.exit(1);

@@ -155,6 +155,9 @@ func TestCanvasComposeDoctor(t *testing.T) {
 	if m["operation"] != "doctor" {
 		t.Fatalf("operation = %v, want doctor", m["operation"])
 	}
+	if _, ok := m["renderer"].(map[string]any); !ok {
+		t.Fatalf("doctor must report renderer capability (facet#119), got %#v", m["renderer"])
+	}
 	rc := m["runtime_check"].(map[string]any)
 	if rc["runner_bundled"] != true {
 		t.Fatalf("expected bundled runner to be true, got %#v", rc)
