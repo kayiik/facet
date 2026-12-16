@@ -22,6 +22,7 @@ import {
   classifyWebGLBackend,
   chromiumCpuArgs,
   chromiumLaunchArgs,
+  chromiumChildEnv,
   estimateScratchBytes,
   preflightScratch,
 } from "./canvas-runner.mjs";
@@ -387,6 +388,21 @@ test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (
   const plain = chromiumLaunchArgs(false, "/tmp/facet-profile");
   assert.ok(plain.includes("--disable-gpu"));
   assert.ok(!plain.includes("--use-angle=swiftshader"));
+});
+
+test("chromiumChildEnv isolates HOME/XDG in temp profile, strips proxies (facet#119)", () => {
+  const env = chromiumChildEnv("/tmp/facet-profile", {
+    HOME: "/home/real", XDG_CACHE_HOME: "/home/real/.cache",
+    HTTP_PROXY: "http://proxy:1", https_proxy: "http://proxy:2", PATH: "/usr/bin",
+  });
+  assert.equal(env.HOME, "/tmp/facet-profile");
+  assert.equal(env.XDG_CACHE_HOME, path.join("/tmp/facet-profile", ".cache"));
+  assert.equal(env.XDG_CONFIG_HOME, path.join("/tmp/facet-profile", ".config"));
+  assert.equal(env.XDG_DATA_HOME, path.join("/tmp/facet-profile", ".local", "share"));
+  assert.equal(env.XDG_STATE_HOME, path.join("/tmp/facet-profile", ".local", "state"));
+  assert.equal(env.HTTP_PROXY, undefined);
+  assert.equal(env.https_proxy, undefined);
+  assert.equal(env.PATH, "/usr/bin");
 });
 
 test("scratch preflight estimates streaming output and fails actionably (facet#119)", () => {

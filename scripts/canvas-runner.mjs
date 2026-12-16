@@ -861,14 +861,27 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
 // Chromium launcher & CDP session helpers
 // ---------------------------------------------------------------------------
 
-function launchChromium(browserPath, cpuMode = false) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
-  const args = chromiumLaunchArgs(cpuMode, userDataDir);
-
-  const childEnv = { ...process.env };
+// Child env for every Chromium launch: proxies stripped (offline), and
+// HOME/XDG_* pointed at the temp profile dir so Chrome (crashpad etc.)
+// never writes ~/.cache, ~/.config or ~/.local — doctor is read-only
+// for real users too, not just in tests (facet#119).
+export function chromiumChildEnv(userDataDir, baseEnv = process.env) {
+  const childEnv = { ...baseEnv };
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
     delete childEnv[k];
   }
+  childEnv.HOME = userDataDir;
+  childEnv.XDG_CACHE_HOME = path.join(userDataDir, ".cache");
+  childEnv.XDG_CONFIG_HOME = path.join(userDataDir, ".config");
+  childEnv.XDG_DATA_HOME = path.join(userDataDir, ".local", "share");
+  childEnv.XDG_STATE_HOME = path.join(userDataDir, ".local", "state");
+  return childEnv;
+}
+
+function launchChromium(browserPath, cpuMode = false) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-canvas-chrome-"));
+  const args = chromiumLaunchArgs(cpuMode, userDataDir);
+  const childEnv = chromiumChildEnv(userDataDir);
   const proc = spawn(browserPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
   let stderr = "";
 
