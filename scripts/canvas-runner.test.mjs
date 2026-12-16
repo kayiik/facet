@@ -23,6 +23,7 @@ import {
   chromiumCpuArgs,
   chromiumLaunchArgs,
   chromiumChildEnv,
+  withStageTimeout,
   estimateScratchBytes,
   preflightScratch,
 } from "./canvas-runner.mjs";
@@ -384,15 +385,18 @@ test("chromiumLaunchArgs splices SwiftShader CPU flags replacing --disable-gpu (
   const cpu = chromiumLaunchArgs(true, "/tmp/facet-profile");
   for (const flag of chromiumCpuArgs()) assert.ok(cpu.includes(flag), `CPU launch missing ${flag}`);
   assert.ok(!cpu.includes("--disable-gpu"), "CPU launch must not keep --disable-gpu");
+  assert.ok(!cpu.includes("--disable-gpu-compositing"), "CPU launch must not disable GPU compositing (wedges Windows captureScreenshot, facet#119)");
   assert.ok(cpu.includes("--user-data-dir=/tmp/facet-profile"));
   const plain = chromiumLaunchArgs(false, "/tmp/facet-profile");
   assert.ok(plain.includes("--disable-gpu"));
   assert.ok(!plain.includes("--use-angle=swiftshader"));
 });
 
-test("chromiumChildEnv isolates HOME/XDG in temp profile, strips proxies (facet#119)", () => {
+test("chromiumChildEnv isolates HOME/XDG/Windows profile in temp profile, strips proxies (facet#119)", () => {
   const env = chromiumChildEnv("/tmp/facet-profile", {
     HOME: "/home/real", XDG_CACHE_HOME: "/home/real/.cache",
+    USERPROFILE: "C:\\Users\\real", APPDATA: "C:\\Users\\real\\AppData\\Roaming",
+    LOCALAPPDATA: "C:\\Users\\real\\AppData\\Local",
     HTTP_PROXY: "http://proxy:1", https_proxy: "http://proxy:2", PATH: "/usr/bin",
   });
   assert.equal(env.HOME, "/tmp/facet-profile");
@@ -400,9 +404,20 @@ test("chromiumChildEnv isolates HOME/XDG in temp profile, strips proxies (facet#
   assert.equal(env.XDG_CONFIG_HOME, path.join("/tmp/facet-profile", ".config"));
   assert.equal(env.XDG_DATA_HOME, path.join("/tmp/facet-profile", ".local", "share"));
   assert.equal(env.XDG_STATE_HOME, path.join("/tmp/facet-profile", ".local", "state"));
+  assert.equal(env.USERPROFILE, "/tmp/facet-profile");
+  assert.equal(env.APPDATA, path.join("/tmp/facet-profile", "AppData", "Roaming"));
+  assert.equal(env.LOCALAPPDATA, path.join("/tmp/facet-profile", "AppData", "Local"));
   assert.equal(env.HTTP_PROXY, undefined);
   assert.equal(env.https_proxy, undefined);
   assert.equal(env.PATH, "/usr/bin");
+});
+
+test("withStageTimeout fails fast naming the stage (facet#119)", async () => {
+  await assert.rejects(
+    withStageTimeout(new Promise(() => {}), "render frame 0 Page.captureScreenshot", 20),
+    /Timed out after 20ms waiting for render frame 0 Page\.captureScreenshot/
+  );
+  assert.equal(await withStageTimeout(Promise.resolve(42), "render Page.loadEventFired", 1000), 42);
 });
 
 test("scratch preflight estimates streaming output and fails actionably (facet#119)", () => {
