@@ -948,7 +948,6 @@ func canvasRunnerFlags(r canvasComposeRequest, resolved *canvasRecipe, operation
 	return args
 }
 
-
 // ProbeCanvasRenderer runs the trusted runner's WebGL2 software probe
 // (facet#119): explicit CPU/SwiftShader mode, 48-frame valley + skinned
 // draw/readback, backend/version/paths/free scratch. Hardware or unknown

@@ -30,7 +30,7 @@ without the lock being updated deliberately.
 | art-motion | 0.2.0 | `f9eb26f7b615912d5982775a627fd07d0c39168170d1af9b81f5d25a75d646af` | 17830 |
 | diorama-3d | 0.2.0 | `1d7e08d08f6cbb0299c9f314f7c843dddb7b6630241fa850c2ab0868e8827ed6` | 204577 |
 | editorial-explainer | 0.2.1 | `80ce570ac25a3fa892a80f6e57b93048892f4e250eb3f3c6adadfcb833734da9` | 33485 |
-| launch-kinetic | 0.2.1 | `24f9455b6d7b2822c581b537bdac69a500df22fb3da4264a0c7de3bdb0171c08` | 2468577 |
+| launch-kinetic | 0.2.2 | `21f8588f29c6a3c333be924f6eb2bce3af7a024096a44968307740d512e8c82e` | 2469760 |
 | vfx-and-foley | 0.2.1 | `d9f3cea242842370c69c0e65c1ba05e4e173dca19d88ed6180fc1f849e79a2a9` | 31983 |
 
 ## Runtime versions
@@ -93,12 +93,22 @@ regression test, as #118 has.
    `TestCanvasFrameAdjacentSlicesAudio` in
    `internal/toolbox/canvas_audio_test.go`.
 2. **Scene cuts on the football reference**
-   ([facet#120](https://github.com/kayiik/facet/issues/120)). The
-   reference stays private and out of source control; only the compact
+   ([facet#120](https://github.com/kayiik/facet/issues/120)) — **fixed**.
+   The reference stays private and out of source control; only the compact
    measurements already published in #120 are recorded: expected cuts at
    frames 109, 704 and 864, no extras, zero false cuts on flash,
    fast-pan and continuous synthetic controls. Baseline: `scene_detect`
-   is threshold-only, with no adaptive mode, confidence or keyframes.
+   was threshold-only, with no adaptive mode, confidence or keyframes.
+   Now `scene_detect` and `reference_analyze` share one core with an
+   explicit-threshold mode (historical behaviour) and an adaptive mode
+   (local-outlier selection with a persistence check that rejects
+   single-frame flashes and finds dark edits under a fixed threshold),
+   returning per-cut confidence and frame times plus per-scene keyframe,
+   accent colours and editable subject/contact annotations. Regression
+   coverage in `internal/toolbox/scene_detect_test.go`, including a
+   shareable synthetic football-shape control with cuts at frames 109,
+   704 and 864; the private-reference check itself awaits whoever holds
+   the reference.
 3. **Renderer capability unchecked — fixed**
    ([facet#119](https://github.com/kayiik/facet/issues/119)). Named
    input: the 48-frame synthetic control here, plus the 48-frame valley
@@ -109,7 +119,8 @@ regression test, as #118 has.
 A fourth negative case, the recipe layout/animation warnings
 ([facet-recipes#11](https://github.com/kayiik/facet-recipes/issues/11):
 `website-showcase` at 960×540 and 1920×1080, `anime-ui-punch` `#burst`
-tweens at 0.70–0.75 s), is recorded alongside them in `fixture.json`.
+tweens at 0.70–0.75 s), is recorded alongside them in `fixture.json` —
+now `status: "fixed"`, with launch-kinetic synced to 0.2.2 above.
 
 ## Not in this lock
 
