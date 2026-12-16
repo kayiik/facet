@@ -45,6 +45,12 @@ jobs:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      # The pinned Riedl FFmpeg is built with fontconfig under a build
+      # prefix that does not exist on the runner, so libass finds no
+      # fonts and caption burn renders fallback-tiny. Point fontconfig
+      # at the system config (Linux; ignored on Windows).
+      FONTCONFIG_PATH: /etc/fonts
     strategy:
       fail-fast: false
       matrix:
@@ -67,24 +73,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install FFmpeg (Linux)
+      # The pinned FFmpeg+ffprobe pair users get (#122), installed by facet
+      # itself from internal/components/pins.go (SHA-256 checked before
+      # unpacking), not an unpinned apt/choco build. --force installs
+      # Facet's own copy beside any system FFmpeg on the runner.
+      # Caption-burn tests measure rendered ink; libass needs a real font
+      # to substitute for the default Segoe UI. The old apt FFmpeg pulled
+      # fontconfig/fonts in incidentally — install them explicitly now
+      # that FFmpeg itself is the pinned build.
+      - name: Install caption fonts (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
-      - name: Install FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+          sudo apt-get install --yes --no-install-recommends fontconfig fonts-dejavu-core
+      - name: Install pinned FFmpeg+ffprobe (facet install ffmpeg)
+        shell: bash
         run: |
-          choco install ffmpeg --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $binary = Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
-          if (-not $binary) { throw 'FFmpeg installation did not provide its executable.' }
-          $binary.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Verify FFmpeg
-        run: ffmpeg -version
-      - name: Verify FFprobe
-        run: ffprobe -version
+          set -euo pipefail
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          runtime="$RUNNER_TEMP/facet-runtime"
+          mkdir -p "$runtime/bin"
+          CGO_ENABLED=0 go build -trimpath -o "$runtime/bin/facet$exe" ./cmd/facet
+          "$runtime/bin/facet$exe" install --force ffmpeg
+          bin="$runtime/dependencies/ffmpeg/bin"
+          "$bin/ffmpeg$exe" -version | head -n 1
+          "$bin/ffprobe$exe" -version | head -n 1
+          "$bin/ffmpeg$exe" -version | grep -Eq 'ffmpeg version 9\.1([ ._-]|$)'
+          "$bin/ffprobe$exe" -version | grep -Eq 'ffprobe version 9\.1([ ._-]|$)'
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Install root dependencies (lockfile must match package.json)
         run: npm ci --no-audit --no-fund
       - name: Install composer dependencies

@@ -15,7 +15,7 @@ package components
 const (
 	nodeVersion      = "24.24.0"
 	nodeMinimumMajor = 22
-	ffmpegVersion    = "9.0.2"
+	ffmpegVersion    = "9.1"
 	browserVersion   = "152.0.7977.30"
 	piperVersion     = "1.8.0"
 	piperVoice       = "en_US-lessac-medium"
@@ -55,8 +55,8 @@ var nodePins = map[string][]download{
 var gyanFFmpeg = download{
 	Name:   "ffmpeg-" + ffmpegVersion + "-essentials_build.zip",
 	URL:    "https://github.com/GyanD/codexffmpeg/releases/download/" + ffmpegVersion + "/ffmpeg-" + ffmpegVersion + "-essentials_build.zip",
-	SHA256: "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
-	Size:   114768076,
+	SHA256: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+	Size:   119467219,
 	Strip:  1,
 	Files:  map[string]string{"bin/ffmpeg.exe": "bin/ffmpeg.exe", "bin/ffprobe.exe": "bin/ffprobe.exe"},
 }
@@ -75,20 +75,20 @@ var ffmpegPins = map[string][]download{
 	"windows/amd64": {gyanFFmpeg},
 	"windows/arm64": {gyanFFmpeg},
 	"darwin/amd64": {
-		riedl("macos", "amd64", "1789931006", "ffmpeg", "7c6b4125b191cbf773832dc51f424cf2b6bb7da43007d1e066f95909e47cacd4"),
-		riedl("macos", "amd64", "1789931006", "ffprobe", "2322438ed2f6319a691291b247d09c69dcaa3a982460d1f269a7e1af335cfdfd"),
+		riedl("macos", "amd64", "1795212433", "ffmpeg", "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"),
+		riedl("macos", "amd64", "1795212433", "ffprobe", "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"),
 	},
 	"darwin/arm64": {
-		riedl("macos", "arm64", "1789931890", "ffmpeg", "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924"),
-		riedl("macos", "arm64", "1789931890", "ffprobe", "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6"),
+		riedl("macos", "arm64", "1795207104", "ffmpeg", "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"),
+		riedl("macos", "arm64", "1795207104", "ffprobe", "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"),
 	},
 	"linux/amd64": {
-		riedl("linux", "amd64", "1789931100", "ffmpeg", "fa8ecf4abbd290d98f7d188b8649cc6b391ae209a98452be955a15aab1909d7f"),
-		riedl("linux", "amd64", "1789931100", "ffprobe", "3f428c49070be3d24ec338602b76d412e401ffcb8a5641ef0e729181a232fc32"),
+		riedl("linux", "amd64", "1795205506", "ffmpeg", "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e"),
+		riedl("linux", "amd64", "1795205506", "ffprobe", "5e4c53c9c86d6371027efa83d62c2cea00e02ded0234d8cc952d06c9259e4b33"),
 	},
 	"linux/arm64": {
-		riedl("linux", "arm64", "1789931697", "ffmpeg", "93a76ae90db5474eecdf951a729857c64f3de23567228d6a7d5e6e8e3cd1021b"),
-		riedl("linux", "arm64", "1789931697", "ffprobe", "bcbe80fb741c180083327afaf5434812e006b33cacde2016b9aeaf6936128330"),
+		riedl("linux", "arm64", "1795204341", "ffmpeg", "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86"),
+		riedl("linux", "arm64", "1795204341", "ffprobe", "a1561aa2136bce9f51dac9b13be4480466a3031f82907d551619dcdc3b867ccc"),
 	},
 }
 
