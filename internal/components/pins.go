@@ -13,7 +13,7 @@ package components
 // piper-voices at v1.0.0.
 
 const (
-	nodeVersion      = "24.18.0"
+	nodeVersion      = "24.24.0"
 	nodeMinimumMajor = 22
 	ffmpegVersion    = "9.0.2"
 	browserVersion   = "152.0.7977.30"
@@ -44,12 +44,12 @@ func nodeDownload(platform, ext, sha string, size int64) download {
 }
 
 var nodePins = map[string][]download{
-	"windows/amd64": {nodeDownload("win-x64", ".zip", "0ae68406b42d7725661da979b1403ec9926da205c6770827f33aac9d8f26e821", 0)},
-	"windows/arm64": {nodeDownload("win-arm64", ".zip", "f274669adb93b1fd0fbf8f21fd078609e9dcc84333d4f2718d2dde3f9a161a01", 0)},
-	"linux/amd64":   {nodeDownload("linux-x64", ".tar.gz", "783130984963db7ba9cbd01089eaf2c2efb055c7c1693c943174b967b3050cb8", 0)},
-	"linux/arm64":   {nodeDownload("linux-arm64", ".tar.gz", "6b4484c2190274175df9aa8f28e2d758a819cb1c1fe6ab481e2f95b463ab8508", 0)},
-	"darwin/amd64":  {nodeDownload("darwin-x64", ".tar.gz", "dfd0dbd3e721503434df7b7205e719f61b3a3a31b2bcf9729b8b91fea240f080", 0)},
-	"darwin/arm64":  {nodeDownload("darwin-arm64", ".tar.gz", "e1a97e14c99c803e96c7339403282ea05a499c32f8d83defe9ef5ec66f979ed1", 0)},
+	"windows/amd64": {nodeDownload("win-x64", ".zip", "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc", 0)},
+	"windows/arm64": {nodeDownload("win-arm64", ".zip", "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f", 0)},
+	"linux/amd64":   {nodeDownload("linux-x64", ".tar.gz", "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937", 0)},
+	"linux/arm64":   {nodeDownload("linux-arm64", ".tar.gz", "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8", 0)},
+	"darwin/amd64":  {nodeDownload("darwin-x64", ".tar.gz", "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272", 0)},
+	"darwin/arm64":  {nodeDownload("darwin-arm64", ".tar.gz", "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14", 0)},
 }
 
 var gyanFFmpeg = download{
