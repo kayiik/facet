@@ -51,7 +51,7 @@ jobs:
           fi
           python -c 'import json,os,re; r=json.load(open(os.environ["RUNNER_TEMP"]+"/site-release.json")); assert not r["draft"] and not r["prerelease"], "not a published stable release"; assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r["tag_name"]); open(os.environ["GITHUB_OUTPUT"],"a").write("tag="+r["tag_name"]+"\n")'
       # The page comes from main; stage-site.py checks that main contains the release.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
