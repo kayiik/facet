@@ -2009,7 +2009,16 @@ func runCommand(timeout time.Duration, program string, args ...string) ([]byte, 
 // running is killed too, and Wait gives up after WaitDelay on pipes a
 // descendant still holds. See internal/proctree.
 func newCommand(ctx context.Context, path string, args ...string) *proctree.Cmd {
-	return proctree.CommandContext(ctx, path, args...)
+	cmd := proctree.CommandContext(ctx, path, args...)
+	if isFFmpeg(path) {
+		// The pinned Riedl FFmpeg's fontconfig looks under its build
+		// prefix, so libass finds no fonts and caption burn renders
+		// tiny; point it at the system config (facet#153). Callers
+		// that pass an explicit environment re-apply this in
+		// runCommandStreaming, which would otherwise overwrite it.
+		cmd.Env = ffmpegEnvironment(os.Environ())
+	}
+	return cmd
 }
 
 // exitedCleanly reports a command whose own process succeeded but whose
