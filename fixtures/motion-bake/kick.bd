@@ -1,0 +1,6 @@
+// facet#126: retarget the prepared kick onto BoneDry's partner biped.
+// generate.py writes prepared-kick.glb (hero kick clip, axis-rotated
+// into BoneDry convention) beside this script's working directory.
+src = load_anim("prepared-kick.glb")
+rig = biped_rig("partner")
+clip = rig | retarget(src, foot_lock=true) | root_motion("in_place") | lint(foot_slide=true)
