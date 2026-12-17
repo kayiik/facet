@@ -2,7 +2,7 @@ package toolbox
 
 import (
 	"os"
-	"path/filepath"
+	"path"
 	"runtime"
 	"strings"
 )
@@ -54,7 +54,11 @@ func withFontconfigPath(env []string, goos string, exists func(string) bool) []s
 	}
 	dir := ""
 	for _, candidate := range fontconfigCandidates(goos) {
-		if exists(filepath.Join(candidate, "fonts.conf")) {
+		// path.Join, not filepath.Join: candidates are Unix paths (only
+		// linux/darwin have any), so the join must use forward slashes
+		// whatever host this runs or is tested on — filepath.Join on
+		// Windows would rewrite them with backslashes.
+		if exists(path.Join(candidate, "fonts.conf")) {
 			dir = candidate
 			break
 		}
