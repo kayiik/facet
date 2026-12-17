@@ -106,6 +106,11 @@ func runCommandStreaming(parent context.Context, timeout time.Duration, dir stri
 		cmd.Dir = dir
 	}
 	if env != nil {
+		if isFFmpeg(resolved) {
+			// An explicit environment replaces the one newCommand
+			// prepared, fontconfig fix included (facet#153).
+			env = ffmpegEnvironment(env)
+		}
 		cmd.Env = env
 	}
 	var lastLineMu sync.Mutex
