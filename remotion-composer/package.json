@@ -21,11 +21,11 @@
     "@fontsource/noto-sans": "^5.2.0",
     "@fontsource/playfair-display": "^5.2.0",
     "@fontsource/space-grotesk": "^5.2.0",
-    "@remotion/cli": "4.0.484",
-    "@remotion/media-utils": "4.0.484",
+    "@remotion/cli": "4.0.549",
+    "@remotion/media-utils": "4.0.549",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "remotion": "4.0.484"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",

@@ -216,6 +216,68 @@ func TestHyperFramesPinMatchesItsFiles(t *testing.T) {
 	}
 }
 
+// The M1.3 chosen stack (facet#125, docs/testing/m1-chosen-stack.md):
+// the adopted candidates move together or not at all. Every browser pin
+// is the same Chrome for Testing version on every platform (no
+// per-platform exception), and every Remotion package in the composer —
+// direct and transitive, package.json and lockfile alike — is one
+// version, so a partial bump cannot render with a mixed stack.
+func TestChosenStackPinsTogether(t *testing.T) {
+	for platform, ds := range browserPins {
+		for _, d := range ds {
+			if !strings.Contains(d.Name, browserVersion) || !strings.Contains(d.URL, "/"+browserVersion+"/") {
+				t.Errorf("browser %s pin %s (%s) is not Chrome %s", platform, d.Name, d.URL, browserVersion)
+			}
+		}
+	}
+	if len(browserVersions) != 0 {
+		t.Errorf("browserVersions = %v, want no per-platform exception in the chosen stack", browserVersions)
+	}
+	if piperVersion == "" {
+		t.Error("the chosen stack names no Piper version")
+	}
+	var pkg struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	data, err := composerFile("package.json")
+	if err != nil || json.Unmarshal(data, &pkg) != nil {
+		t.Fatalf("read composer package.json: %v", err)
+	}
+	remotion := pkg.Dependencies["remotion"]
+	if remotion == "" {
+		t.Fatal("the composer pins no remotion version")
+	}
+	for name, version := range pkg.Dependencies {
+		if name == "remotion" || strings.HasPrefix(name, "@remotion/") {
+			if version != remotion {
+				t.Errorf("composer package.json pins %s %s, want remotion %s (all packages together)", name, version, remotion)
+			}
+		}
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	data, err = composerFile("package-lock.json")
+	if err != nil || json.Unmarshal(data, &lock) != nil {
+		t.Fatalf("read composer package-lock.json: %v", err)
+	}
+	seen := 0
+	for name, p := range lock.Packages {
+		base := path.Base(name)
+		if base == "remotion" || strings.Contains(name, "node_modules/@remotion/") {
+			seen++
+			if p.Version != remotion {
+				t.Errorf("composer lockfile pins %s %s, want %s (all packages together)", name, p.Version, remotion)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("the composer lockfile holds no Remotion packages")
+	}
+}
+
 func TestVersionAtLeast(t *testing.T) {
 	for _, c := range []struct {
 		version string
