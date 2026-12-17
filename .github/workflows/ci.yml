@@ -18,7 +18,7 @@ concurrency:
 env:
   # The Compa release the App is tested with, checked against its SHA256SUMS
   # and its build provenance. The App's facet is built from the same commit.
-  COMPA_VERSION: 0.0.1
+  COMPA_VERSION: 0.0.3
 
 # Dependency downloads are allowed. These gates use local fixtures, not Docker,
 # agent/model inference, live media providers, release certification or publishing.
@@ -238,10 +238,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset="compa_0.0.1_linux_amd64.tar.gz"
+          asset="compa_0.0.3_linux_amd64.tar.gz"
           dir="$RUNNER_TEMP/compa"
           mkdir -p "$dir"
-          gh release download "v0.0.1" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
+          gh release download "v0.0.3" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
           (cd "$dir" && grep " $asset\$" SHA256SUMS | sha256sum -c -)
           gh attestation verify "$dir/$asset" --repo kayiik/compa
           tar -xzf "$dir/$asset" -C "$dir"

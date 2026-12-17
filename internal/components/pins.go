@@ -7,9 +7,9 @@ package components
 // Sources: Node.js from nodejs.org (digests from its SHASUMS256.txt); FFmpeg
 // for Windows from Gyan's builds (GitHub release digest; x64, which Windows
 // on Arm runs too) and for macOS and Linux from Martin Riedl's release builds
-// (their .sha256 files); the browser from Chrome for Testing, and for Linux
-// arm64, which Chrome for Testing does not build, Remotion's own headless
-// shell (digests taken from the downloads); the Piper voice from rhasspy's
+// (their .sha256 files); the browser from Chrome for Testing on every
+// platform, Linux arm64 included (digests taken from the downloads); the
+// Piper voice from rhasspy's
 // piper-voices at v1.0.0.
 
 const (
@@ -20,8 +20,8 @@ const (
 	// pinned HyperFrames then refuses at render time.
 	nodeMinimumVersion = "22.19.0"
 	ffmpegVersion      = "9.1"
-	browserVersion     = "152.0.7977.30"
-	piperVersion       = "1.8.0"
+	browserVersion     = "159.0.8154.107"
+	piperVersion       = "1.9.1"
 	piperVoice         = "en_US-lessac-medium"
 )
 
@@ -105,25 +105,21 @@ func chromeForTesting(platform, sha string, size int64) download {
 	}
 }
 
-var cftWindows = chromeForTesting("win64", "5d7df999a6e4a65a1b16b25b61064f7337b8aa8ee2ed1b4e07bfdd24f6e4275e", 119527247)
+var cftWindows = chromeForTesting("win64", "e0bdeaf6b4a999e5b88e5ca095a3a9f1d936d67def0af2175559b8b3144b0604", 130119108)
 
 var browserPins = map[string][]download{
 	"windows/amd64": {cftWindows},
 	"windows/arm64": {cftWindows},
-	"linux/amd64":   {chromeForTesting("linux64", "1b150320178ecabe39726bcf3198ebb896ba2b7a07d870db1710914c42d55221", 119388396)},
-	"darwin/arm64":  {chromeForTesting("mac-arm64", "1db16c16e72bedfa747ed01c207a3fe8ee7370c35f2094279eb8878c996e8c79", 97532843)},
-	"darwin/amd64":  {chromeForTesting("mac-x64", "48bf06f34412f9df5c7d3f3306d61a54a050789f395dd0129bae2234adb0033a", 102653759)},
-	// Remotion's build of the same headless shell, at the version Remotion
-	// tests; it needs glibc 2.35 or newer.
-	"linux/arm64": {{
-		Name:   "chromium-headless-shell-linux-arm64-149.0.7790.0.zip",
-		URL:    "https://remotion.media/chromium-headless-shell-linux-arm64-149.0.7790.0.zip",
-		SHA256: "c8ac2ea8fed57653d07c80caacb67bb0e833af32012059bfccf90b6246302706", Size: 92243209, Strip: 1,
-	}},
+	"linux/amd64":   {chromeForTesting("linux64", "1d9dc38e80e56bf5e2924cb884b0a28323657c10def0a600649c95b48a245fad", 131925368)},
+	"darwin/arm64":  {chromeForTesting("mac-arm64", "9a9c2cff56c9ffc05461394b616f8783e4fa78fafc8b25a719f73230589dcc89", 105902845)},
+	"darwin/amd64":  {chromeForTesting("mac-x64", "f5e2e42b5e6fcf59c18423fbfee617595a105833b563230ba89490f9029c72f4", 111951406)},
+	"linux/arm64":   {chromeForTesting("linux-arm64", "d7ed30fd4414c0d0dbd05f2b250f741a3cf78905e1785ad7bfac1b1b59c689a7", 130052307)},
 }
 
 // browserVersions names the browser each platform gets, when it differs.
-var browserVersions = map[string]string{"linux/arm64": "149.0.7790.0"}
+// Every platform gets browserVersion since Chrome for Testing began
+// building linux-arm64 (facet#125); the map stays for the next exception.
+var browserVersions = map[string]string{}
 
 const voiceBase = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/"
 
