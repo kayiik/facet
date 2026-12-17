@@ -13,12 +13,16 @@ package components
 // piper-voices at v1.0.0.
 
 const (
-	nodeVersion      = "24.24.0"
-	nodeMinimumMajor = 22
-	ffmpegVersion    = "9.1"
-	browserVersion   = "152.0.7977.30"
-	piperVersion     = "1.8.0"
-	piperVoice       = "en_US-lessac-medium"
+	nodeVersion = "24.24.0"
+	// nodeMinimumVersion is the oldest system Node.js Facet accepts: the
+	// engines floor HyperFrames 0.10.40 (and its undici) declares,
+	// >=22.19.0. A major-only check would accept 22.0-22.18, which the
+	// pinned HyperFrames then refuses at render time.
+	nodeMinimumVersion = "22.19.0"
+	ffmpegVersion      = "9.1"
+	browserVersion     = "152.0.7977.30"
+	piperVersion       = "1.8.0"
+	piperVoice         = "en_US-lessac-medium"
 )
 
 // A download is one pinned archive and what to take from it.

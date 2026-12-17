@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -168,8 +167,10 @@ func StatusOf(c Component) Status {
 		}
 		version := strings.TrimPrefix(firstLine(node, "--version"), "v")
 		s.Path, s.Found = node, version
-		if major(version) < nodeMinimumMajor {
-			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s is older than %d", version, nodeMinimumMajor)
+		if !versionAtLeast(version, nodeMinimumVersion) {
+			// Missing, not System: Plan then installs Facet's pinned node
+			// instead of leaving a system node HyperFrames refuses.
+			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s is older than %s, which HyperFrames %s requires; upgrade Node.js to %s or newer, or run `facet install node` to install Facet's Node.js %s", version, nodeMinimumVersion, hyperframesVersion, nodeMinimumVersion, nodeVersion)
 			break
 		}
 		// The renderers install their packages with the npm beside this
@@ -268,8 +269,6 @@ func firstLine(program string, args ...string) string {
 	return strings.TrimSpace(line)
 }
 
-var leadingNumber = regexp.MustCompile(`^\d+`)
-
 // ffmpegVersionOf returns the version `ffmpeg -version` prints first.
 func ffmpegVersionOf(ffmpeg string) string {
 	fields := strings.Fields(firstLine(ffmpeg, "-version"))
@@ -279,9 +278,52 @@ func ffmpegVersionOf(ffmpeg string) string {
 	return strings.Join(fields, " ")
 }
 
-func major(version string) int {
-	n, _ := strconv.Atoi(leadingNumber.FindString(version))
-	return n
+// versionAtLeast reports whether version (such as Node's "22.19.0") is at
+// least minimum, comparing numeric components left to right; a missing
+// component counts as 0 and any suffix after a component is ignored. A
+// version with no numeric first component is not at least anything, so an
+// unrecognisable Node.js is rejected with the recovery instructions above
+// rather than accepted on a guess.
+func versionAtLeast(version, minimum string) bool {
+	parse := func(v string) ([]int, bool) {
+		var parts []int
+		for _, field := range strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".") {
+			digits := field
+			for i, r := range field {
+				if r < '0' || r > '9' {
+					digits = field[:i]
+					break
+				}
+			}
+			if digits == "" {
+				return nil, false
+			}
+			n, err := strconv.Atoi(digits)
+			if err != nil {
+				return nil, false
+			}
+			parts = append(parts, n)
+		}
+		return parts, len(parts) > 0
+	}
+	got, ok := parse(version)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range want {
+		have := 0
+		if i < len(got) {
+			have = got[i]
+		}
+		if have != want[i] {
+			return have > want[i]
+		}
+	}
+	return true
 }
 
 func packageVersion(dir string) string {

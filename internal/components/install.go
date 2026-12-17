@@ -19,7 +19,12 @@ import (
 	"github.com/kayiik/facet/internal/toolbox"
 )
 
-const hyperframesVersion = "0.8.46"
+const (
+	hyperframesVersion = "0.10.40"
+	// gsapVersion is the GSAP release staged beside HyperFrames and vendored
+	// into scaffolded compositions, so they render offline with no CDN.
+	gsapVersion = "3.15.1"
+)
 
 // Options say how to install.
 type Options struct {

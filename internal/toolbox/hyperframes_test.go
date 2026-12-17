@@ -3,6 +3,7 @@ package toolbox
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -238,6 +239,66 @@ func TestHyperFramesScaffoldWarnsWhenLocalGSAPMissing(t *testing.T) {
 	}
 	if len(warnings) == 0 || !strings.Contains(warnings[0], "facet install hyperframes") {
 		t.Fatalf("warnings = %v, want warning instructing to run facet install hyperframes", warnings)
+	}
+}
+
+// The GSAP a scaffold vendors is the pinned release, proven by loading the
+// vendored file itself — not by trusting a package.json beside it — and
+// the scaffolded page references no CDN. GSAP is not committed to this
+// repository, so this runs only against an explicitly named install
+// (FACET_HYPERFRAMES=<...>/node_modules/hyperframes/bin/hyperframes.mjs,
+// as `facet install hyperframes` lays out); the pin itself is asserted
+// deterministically in internal/components.
+func TestVendoredGSAPLoadsAsPinnedVersion(t *testing.T) {
+	// gsapVersion in internal/components/install.go; toolbox cannot import
+	// components (it is the other way round), so the pin is restated here.
+	const wantGSAPVersion = "3.15.1"
+	if os.Getenv(hyperframesEnv) == "" {
+		t.Skipf("set %s to an installed HyperFrames entry point to prove the loaded GSAP version", hyperframesEnv)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	installed := hyperframesGSAP()
+	if installed == "" {
+		t.Fatalf("%s is set but no gsap.min.js sits beside that install", hyperframesEnv)
+	}
+	fakeRuntime(t)
+
+	workspace := filepath.Join(t.TempDir(), "hf-gsap-version")
+	request, _ := json.Marshal(map[string]any{"operation": "scaffold_workspace", "workspace_path": workspace})
+	if _, _, err := doHyperFramesCompose("run", request); err != nil {
+		t.Fatal(err)
+	}
+	vendored := filepath.Join(workspace, "assets", "vendor", "gsap.min.js")
+	installedBytes, err := os.ReadFile(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendoredBytes, err := os.ReadFile(vendored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(vendoredBytes) != string(installedBytes) {
+		t.Fatal("the vendored gsap.min.js is not the installed bundle")
+	}
+	html, err := os.ReadFile(filepath.Join(workspace, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(html), "https://") || strings.Contains(string(html), "http://") || strings.Contains(string(html), "cdn") {
+		t.Fatalf("index.html contains a CDN reference:\n%s", html)
+	}
+	// Load the vendored bundle (its UMD build) and read gsap.version off
+	// the loaded object.
+	script := `const g=require(process.argv[1]);const gsap=g.gsap||g;process.stdout.write(gsap.version||"");`
+	out, err := exec.Command(node, "-e", script, vendored).CombinedOutput()
+	if err != nil {
+		t.Fatalf("loading the vendored gsap.min.js: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != wantGSAPVersion {
+		t.Fatalf("loaded GSAP version = %q, want %q", got, wantGSAPVersion)
 	}
 }
 

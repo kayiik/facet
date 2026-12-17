@@ -140,41 +140,94 @@ func TestPinsAreCompleteAndChecked(t *testing.T) {
 	}
 }
 
-// The HyperFrames files pin the version Facet reports, in the package and
-// its lockfile alike.
+// The HyperFrames files pin the versions Facet reports — HyperFrames, the
+// GSAP staged beside it, and the Node.js floor both declare — in the
+// package and its lockfile alike. These are the exact files `facet install
+// hyperframes` stages and runs `npm ci` on, so a drift here is a drift in
+// what renders.
 func TestHyperFramesPinMatchesItsFiles(t *testing.T) {
 	var pkg struct {
 		Dependencies map[string]string `json:"dependencies"`
+		Engines      map[string]string `json:"engines"`
 		AllowScripts map[string]bool   `json:"allowScripts"`
 	}
 	data, _ := hyperframesFiles.ReadFile("hyperframes/package.json")
 	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Dependencies["hyperframes"] != hyperframesVersion {
 		t.Fatalf("package.json pins hyperframes %q (%v), want %s", pkg.Dependencies["hyperframes"], err, hyperframesVersion)
 	}
+	if pkg.Dependencies["gsap"] != gsapVersion {
+		t.Fatalf("package.json pins gsap %q, want %s", pkg.Dependencies["gsap"], gsapVersion)
+	}
+	if want := ">=" + nodeMinimumVersion; pkg.Engines["node"] != want {
+		t.Fatalf("package.json engines.node = %q, want %q", pkg.Engines["node"], want)
+	}
 	var lock struct {
 		Packages map[string]struct {
-			Version          string `json:"version"`
-			HasInstallScript bool   `json:"hasInstallScript"`
+			Version          string            `json:"version"`
+			Dependencies     map[string]string `json:"dependencies"`
+			Engines          map[string]string `json:"engines"`
+			HasInstallScript bool              `json:"hasInstallScript"`
 		} `json:"packages"`
 	}
 	data, _ = hyperframesFiles.ReadFile("hyperframes/package-lock.json")
 	if err := json.Unmarshal(data, &lock); err != nil || lock.Packages["node_modules/hyperframes"].Version != hyperframesVersion {
 		t.Fatalf("the lockfile does not pin hyperframes %s: %v", hyperframesVersion, err)
 	}
-	if gsapVer := pkg.Dependencies["gsap"]; gsapVer == "" || lock.Packages["node_modules/gsap"].Version != gsapVer {
-		t.Fatalf("package.json (%q) and lockfile (%q) must pin the same gsap version", gsapVer, lock.Packages["node_modules/gsap"].Version)
+	if got := lock.Packages["node_modules/gsap"].Version; got != gsapVersion {
+		t.Fatalf("the lockfile pins gsap %q, want %s", got, gsapVersion)
+	}
+	// The lockfile root is what `npm ci` checks the staged package.json
+	// against; it must carry the same pins and floor.
+	root := lock.Packages[""]
+	if root.Dependencies["hyperframes"] != hyperframesVersion || root.Dependencies["gsap"] != gsapVersion {
+		t.Fatalf("the lockfile root pins %v, want hyperframes %s and gsap %s", root.Dependencies, hyperframesVersion, gsapVersion)
+	}
+	if want := ">=" + nodeMinimumVersion; root.Engines["node"] != want {
+		t.Fatalf("the lockfile root engines.node = %q, want %q", root.Engines["node"], want)
+	}
+	// The floor Facet enforces is the one the pinned HyperFrames itself
+	// declares, not a number Facet invented beside it.
+	if want := ">=" + nodeMinimumVersion; lock.Packages["node_modules/hyperframes"].Engines["node"] != want {
+		t.Fatalf("hyperframes %s declares engines.node %q, want %q (nodeMinimumVersion)", hyperframesVersion, lock.Packages["node_modules/hyperframes"].Engines["node"], want)
+	}
+	if !versionAtLeast(nodeVersion, nodeMinimumVersion) {
+		t.Fatalf("Facet's pinned Node.js %s is below its own minimum %s", nodeVersion, nodeMinimumVersion)
 	}
 	// Every package with an install script is approved by name and version,
-	// so a future npm that blocks unreviewed scripts installs the same tree.
+	// so a future npm that blocks unreviewed scripts installs the same tree,
+	// and no approval outlives the package it approved.
+	approved := map[string]bool{}
 	for name, p := range lock.Packages {
 		if p.HasInstallScript {
 			key := path.Base(name)
 			if scope := path.Base(path.Dir(name)); strings.HasPrefix(scope, "@") {
 				key = scope + "/" + key
 			}
+			approved[key+"@"+p.Version] = true
 			if !pkg.AllowScripts[key+"@"+p.Version] {
 				t.Errorf("%s@%s runs an install script that allowScripts does not approve", key, p.Version)
 			}
+		}
+	}
+	for key := range pkg.AllowScripts {
+		if !approved[key] {
+			t.Errorf("allowScripts approves %s, which no locked package with an install script matches", key)
+		}
+	}
+}
+
+func TestVersionAtLeast(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{
+		{"22.19.0", true}, {"22.19", true}, {"22.19.1", true},
+		{"22.20.0", true}, {"23.0.0", true}, {"24.24.0", true},
+		{"22.18.0", false}, {"22.18.9", false}, {"22.0.0", false},
+		{"21.99.99", false}, {"", false}, {"garbage", false},
+	} {
+		if got := versionAtLeast(c.version, nodeMinimumVersion); got != c.want {
+			t.Errorf("versionAtLeast(%q, %q) = %v, want %v", c.version, nodeMinimumVersion, got, c.want)
 		}
 	}
 }
@@ -429,12 +482,12 @@ func TestNodeWithoutNpmBesideItIsMissing(t *testing.T) {
 	fakeRuntime(t)
 	bin := t.TempDir()
 	node := filepath.Join(bin, "node")
-	content := "#!/bin/sh\necho v22.11.0\n"
+	content := "#!/bin/sh\necho v24.24.0\n"
 	if runtime.GOOS == "windows" {
 		// Windows only executes node through PATHEXT (.exe/.cmd); a bare
 		// shell script is invisible to LookPath.
 		node += ".cmd"
-		content = "@echo v22.11.0\n"
+		content = "@echo v24.24.0\n"
 	}
 	if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
@@ -477,6 +530,68 @@ func TestNodeWithoutNpmBesideItIsMissing(t *testing.T) {
 		if s.ID == "node" {
 			t.Fatalf("plan for remotion still includes a usable system node: %v", plan)
 		}
+	}
+}
+
+// A system Node.js below the HyperFrames floor is rejected even when its
+// major version matches and npm sits beside it — 22.18 would pass a
+// major-only check and then fail inside HyperFrames — with recovery
+// instructions, and Plan installs Facet's pinned node instead. At the
+// floor exactly, the system node counts.
+func TestSystemNodeBelowHyperFramesFloorIsRejected(t *testing.T) {
+	fakeRuntime(t)
+	bin := t.TempDir()
+	node := filepath.Join(bin, "node")
+	if runtime.GOOS == "windows" {
+		node += ".cmd"
+	}
+	writeNode := func(version string) {
+		t.Helper()
+		content := "#!/bin/sh\necho v" + version + "\n"
+		if runtime.GOOS == "windows" {
+			content = "@echo v" + version + "\n"
+		}
+		if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	npmDir := filepath.Join(bin, "node_modules", "npm", "bin")
+	if err := os.MkdirAll(npmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(npmDir, "npm-cli.js"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	c, _ := Lookup("node")
+
+	writeNode("22.18.0")
+	s := StatusOf(c)
+	if s.State != Missing || s.Found != "22.18.0" {
+		t.Fatalf("node 22.18.0: %+v, want Missing", s)
+	}
+	for _, want := range []string{"22.18.0", nodeMinimumVersion, "HyperFrames " + hyperframesVersion, "facet install node", nodeVersion} {
+		if !strings.Contains(s.Detail, want) {
+			t.Errorf("rejection detail %q does not mention %q (recovery instructions)", s.Detail, want)
+		}
+	}
+	plan, err := Plan([]string{"hyperframes"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := false
+	for _, p := range plan {
+		if p.ID == "node" {
+			planned = true
+		}
+	}
+	if !planned {
+		t.Fatalf("plan for hyperframes does not install Facet's node over the rejected system node: %v", plan)
+	}
+
+	writeNode(nodeMinimumVersion)
+	if s := StatusOf(c); s.State != System || s.Found != nodeMinimumVersion {
+		t.Fatalf("node at the floor %s: %+v, want System", nodeMinimumVersion, s)
 	}
 }
 
