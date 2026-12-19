@@ -14,6 +14,18 @@ Four times, each against that stage's review focus and success list (`pipeline_d
 
 Every other stage gets a self-review against its checklist before it is presented.
 
+## Running the critic: bounded wait and recovery
+
+- Invoke `facet-critic` synchronously in the foreground where the host allows it. Where the host runs it as a background task, give the wait a bounded timeout (for example 10 minutes); never wait indefinitely or poll without a deadline.
+- Before each invocation, prepare a clean attempt for that stage and round:
+  - Never overlap critic invocations for a project stage and round. If an earlier call timed out or lost its return, stop or cancel it and confirm it can no longer write into the project before retrying; if the host cannot confirm that, do not start another call: stop and report the timeout, stage and round.
+  - Preserve any existing `projects/<name>/artifacts/review-<stage>-<round>.json` and, for the final video, `projects/<name>/artifacts/final_review.json` by moving them into a unique quarantine directory such as `projects/<name>/artifacts/.superseded/<timestamp>/`; leave the target paths absent so only a newly written record can appear there.
+  - For the final video, measure the current render with `media_probe` before invoking the critic and keep its path and `sha256` for checking the result.
+- The critic writes `projects/<name>/artifacts/review-<stage>-<round>.json` (and `projects/<name>/artifacts/final_review.json` for the final video) before returning. That written record is authoritative if the return is lost.
+- If the critic call times out, errors or returns without a verdict, read those record paths from disk. Accept a record only when it is newly written at the target path during this invocation, is complete, and matches the current stage, round and artifact: the stage record has `stage` equal to the stage under review, `round` equal to this round and `subject` equal to the reviewed record or render path. For the final video, both the stage record `review-review-<round>.json` and `final_review.json` are required: `final_review.json` must also be complete, with `output_path` equal to the current render path, `round` equal to this round and `metadata.output_sha256` equal to the current render's measured `sha256`. Never accept one record as a substitute for the other.
+- If any required record is missing or incomplete, or is stale, from another stage, round or artifact, or does not match the current artifact digest, do not advance or deliver, do not invent a review and do not wait indefinitely: stop and report the timeout, stage, round and missing or mismatched record path to the operator.
+- Never start a third round. The round 1 / round 2 ceiling applies whether the verdict came from the return or from the written record.
+
 ## How to critique
 
 - **Accurate.** Every finding points at something: a field, a line, a timestamp, a frame. If you cannot point to it, you are guessing.
