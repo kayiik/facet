@@ -90,6 +90,7 @@ var toolMeta = map[string]Meta{
 	"audio_mix":     {Capabilities: []string{"audio"}, Knowledge: []string{kSound, vMusic}},
 
 	"subtitle_gen":        {Capabilities: []string{"captions"}, Knowledge: []string{kCaptions}},
+	"event_compile":       {Capabilities: []string{"audio", "captions"}, Knowledge: []string{kSound, kCaptions}},
 	"ffmpeg_caption_burn": {Capabilities: []string{"captions"}, Knowledge: []string{kCaptions}},
 
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},

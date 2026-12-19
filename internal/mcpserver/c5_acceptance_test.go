@@ -19,16 +19,17 @@ func TestC5AgentAcceptanceFacetSide(t *testing.T) {
 	ctx := context.Background()
 	cs := connect(t, Options{Root: t.TempDir()}, nil)
 
-	// 57 tools: one per registry tool (50, including prop_create and
+	// 58 tools: one per registry tool (51, including prop_create and
 	// prop_inspect from #128, scene3d_inspect from #166,
 	// scene3d_contact from #168, scene3d_prepare from #170 and
-	// scene3d_replay from #130), plus the read-only planning tools.
+	// scene3d_replay from #130 and event_compile from #129), plus the
+	// read-only planning tools.
 	res, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(res.Tools); got != 57 {
-		t.Fatalf("MCP lists %d tools, want 57 (%d registry + %d planning)", got, len(toolbox.Names()), len(planningTools))
+	if got := len(res.Tools); got != 58 {
+		t.Fatalf("MCP lists %d tools, want 58 (%d registry + %d planning)", got, len(toolbox.Names()), len(planningTools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range res.Tools {

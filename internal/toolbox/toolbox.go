@@ -33,6 +33,7 @@ var names = []string{
 	"direct_clip_search",
 	"edge_tts",
 	"elevenlabs_tts",
+	"event_compile",
 	"ffmpeg_caption_burn",
 	"flux_image",
 	"frame_sample",
@@ -312,6 +313,7 @@ var deterministicTools = map[string]bool{
 	"scene3d_replay":  true,
 	"frame_sample":    true,
 	"script_check":    true,
+	"event_compile":   true,
 }
 
 // Deterministic reports whether this Operation is a proven deterministic
@@ -359,6 +361,7 @@ var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
 	"script_check": true, "plan_check": true, "scene3d_contact": true, "scene3d_inspect": true,
+	"event_compile": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -879,6 +882,7 @@ var capabilities = map[string]string{
 	"direct_clip_search":  "stock clip search and download",
 	"edge_tts":            "free keyless Microsoft Edge neural text-to-speech synthesis",
 	"elevenlabs_tts":      "cloud text-to-speech synthesis",
+	"event_compile":       "event clock compiler: resolve event-relative sound cues, overlays, captions and music ducking from one clock (facet#129)",
 	"flux_image":          "cloud AI image generation via FLUX",
 	"frame_sample":        "review frame extraction",
 	"gflow_audio":         "Music generation with the selected gflow adapter",
@@ -1135,6 +1139,33 @@ var schemas = map[string]any{
 		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
 		"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
 		"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
+	}},
+	"event_compile": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"duration_seconds", "events"}, "properties": map[string]any{
+		"duration_seconds":    map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "the project duration: the one clock every event, cue, overlay and caption is compiled against"},
+		"mode":                map[string]any{"type": "string", "enum": []string{"full", "silent", "music_only"}, "default": "full", "description": "silent compiles no audio (suppressed sounds are listed in dropped); music_only keeps only the music role and requires it to cover the whole project"},
+		"silence_gap_seconds": map[string]any{"type": "number", "minimum": 0, "default": 2.0, "description": "in full mode, sound-coverage gaps longer than this are reported as unintended-silence warnings"},
+		"events": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string", "minLength": 1}, "at_seconds": map[string]any{"type": "number", "description": "absolute event time; exactly one of at_seconds or after"},
+			"after": map[string]any{"type": "string", "description": "the event this one follows"}, "offset_seconds": map[string]any{"type": "number", "description": "offset from the followed event (may be negative if the result stays in range)"},
+		}}},
+		"sounds": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "event", "src", "role"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string", "minLength": 1}, "event": map[string]any{"type": "string"}, "src": map[string]any{"type": "string", "minLength": 1},
+			"role": map[string]any{"type": "string", "enum": []string{"movement", "kick", "crowd", "music", "sfx"}}, "offset_seconds": map[string]any{"type": "number"},
+			"duration_seconds": map[string]any{"type": "number", "minimum": 0, "description": "declared length; required for clipping and silence coverage checks"}, "gain_db": map[string]any{"type": "number", "minimum": -60, "maximum": 12},
+		}}},
+		"overlays": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "event", "duration_seconds"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string", "minLength": 1}, "event": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"}, "text": map[string]any{"type": "string"},
+			"offset_seconds": map[string]any{"type": "number"}, "duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
+			"x": map[string]any{"type": "number"}, "y": map[string]any{"type": "number"}, "opacity": map[string]any{"type": "number"},
+		}}},
+		"captions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "event", "text", "duration_seconds"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string", "minLength": 1}, "event": map[string]any{"type": "string"}, "track": map[string]any{"type": "string", "default": "main"}, "text": map[string]any{"type": "string", "minLength": 1},
+			"offset_seconds": map[string]any{"type": "number"}, "duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
+		}}},
+		"ducking": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"event", "duration_seconds"}, "properties": map[string]any{
+			"event": map[string]any{"type": "string"}, "offset_seconds": map[string]any{"type": "number"},
+			"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0}, "level": map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.25, "description": "the one ducked-music level every ducking entry must share"},
+		}}},
 	}},
 	"music_library": map[string]any{"type": "object", "additionalProperties": false, "description": "Index the operator's local music library. Facet ships no music: an empty result carries guidance on where tracks come from.", "properties": map[string]any{
 		"library_dir": map[string]any{"type": "string", "description": "Folder of audio files; default MUSIC_LIBRARY_DIR, else ./music_library"},
@@ -1431,6 +1462,21 @@ var resultSchemas = map[string]any{
 			}),
 			"width": integerSchema(), "height": integerSchema(), "fps": numberSchema(), "duration": numberSchema(),
 		}),
+	}),
+	"event_compile": objectSchema([]string{"mode", "duration_seconds", "events", "sfx", "music", "overlays", "captions", "dropped", "checks", "counts"}, map[string]any{
+		"mode": stringSchema(), "duration_seconds": numberSchema(),
+		"events":   objectArraySchema([]string{"id", "at_seconds"}, map[string]any{"id": stringSchema(), "at_seconds": numberSchema()}),
+		"sfx":      objectArraySchema([]string{"id", "src", "role", "at_seconds", "volume", "gain_db"}, map[string]any{"id": stringSchema(), "src": stringSchema(), "role": stringSchema(), "at_seconds": numberSchema(), "volume": numberSchema(), "gain_db": numberSchema(), "duration_seconds": numberSchema()}),
+		"music":    objectArraySchema([]string{"id", "src", "at_seconds", "gain_db"}, map[string]any{"id": stringSchema(), "src": stringSchema(), "at_seconds": numberSchema(), "gain_db": numberSchema(), "duration_seconds": numberSchema(), "duck": objectSchema([]string{"ranges", "level"}, map[string]any{"ranges": map[string]any{"type": "array"}, "level": numberSchema()})}),
+		"overlays": objectArraySchema([]string{"id", "start_seconds", "end_seconds"}, map[string]any{"id": stringSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "path": stringSchema(), "text": stringSchema(), "x": numberSchema(), "y": numberSchema(), "opacity": numberSchema()}),
+		"captions": objectArraySchema([]string{"id", "track", "start_seconds", "end_seconds", "text"}, map[string]any{"id": stringSchema(), "track": stringSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "text": stringSchema()}),
+		"dropped":  objectArraySchema([]string{"kind", "id", "role", "reason"}, map[string]any{"kind": stringSchema(), "id": stringSchema(), "role": stringSchema(), "reason": stringSchema()}),
+		"checks": objectSchema([]string{"peak_linear", "clipping_risk", "silence_gaps", "caption_collisions", "clipped"}, map[string]any{
+			"peak_linear": numberSchema(), "clipping_risk": booleanSchema(),
+			"silence_gaps":       objectArraySchema([]string{"start_seconds", "end_seconds"}, map[string]any{"start_seconds": numberSchema(), "end_seconds": numberSchema()}),
+			"caption_collisions": map[string]any{"type": "array"}, "clipped": map[string]any{"type": "array"},
+		}),
+		"counts": objectSchema([]string{"events", "sfx", "music", "overlays", "captions", "dropped"}, map[string]any{"events": integerSchema(), "sfx": integerSchema(), "music": integerSchema(), "overlays": integerSchema(), "captions": integerSchema(), "dropped": integerSchema()}),
 	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
@@ -1815,6 +1861,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doOpenAITTSContext(ctx, op, data)
 	case "elevenlabs_tts":
 		return doElevenLabsTTSContext(ctx, op, data)
+	case "event_compile":
+		return doEventCompileContext(ctx, op, data)
 	case "piper_tts":
 		return doPiperTTSContext(ctx, op, data)
 	case "openai_image":

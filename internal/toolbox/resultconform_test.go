@@ -268,6 +268,20 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			}, artifacts: 1},
 		{name: "scene3d_prepare", tool: "scene3d_prepare", request: req(map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": out("prepared-scene3d.json")}), artifacts: 0},
 		{name: "scene3d_replay", tool: "scene3d_replay", request: req(map[string]any{"package_path": filepath.Join("..", "..", "fixtures", "portable-replay", "package.json")}), artifacts: 0},
+		{name: "event_compile", tool: "event_compile", request: req(map[string]any{"duration_seconds": 12.0, "events": []any{
+			map[string]any{"id": "move", "at_seconds": 0.0},
+			map[string]any{"id": "chip", "at_seconds": 4.0},
+			map[string]any{"id": "goal", "after": "chip", "offset_seconds": 1.2},
+		}, "sounds": []any{
+			map[string]any{"id": "kick", "event": "chip", "src": "kick.wav", "role": "kick", "duration_seconds": 0.3, "gain_db": -6.0},
+			map[string]any{"id": "music", "event": "move", "src": "music.wav", "role": "music", "duration_seconds": 12.0, "gain_db": -14.0},
+		}, "ducking": []any{
+			map[string]any{"event": "goal", "duration_seconds": 2.0, "level": 0.2},
+		}, "overlays": []any{
+			map[string]any{"id": "scoreboard", "event": "goal", "offset_seconds": 0.1, "duration_seconds": 3.0, "text": "GOAL"},
+		}, "captions": []any{
+			map[string]any{"id": "cap-goal", "event": "goal", "text": "GOAL!", "duration_seconds": 1.8},
+		}}), artifacts: 0},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},

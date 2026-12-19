@@ -21,6 +21,7 @@
     "direct_clip_search",
     "edge_tts",
     "elevenlabs_tts",
+    "event_compile",
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
