@@ -255,7 +255,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			map[string]any{"id": "body", "text": "Blue light scatters most, so it reaches your eye from every direction.", "start_seconds": 4, "end_seconds": 10},
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
 		{name: "prop_create", tool: "prop_create", setup: func(t *testing.T) { fakePropTools(t, true, true) },
-			request: req(map[string]any{"source": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
+			request: req(map[string]any{"program": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
 		{name: "prop_inspect", tool: "prop_inspect", setup: func(t *testing.T) { fakePropTools(t, true, true) },
 			request: func(t *testing.T) any {
 				glb := out("inspect-cube.glb")

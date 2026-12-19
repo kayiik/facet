@@ -35,17 +35,21 @@ type glbDocument struct {
 		Rotation    []float64 `json:"rotation"`
 		Scale       []float64 `json:"scale"`
 		Skin        *int      `json:"skin"`
+		Weights     []float64 `json:"weights"`
 	} `json:"nodes"`
 	Meshes []struct {
-		Name       string `json:"name"`
+		Name       string    `json:"name"`
+		Weights    []float64 `json:"weights"`
 		Primitives []struct {
-			Attributes map[string]int `json:"attributes"`
-			Indices    *int           `json:"indices"`
-			Mode       *int           `json:"mode"`
+			Attributes map[string]int   `json:"attributes"`
+			Indices    *int             `json:"indices"`
+			Mode       *int             `json:"mode"`
+			Targets    []map[string]int `json:"targets"`
 		} `json:"primitives"`
 	} `json:"meshes"`
-	Skins   []json.RawMessage `json:"skins"`
-	Buffers []struct {
+	Animations []json.RawMessage `json:"animations"`
+	Skins      []json.RawMessage `json:"skins"`
+	Buffers    []struct {
 		URI        string `json:"uri"`
 		ByteLength int    `json:"byteLength"`
 	} `json:"buffers"`
@@ -79,7 +83,7 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 		return Mesh{}, fmt.Errorf("props: GLB contains no meshes")
 	}
 
-	mesh := Mesh{Name: name, Skinned: len(doc.Skins) > 0}
+	mesh := Mesh{Name: name, Skinned: len(doc.Skins) > 0, Deforming: len(doc.Animations) > 0}
 
 	// Collect (mesh index, world transform) pairs from the default scene;
 	// without a scene, every mesh at identity.
@@ -88,7 +92,24 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 		xf   mat4
 	}
 	var placements []placement
-	if doc.Scene != nil && *doc.Scene >= 0 && *doc.Scene < len(doc.Scenes) {
+	// Scene selection is never guessed silently: an explicit default
+	// scene is used as declared; a single scene with no selector is
+	// that scene (transforms applied); several scenes with no selector
+	// is ambiguous and refused; no scenes at all means every mesh at
+	// identity. An out-of-range selector is refused, not ignored.
+	sceneIndex := -1
+	switch {
+	case doc.Scene != nil:
+		if *doc.Scene < 0 || *doc.Scene >= len(doc.Scenes) {
+			return Mesh{}, fmt.Errorf("props: GLB default scene %d of %d scenes", *doc.Scene, len(doc.Scenes))
+		}
+		sceneIndex = *doc.Scene
+	case len(doc.Scenes) == 1:
+		sceneIndex = 0
+	case len(doc.Scenes) > 1:
+		return Mesh{}, fmt.Errorf("props: GLB has %d scenes and no default scene selector; refusing to guess which transforms apply", len(doc.Scenes))
+	}
+	if sceneIndex >= 0 {
 		var walk func(node int, parent mat4, depth int) error
 		walk = func(node int, parent mat4, depth int) error {
 			if depth > 64 {
@@ -101,6 +122,9 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 			xf := parent.mul(nodeMatrix(n.Matrix, n.Translation, n.Rotation, n.Scale))
 			if n.Skin != nil {
 				mesh.Skinned = true
+			}
+			if len(n.Weights) > 0 {
+				mesh.Deforming = true
 			}
 			if n.Mesh != nil {
 				if mesh.Name == "" {
@@ -115,7 +139,7 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 			}
 			return nil
 		}
-		for _, root := range doc.Scenes[*doc.Scene].Nodes {
+		for _, root := range doc.Scenes[sceneIndex].Nodes {
 			if err := walk(root, identity4(), 0); err != nil {
 				return Mesh{}, err
 			}
@@ -136,7 +160,13 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 		if p.mesh < 0 || p.mesh >= len(doc.Meshes) {
 			return Mesh{}, fmt.Errorf("props: GLB references mesh %d of %d", p.mesh, len(doc.Meshes))
 		}
+		if len(doc.Meshes[p.mesh].Weights) > 0 {
+			mesh.Deforming = true
+		}
 		for _, prim := range doc.Meshes[p.mesh].Primitives {
+			if len(prim.Targets) > 0 {
+				mesh.Deforming = true
+			}
 			if prim.Mode != nil && *prim.Mode != 4 {
 				return Mesh{}, fmt.Errorf("props: GLB primitive mode %d is not triangles", *prim.Mode)
 			}

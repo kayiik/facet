@@ -54,12 +54,14 @@ visual quality.
 
 The geometry above passed while Facet exposed no prop operation (44 tools,
 none for props). Two toolbox tools now expose it through the public entry
-point (`facet tools run …` and MCP, 46 tools):
+point (`facet tools run …` and MCP; 46 registry tools, 53 listed over MCP with planning tools):
 
 - `prop_create` — runs the pinned Sculta program (`forma` 0.4.6,
   `facet install sculta`, Linux only) as
-  `forma eval --no-fs --json --out <temp> -` with the request's `source`
-  (or `source_path`) on stdin, parses the exported GLB back through
+  `forma eval --no-fs --json --out <temp> -` with the request's `program`
+  (inline forma program, deliberately not named `source` — that key is a
+  path/media field to the MCP path policy, which rewrote the program
+  text as a relative path) or `source_path` file on stdin, parses the exported GLB back through
   `internal/props`, and publishes it at `output_path` (`.glb`) with its
   SHA-256, size, measured mesh report and forma's own JSON report.
   `inspect:true` additionally runs the optional pinned Hullyeah inspector
@@ -68,9 +70,15 @@ point (`facet tools run …` and MCP, 46 tools):
 - `prop_inspect` — measures a GLB (`input_path`) or a mesh record
   (`mesh`/`mesh_path`) through `internal/props`. Default preserves the
   split mesh exactly and writes nothing; `weld:true` is the explicit
-  selection a weld requires, `output_path` writes the resulting mesh
-  record JSON (never over the input), and `inspect:true` adds Hullyeah's
-  report. A skinned actor (GLB skins/JOINTS_0, or `skinned:true`) is
+  selection a weld requires, `output_path` writes a downstream-usable
+  GLB when it ends in `.glb` (split corner attributes serialized as
+  render vertices, preserved exactly) or the mesh record JSON otherwise
+  (never over the input), and `inspect:true` adds Hullyeah's report,
+  scoped `hullyeah_scope: original_input` — it measures the original
+  input (24/24 for the box), not the welded topology (8/0). Reports
+  distinguish `topology_vertices` from `render_vertices` and `corners`;
+  a welded box is 8 topology / 24 render / 36 corners, never a 24→8
+  render-vertex claim. A skinned actor (GLB skins/JOINTS_0, or `skinned:true`) is
   inspectable but its weld is refused. File inputs report
   `input_sha256` and `input_unchanged`. Hullyeah is listed as a dependency
   but does not gate `configured`, because inspection and welding run
@@ -82,18 +90,22 @@ triangle primitives of the default scene, node transforms applied,
 POSITION/NORMAL/TEXCOORD_0 float32 and integer indices; external buffers,
 sparse accessors and non-triangle modes are refused rather than guessed.
 Corners own UV/normal, so welding the parsed record preserves per-face
-normals and UV seams (reported as `corners_preserved`). The welded output
-is a mesh record, not a re-exported GLB.
+normals and UV seams (reported as `corners_preserved`). Morph targets
+and animations parse as `deforming`: inspectable as a base shape, weld
+refused. Scene selection is never silent: a single scene with no
+selector applies its transforms, several scenes with no selector (or an
+out-of-range selector) are refused. `props.WriteGLB` re-exports a welded
+mesh as a GLB downstream consumers load directly, corners preserved.
 
 ### Evidence (2026-12-18, Linux amd64, pinned forma 0.4.6 / hullyeah 0.4.0)
 
 Installed with `facet install sculta hullyeah` into a disposable runtime;
 built facet at the follow-up tree.
 
-- `facet tools list`: 46 tools; `prop_create` configured (forma),
+- `facet tools list`: 46 registry tools (53 over MCP); `prop_create` configured (forma),
   `prop_inspect` configured (hullyeah). Doctor: Sculta OK (forma 0.4.6),
   Hullyeah OK (0.4.0), both prop tools configured.
-- `prop_create {"source":"cube = box(1,1,1)\n","output_path":"box.glb","inspect":true}`:
+- `prop_create {"program":"cube = box(1,1,1)\n","output_path":"box.glb","inspect":true}` (field renamed from `source` after the PR #167 retest found MCP rewriting it as a path; inline and file-backed parity pinned by test):
   mesh 24 vertices / 24 boundary edges / 12 triangles / volume 1;
   Hullyeah agrees (24/12/24, volume 1); SHA-256
   `92878934054cde8f9d99a8a54765cd5349ff11e6d77adf870db5eba1c54e854f`,
@@ -118,8 +130,8 @@ built facet at the follow-up tree.
   tools; MCP listing pin updated 44+7 → 46+7 = 53. `go vet` clean on the
   touched packages.
 
-Not proven: arbitrary glTF (external buffers, sparse accessors, morphs,
-animations are refused or unread), welded GLB re-export, visual quality,
+Not proven: arbitrary glTF (external buffers and sparse accessors are
+refused; morphs/animations are deforming-guarded, not played), visual quality,
 and non-Linux creation (Sculta 0.4.6 ships Linux builds only; inspection
 and welding are platform-independent). Full toolbox suite on this host
 still shows pre-existing environment failures unrelated to props
