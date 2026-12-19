@@ -40,7 +40,10 @@ const (
 )
 
 type propCreateRequest struct {
-	Source         string `json:"source,omitempty"`
+	// Program is the inline forma program. It is deliberately not
+	// named "source": that key is a path/media field to the MCP path
+	// policy, which rewrote the program text as a relative path.
+	Program        string `json:"program,omitempty"`
 	SourcePath     string `json:"source_path,omitempty"`
 	OutputPath     string `json:"output_path"`
 	Name           string `json:"name,omitempty"`
@@ -64,7 +67,12 @@ type propInspectRequest struct {
 // propReport is the result's mesh measurement, mirroring props.Report.
 func propReport(r props.Report) map[string]any {
 	return map[string]any{
-		"name": r.Name, "skinned": r.Skinned, "vertices": r.Vertices,
+		"name": r.Name, "skinned": r.Skinned, "deforming": r.Deforming,
+		// vertices/topology_vertices: welded position count.
+		// render_vertices: serialized GLB vertices once split corner
+		// attributes are honoured. Never conflated.
+		"vertices": r.Vertices, "topology_vertices": r.TopologyVertices,
+		"render_vertices": r.RenderVertices, "corners": r.Corners,
 		"triangles": r.Triangles, "boundary_edges": r.BoundaryEdges,
 		"seam_corners": r.SeamCorners, "volume": r.Volume,
 	}
@@ -140,10 +148,10 @@ func doPropCreateContext(ctx context.Context, op string, data []byte) (any, []st
 	if err := decode(data, &r); err != nil {
 		return nil, nil, err
 	}
-	source := r.Source
+	source := r.Program
 	switch {
-	case strings.TrimSpace(r.Source) != "" && strings.TrimSpace(r.SourcePath) != "":
-		return nil, nil, failure("invalid_request", "give source or source_path, not both", nil)
+	case strings.TrimSpace(r.Program) != "" && strings.TrimSpace(r.SourcePath) != "":
+		return nil, nil, failure("invalid_request", "give program or source_path, not both", nil)
 	case strings.TrimSpace(r.SourcePath) != "":
 		if err := inputPath(r.SourcePath); err != nil {
 			return nil, nil, err
@@ -154,7 +162,7 @@ func doPropCreateContext(ctx context.Context, op string, data []byte) (any, []st
 		}
 		source = string(body)
 	case strings.TrimSpace(source) == "":
-		return nil, nil, failure("invalid_request", "give source (a forma program) or source_path", nil)
+		return nil, nil, failure("invalid_request", "give program (a forma program) or source_path", nil)
 	}
 	if !strings.EqualFold(filepath.Ext(r.OutputPath), ".glb") {
 		return nil, nil, failure("invalid_request", "output_path must name a .glb file", nil)
@@ -221,6 +229,7 @@ func doPropCreateContext(ctx context.Context, op string, data []byte) (any, []st
 		}
 		result["hullyeah"] = inspected
 		result["hullyeah_version"] = hullyeahVersion
+		result["hullyeah_scope"] = "original_input"
 	}
 	return result, nil, nil
 }
@@ -326,6 +335,10 @@ func doPropInspectContext(ctx context.Context, op string, data []byte) (any, []s
 				return nil, nil, failure("invalid_request", err.Error(),
 					map[string]any{"skinned": true})
 			}
+			if errors.Is(err, props.ErrDeforming) {
+				return nil, nil, failure("invalid_request", err.Error(),
+					map[string]any{"deforming": true})
+			}
 			return nil, nil, failure("invalid_request", err.Error(), nil)
 		}
 	}
@@ -348,23 +361,39 @@ func doPropInspectContext(ctx context.Context, op string, data []byte) (any, []s
 		result["input_unchanged"] = digestAfter == digestBefore
 	}
 	if r.OutputPath != "" {
-		record, err := json.MarshalIndent(welded.Mesh, "", "  ")
-		if err != nil {
-			return nil, nil, failure("command_failed", err.Error(), nil)
+		// A .glb output is a downstream-usable prop: split corner
+		// attributes are serialized as render vertices, preserved
+		// exactly. Any other output is the mesh record JSON, which
+		// carries the welded topology positions.
+		var body []byte
+		format := "mesh_record"
+		if strings.EqualFold(filepath.Ext(r.OutputPath), ".glb") {
+			var err error
+			if body, err = props.WriteGLB(welded.Mesh); err != nil {
+				return nil, nil, failure("invalid_request", err.Error(), nil)
+			}
+			format = "glb"
+		} else {
+			record, err := json.MarshalIndent(welded.Mesh, "", "  ")
+			if err != nil {
+				return nil, nil, failure("command_failed", err.Error(), nil)
+			}
+			body = append(record, '\n')
 		}
 		temp, cleanup, err := temporaryOutput(r.OutputPath)
 		if err != nil {
 			return nil, nil, err
 		}
 		defer cleanup()
-		if err := os.WriteFile(temp, append(record, '\n'), 0o644); err != nil {
-			return nil, nil, failure("command_failed", "mesh record could not be written",
+		if err := os.WriteFile(temp, body, 0o644); err != nil {
+			return nil, nil, failure("command_failed", "prop output could not be written",
 				map[string]any{"error": bounded(err.Error())})
 		}
 		if err := finalizeOutput(temp, r.OutputPath, r.Overwrite); err != nil {
 			return nil, nil, err
 		}
 		result["output"] = r.OutputPath
+		result["output_format"] = format
 	}
 	if r.Inspect {
 		inspected, err := hullyeahInspect(ctx, timeout, r.InputPath)
@@ -373,6 +402,7 @@ func doPropInspectContext(ctx context.Context, op string, data []byte) (any, []s
 		}
 		result["hullyeah"] = inspected
 		result["hullyeah_version"] = hullyeahVersion
+		result["hullyeah_scope"] = "original_input"
 	}
 	return result, nil, nil
 }

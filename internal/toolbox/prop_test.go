@@ -153,7 +153,7 @@ func TestPropCreateWithoutHullyeah(t *testing.T) {
 	dir := fakePropTools(t, true, false)
 	out := filepath.Join(dir, "cube.glb")
 	result := runPropTool(t, "prop_create",
-		`{"source":"cube = box(1,1,1)\n","output_path":`+jsonString(out)+`}`)
+		`{"program":"cube = box(1,1,1)\n","output_path":`+jsonString(out)+`}`)
 	mesh := result["mesh"].(map[string]any)
 	if mesh["vertices"] != 24 || mesh["boundary_edges"] != 24 ||
 		mesh["triangles"] != 12 || math.Abs(mesh["volume"].(float64)-1) > 1e-9 {
@@ -168,7 +168,7 @@ func TestPropCreateWithoutHullyeah(t *testing.T) {
 	// Asking for inspection without hullyeah names the created prop.
 	out2 := filepath.Join(dir, "cube2.glb")
 	_, _, err := executeContext(context.Background(), "prop_create", "run",
-		[]byte(`{"source":"cube = box(1,1,1)\n","output_path":`+jsonString(out2)+`,"inspect":true}`))
+		[]byte(`{"program":"cube = box(1,1,1)\n","output_path":`+jsonString(out2)+`,"inspect":true}`))
 	if err == nil || !strings.Contains(err.Error(), "prop was created") {
 		t.Fatalf("inspect without hullyeah error = %v", err)
 	}
@@ -265,4 +265,35 @@ func TestPropToolDeclarations(t *testing.T) {
 func jsonString(s string) string {
 	body, _ := json.Marshal(s)
 	return string(body)
+}
+
+// A welded .glb output is a downstream-usable prop, not a mesh record:
+// re-inspecting it through prop_inspect preserves every corner, reports
+// topology vs render counts distinctly, and scopes Hullyeah to the
+// original input.
+func TestPropInspectWeldedGLBDownstream(t *testing.T) {
+	dir := fakePropTools(t, true, true)
+	glb := filepath.Join(dir, "cube.glb")
+	if err := os.WriteFile(glb, propTestGLB(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	weldedGLB := filepath.Join(dir, "welded.glb")
+	welded := runPropTool(t, "prop_inspect",
+		`{"input_path":`+jsonString(glb)+`,"weld":true,"inspect":true,"output_path":`+jsonString(weldedGLB)+`}`)
+	if welded["output_format"] != "glb" || welded["hullyeah_scope"] != "original_input" {
+		t.Fatalf("welded = %v, want glb output and original-input Hullyeah scope", welded)
+	}
+	after := welded["after"].(map[string]any)
+	if after["topology_vertices"] != 8 || after["render_vertices"] != 24 || after["corners"] != 36 {
+		t.Fatalf("after counts = %v, want topology 8 / render 24 / corners 36", after)
+	}
+	back := runPropTool(t, "prop_inspect", `{"input_path":`+jsonString(weldedGLB)+`}`)
+	before := back["before"].(map[string]any)
+	if before["topology_vertices"] != 24 || before["render_vertices"] != 24 ||
+		before["triangles"] != 12 || math.Abs(before["volume"].(float64)-1) > 1e-9 {
+		t.Fatalf("downstream GLB before = %v, want render 24/12/volume 1", before)
+	}
+	if back["corners_preserved"] != true || back["input_unchanged"] != true {
+		t.Fatalf("downstream inspect = %v", back)
+	}
 }

@@ -257,7 +257,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
 		{name: "scene3d_inspect", tool: "scene3d_inspect", request: req(map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")}), artifacts: 0},
 		{name: "prop_create", tool: "prop_create", setup: func(t *testing.T) { fakePropTools(t, true, true) },
-			request: req(map[string]any{"source": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
+			request: req(map[string]any{"program": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
 		{name: "prop_inspect", tool: "prop_inspect", setup: func(t *testing.T) { fakePropTools(t, true, true) },
 			request: func(t *testing.T) any {
 				glb := out("inspect-cube.glb")
