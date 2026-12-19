@@ -86,3 +86,38 @@ func TestScene3DPrepareRefusesMissingTake(t *testing.T) {
 		t.Fatalf("refused preparation left an output at %q", out)
 	}
 }
+
+// The CLI surface inherits the same destination contract: an
+// asset-alias destination and an unrelated existing destination
+// are both refused, bytes unchanged (PR #170 retest criteria).
+func TestScene3DPrepareRefusesAliasAndExistingDestinations(t *testing.T) {
+	draft, root, out := scene3dDraft(t, true, "")
+	hero := filepath.Join(filepath.Dir(draft), "hero.gltf")
+	heroBefore, err := os.ReadFile(hero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasReq, _ := json.Marshal(map[string]any{
+		"draft_path": draft, "project_dir": root, "out_path": hero,
+	})
+	if _, _, err := doScene3DPrepareContext(t.Context(), "run", aliasReq); err == nil ||
+		!strings.Contains(err.Error(), "hero-rig") {
+		t.Fatalf("asset-alias destination must be refused naming the asset, got %v", err)
+	}
+	if b, _ := os.ReadFile(hero); string(b) != string(heroBefore) {
+		t.Fatal("asset bytes changed by a refused preparation")
+	}
+	if err := os.WriteFile(out, []byte("existing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	existingReq, _ := json.Marshal(map[string]any{
+		"draft_path": draft, "project_dir": root, "out_path": out,
+	})
+	if _, _, err := doScene3DPrepareContext(t.Context(), "run", existingReq); err == nil ||
+		!strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("existing non-draft destination must be refused, got %v", err)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "existing\n" {
+		t.Fatal("existing destination changed by a refused preparation")
+	}
+}

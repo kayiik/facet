@@ -174,3 +174,48 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+// The destination may never alias a referenced asset: writing the
+// record over the GLB it declares would replace the bytes its
+// digests were derived from, and a later inspection would fail the
+// record preparation just proved (Codex retest of PR #170).
+func TestPrepareRefusesAssetAliasDestination(t *testing.T) {
+	draftPath, root, _ := prepareProject(t, nil)
+	hero := filepath.Join(root, "fixtures", "human-motion", "hero.gltf")
+	before := mustRead(t, hero)
+	if _, _, err := PrepareProject(draftPath, root, hero); err == nil ||
+		!strings.Contains(err.Error(), "hero-rig") {
+		t.Fatalf("asset-alias destination must be refused naming the asset, got %v", err)
+	}
+	if after := mustRead(t, hero); string(after) != string(before) {
+		t.Fatal("asset bytes changed by a refused preparation")
+	}
+}
+
+// The overwrite contract: the only existing file preparation
+// replaces is the draft itself. An unrelated pre-existing
+// destination is refused and left byte-identical.
+func TestPrepareRefusesExistingNonDraftDestination(t *testing.T) {
+	draftPath, root, outPath := prepareProject(t, nil)
+	sentinel := []byte("someone else's file\n")
+	if err := os.WriteFile(outPath, sentinel, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := PrepareProject(draftPath, root, outPath); err == nil ||
+		!strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("existing non-draft destination must be refused, got %v", err)
+	}
+	if after := mustRead(t, outPath); string(after) != string(sentinel) {
+		t.Fatal("existing destination changed by a refused preparation")
+	}
+	// A finished record passed as the draft re-prepares in place:
+	// prepare once to a fresh destination, then prepare that file
+	// as its own draft with no out_path.
+	fresh := filepath.Join(root, "fixtures", "human-motion", "prepared.json")
+	if _, _, err := PrepareProject(draftPath, root, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := PrepareProject(fresh, root, ""); err != nil {
+		t.Fatalf("in-place re-preparation of an existing record must work: %v", err)
+	}
+}

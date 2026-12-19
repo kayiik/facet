@@ -376,6 +376,19 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	if !isObject {
 		return trimmed, nil
 	}
+	// A tool whose omitted output defaults to one of its inputs writes
+	// to that input when the field is absent — a destination the
+	// confinement walk cannot see. Declare the default explicitly so
+	// the implied write is confined (and refused outside the root)
+	// exactly like an explicit one. scene3d_prepare prepares its draft
+	// in place when out_path is omitted.
+	if tool == "scene3d_prepare" {
+		if _, hasOut := args["out_path"]; !hasOut {
+			if draft, ok := args["draft_path"]; ok {
+				args["out_path"] = draft
+			}
+		}
+	}
 	confined, refusal := confineArguments(root, args)
 	if refusal != nil {
 		o := failure(tool, op, refusal.code(), refusal.message(), refusal.details())
