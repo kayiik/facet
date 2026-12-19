@@ -266,6 +266,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 				}
 				return map[string]any{"input_path": glb, "weld": true, "inspect": true, "output_path": out("welded.json")}
 			}, artifacts: 1},
+		{name: "scene3d_prepare", tool: "scene3d_prepare", request: req(map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": out("prepared-scene3d.json")}), artifacts: 0},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},

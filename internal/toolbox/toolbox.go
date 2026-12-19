@@ -60,6 +60,7 @@ var names = []string{
 	"reference_analyze",
 	"scene3d_contact",
 	"scene3d_inspect",
+	"scene3d_prepare",
 	"scene_detect",
 	"script_check",
 	"sfx_generate",
@@ -306,6 +307,7 @@ var deterministicTools = map[string]bool{
 	"scene_detect":    true,
 	"scene3d_contact": true,
 	"scene3d_inspect": true,
+	"scene3d_prepare": true,
 	"frame_sample":    true,
 	"script_check":    true,
 }
@@ -896,6 +898,7 @@ var capabilities = map[string]string{
 	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"scene_detect":        "scene cut and shot boundary detection",
 	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
+	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record, proven by the inspection report (verified, playback_ready)",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
 	"source_edit":         "supplied-footage editing",
@@ -961,6 +964,9 @@ var schemas = map[string]any{
 	}},
 	"scene3d_inspect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scene_path"}, "properties": map[string]any{
 		"scene_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
+	}},
+	"scene3d_prepare": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"draft_path"}, "properties": map[string]any{
+		"draft_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"), "out_path": describedSchema(stringSchema(), "where the prepared scene record is written; defaults to draft_path (in-place preparation)"),
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
@@ -1343,6 +1349,14 @@ var resultSchemas = map[string]any{
 		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
 		"verified": booleanSchema(), "playback_ready": booleanSchema(),
 	}),
+	"scene3d_prepare": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready", "scene_path", "prepared"}, map[string]any{
+		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
+		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
+		"scene_path": stringSchema(), "prepared": booleanSchema(),
+	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
 		"scenes": objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds", "start_frame", "end_frame", "keyframe", "accent_colours", "annotations"}, map[string]any{
@@ -1682,6 +1696,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScene3DContactContext(ctx, op, data)
 	case "scene3d_inspect":
 		return doScene3DInspectContext(ctx, op, data)
+	case "scene3d_prepare":
+		return doScene3DPrepareContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":
