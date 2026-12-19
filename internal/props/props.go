@@ -46,10 +46,13 @@ type Mesh struct {
 	// names why export would silently drop material/attribute data
 	// outside the supported subset; such meshes stay inspectable
 	// but export is refused.
-	Material    *Material   `json:"material,omitempty"`
-	LossyExport string      `json:"lossy_export,omitempty"`
-	Positions   []Vec3      `json:"positions"`
-	Triangles   [][3]Corner `json:"triangles"`
+	Material *Material `json:"material,omitempty"`
+	// sawUnboundPrimitive remembers an unbound primitive during parse
+	// so a later material-bound primitive is refused in either order.
+	sawUnboundPrimitive bool
+	LossyExport         string      `json:"lossy_export,omitempty"`
+	Positions           []Vec3      `json:"positions"`
+	Triangles           [][3]Corner `json:"triangles"`
 }
 
 // Material is the supported material subset: a single

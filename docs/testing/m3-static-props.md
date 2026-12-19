@@ -54,7 +54,7 @@ visual quality.
 
 The geometry above passed while Facet exposed no prop operation (44 tools,
 none for props). Two toolbox tools now expose it through the public entry
-point (`facet tools run …` and MCP; 46 registry tools, 53 listed over MCP with planning tools):
+point (`facet tools run …` and MCP; 47 registry tools, 54 listed over MCP with planning tools):
 
 - `prop_create` — runs the pinned Sculta program (`forma` 0.4.6,
   `facet install sculta`, Linux only) as
@@ -102,7 +102,7 @@ mesh as a GLB downstream consumers load directly, corners preserved.
 Installed with `facet install sculta hullyeah` into a disposable runtime;
 built facet at the follow-up tree.
 
-- `facet tools list`: 46 registry tools (53 over MCP); `prop_create` configured (forma),
+- `facet tools list`: 47 registry tools (54 over MCP); `prop_create` configured (forma),
   `prop_inspect` configured (hullyeah). Doctor: Sculta OK (forma 0.4.6),
   Hullyeah OK (0.4.0), both prop tools configured.
 - `prop_create {"program":"cube = box(1,1,1)\n","output_path":"box.glb","inspect":true}` (field renamed from `source` after the PR #167 retest found MCP rewriting it as a path; inline and file-backed parity pinned by test):
@@ -127,7 +127,7 @@ built facet at the follow-up tree.
   prop toolbox tests (fake forma/hullyeah) cover creation without
   Hullyeah, default preservation, selected weld, skinned refusal and the
   listing declarations; result-schema conformance cases added for both
-  tools; MCP listing pin updated 44+7 → 46+7 = 53. `go vet` clean on the
+  tools; MCP listing pin updated 44+7 → 47+7 = 54. `go vet` clean on the
   touched packages.
 
 Not proven: arbitrary glTF (external buffers and sparse accessors are

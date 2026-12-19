@@ -489,6 +489,7 @@ func nodeMatrix(matrix, translation, rotation, scale []float64) mat4 {
 // export (still inspectable) instead of silently dropping it.
 func (d *glbDocument) bindMaterial(mesh *Mesh, idx *int) error {
 	if idx == nil {
+		mesh.sawUnboundPrimitive = true
 		if mesh.Material != nil && mesh.LossyExport == "" {
 			mesh.LossyExport = "primitives mix material-bound and unbound geometry"
 		}
@@ -550,6 +551,9 @@ func (d *glbDocument) bindMaterial(mesh *Mesh, idx *int) error {
 			mesh.LossyExport = lossy
 		}
 		return nil
+	}
+	if mesh.sawUnboundPrimitive && mesh.LossyExport == "" {
+		mesh.LossyExport = "primitives mix material-bound and unbound geometry"
 	}
 	if mesh.Material == nil {
 		mesh.Material = mat

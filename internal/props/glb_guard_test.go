@@ -298,3 +298,46 @@ func TestParseGLBMaterialPreservedOrRefused(t *testing.T) {
 		t.Fatal("lossy export must be refused, not silently stripped")
 	}
 }
+
+// Mixed bound/unbound primitives refuse export in either order.
+func TestParseGLBMixedMaterialOrderRefused(t *testing.T) {
+	for _, boundFirst := range []bool{true, false} {
+		data := mutateGLB(t, buildGLB(t, KnownBox(), false, nil), func(doc map[string]any) {
+			doc["materials"] = []any{map[string]any{
+				"pbrMetallicRoughness": map[string]any{"baseColorFactor": []float64{1, 0, 0, 1}},
+			}}
+			prims := doc["meshes"].([]any)[0].(map[string]any)["primitives"].([]any)
+			clone := map[string]any{}
+			for k, v := range prims[0].(map[string]any) {
+				clone[k] = v
+			}
+			bound := map[string]any{}
+			for k, v := range clone {
+				bound[k] = v
+			}
+			bound["material"] = 0
+			if boundFirst {
+				doc["meshes"].([]any)[0].(map[string]any)["primitives"] = []any{bound, clone}
+			} else {
+				doc["meshes"].([]any)[0].(map[string]any)["primitives"] = []any{clone, bound}
+			}
+		})
+		mesh, err := ParseGLB(data, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mesh.LossyExport == "" {
+			t.Fatalf("boundFirst=%v: mixed primitives must refuse export", boundFirst)
+		}
+		if _, err := WriteGLB(mesh); err == nil {
+			t.Fatalf("boundFirst=%v: no-weld export must refuse", boundFirst)
+		}
+		res, err := Weld(mesh, WeldOptions{ExplicitlySelected: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := WriteGLB(res.Mesh); err == nil {
+			t.Fatalf("boundFirst=%v: welded export must refuse", boundFirst)
+		}
+	}
+}
