@@ -153,11 +153,31 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 						"clip %q selected take %q not in asset %q: %v", c.ID, c.Take, c.AssetID, err)
 				}
 				cr.MotionDurationSeconds = d
-				if c.SourceStartFrame != nil && c.SourceEndFrame != nil && scene.Delivery.FPS > 0 {
-					if end := float64(*c.SourceEndFrame) / scene.Delivery.FPS; end > d+1e-9 {
-						return nil, fail(fmt.Sprintf("clips[%d].source_end_frame", i),
-							"clip %q source interval [%d, %d) at %v fps ends at %.4fs, beyond selected take %q duration %.4fs",
-							c.ID, *c.SourceStartFrame, *c.SourceEndFrame, scene.Delivery.FPS, end, c.Take, d)
+				if scene.Delivery.FPS > 0 {
+					if c.SourceStartFrame != nil && c.SourceEndFrame != nil {
+						// With an explicit source interval, the
+						// interval is what the take must cover;
+						// the canvas span is a separate timeline
+						// placement (retiming lives in TimeMaps).
+						if end := float64(*c.SourceEndFrame) / scene.Delivery.FPS; end > d+1e-9 {
+							return nil, fail(fmt.Sprintf("clips[%d].source_end_frame", i),
+								"clip %q source interval [%d, %d) at %v fps ends at %.4fs, beyond selected take %q duration %.4fs",
+								c.ID, *c.SourceStartFrame, *c.SourceEndFrame, scene.Delivery.FPS, end, c.Take, d)
+						}
+					} else {
+						// Without a source interval the clip
+						// plays the take from its start for the
+						// clip's canvas span, so the canvas
+						// duration at the delivery fps must fit
+						// inside the take. There is no implicit
+						// looping or holding: a span longer
+						// than the take is a refusal, not a
+						// silent stretch.
+						if span := float64(c.EndFrame-c.StartFrame) / scene.Delivery.FPS; span > d+1e-9 {
+							return nil, fail(fmt.Sprintf("clips[%d].end_frame", i),
+								"clip %q spans %.4fs at %v fps with no source interval, beyond selected take %q duration %.4fs (no implicit loop or hold)",
+								c.ID, span, scene.Delivery.FPS, c.Take, d)
+						}
 					}
 				}
 				cr.PlaybackReady = true

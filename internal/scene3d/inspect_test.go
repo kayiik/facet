@@ -68,6 +68,16 @@ func TestInspectProjectValidControlPasses(t *testing.T) {
 			}
 		}
 	}
+	// partner-idle: span aligned with its take — 15 frames at 30 fps
+	// is exactly the 0.5s plant take, so it is playback-ready with no
+	// source interval and no implicit loop or hold.
+	for _, c := range report.Clips {
+		if c.ID == "partner-idle" {
+			if c.Take != "plant" || !c.PlaybackReady || c.EndFrame-c.StartFrame != 15 || c.MotionDurationSeconds < 0.49 || c.MotionDurationSeconds > 0.51 {
+				t.Fatalf("partner-idle = %+v, want plant take, 15-frame span, ready", c)
+			}
+		}
+	}
 	// The embedded clip was parsed, not just digest-checked.
 	found := false
 	for _, c := range report.Clips {
@@ -270,5 +280,36 @@ func TestInspectProjectUnselectedTakeIsVerifiedButNotPlaybackReady(t *testing.T)
 				t.Fatalf("kick-clip = %+v, want not ready and no guessed duration", c)
 			}
 		}
+	}
+}
+
+// Duration mapping, pinned (review observation on fe90630): without a
+// source interval a clip plays its take from the start for the clip's
+// canvas span, so a span longer than the take — with no implicit loop
+// or hold — is refused. partner-idle was exactly this case (69 frames
+// at 30 fps against a 0.5s plant take); its fixture span is now 15
+// frames, matching the take, and the valid control above covers it.
+func TestInspectProjectRefusesCanvasSpanBeyondTakeWithoutSourceInterval(t *testing.T) {
+	root := copyFixtureProject(t)
+	scenePath := filepath.Join(root, "fixtures", "human-motion", "scene3d.json")
+	b, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// kick-clip canvas span 39..100 = 61 frames = 2.03s > kick 1.0s.
+	edited := strings.Replace(string(b), `"take": "kick",
+      "start_frame": 39,
+      "end_frame": 69`, `"take": "kick",
+      "start_frame": 39,
+      "end_frame": 100`, 1)
+	if edited == string(b) {
+		t.Fatal("fixture kick-clip span not found to extend")
+	}
+	if err := os.WriteFile(scenePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectProject(scenePath, root)
+	if err == nil || !strings.HasPrefix(err.Error(), "clips[2].end_frame:") || !strings.Contains(err.Error(), "no implicit loop or hold") {
+		t.Fatalf("want canvas-span refusal at clips[2].end_frame, got %v", err)
 	}
 }
