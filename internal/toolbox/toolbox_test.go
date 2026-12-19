@@ -667,7 +667,7 @@ func TestAllToolEstimates(t *testing.T) {
 		"scene_detect":        map[string]any{"input_path": dummyFile},
 		"scene3d_contact":     map[string]any{"input_path": dummyFile, "take": "kick", "fps": 30.0, "support_joint": "foot_L", "support_start_frame": 0, "support_end_frame": 10, "foot_joint": "foot_R", "ball_joint": "toe_R", "foot_radius": 0.0, "ball_radius": 0.11, "impact_frame": 10, "tolerance": 0.005},
 		"scene3d_inspect":     map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")},
-		"scene3d_prepare":     map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": outPath},
+		"scene3d_prepare":    map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": outPath},
 		"silence_cutter":      map[string]any{"input_path": dummyFile},
 		"sora_video":          map[string]any{"prompt": "close up shot of a cup of coffee", "duration": 5.0, "aspect_ratio": "16:9"},
 		"source_edit":         map[string]any{"segments": []map[string]any{{"input": dummyFile, "start": 0, "end": 1}}, "target": map[string]any{"width": 1920, "height": 1080, "fps": 30, "fit": "contain", "video_codec": "h264", "pixel_format": "yuv420p", "audio_codec": "aac", "audio_sample_rate": 48000, "audio_channels": 2}, "output": outPath},
