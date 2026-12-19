@@ -45,6 +45,7 @@
     "recipe_search",
     "reference_analyze",
     "scene3d_contact",
+    "scene3d_inspect",
     "scene_detect",
     "script_check",
     "sfx_generate",

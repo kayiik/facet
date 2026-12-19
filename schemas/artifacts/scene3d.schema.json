@@ -150,6 +150,11 @@
                     "start_frame": {
                         "minimum": 0,
                         "type": "integer"
+                    },
+                    "take": {
+                        "description": "Explicitly selected animation (take) inside asset_id that this clip plays; playback validation checks exactly this take and never guesses one from the clip id.",
+                        "minLength": 1,
+                        "type": "string"
                     }
                 },
                 "required": [

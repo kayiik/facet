@@ -255,6 +255,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			map[string]any{"id": "hook", "text": "Why is the sky blue? Sunlight scatters off the air.", "start_seconds": 0, "end_seconds": 4},
 			map[string]any{"id": "body", "text": "Blue light scatters most, so it reaches your eye from every direction.", "start_seconds": 4, "end_seconds": 10},
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
+		{name: "scene3d_inspect", tool: "scene3d_inspect", request: req(map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")}), artifacts: 0},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},
