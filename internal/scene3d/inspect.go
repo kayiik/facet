@@ -62,6 +62,20 @@ type Report struct {
 	PlaybackReady bool          `json:"playback_ready"`
 }
 
+// fitsWithinTake reports whether seconds fits inside a take of the
+// given duration, compared at the timestamp precision of the take
+// itself: glTF key times are float32, so a take ending at the float32
+// nearest 0.7s stores 0.699999988079071, while the float64 quotient
+// 21/30 is slightly larger than 0.7. A fixed small epsilon rejects
+// that exact fit ("0.7000s exceeds 0.7000s"); comparing both operands
+// as float32 — the precision the take's timestamps actually carry —
+// accepts the exact fit and still rejects one frame over. Both
+// duration checks (source interval and canvas span) share this
+// comparison, and a real overrun remains a failure.
+func fitsWithinTake(seconds, takeDuration float64) bool {
+	return float32(seconds) <= float32(takeDuration)
+}
+
 // InspectProject loads the scene3d record at scenePath, reads every
 // declared asset's actual bytes from projectDir (asset paths are
 // project-relative, as Validate's path check enforces), and validates
@@ -159,7 +173,7 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 						// interval is what the take must cover;
 						// the canvas span is a separate timeline
 						// placement (retiming lives in TimeMaps).
-						if end := float64(*c.SourceEndFrame) / scene.Delivery.FPS; end > d+1e-9 {
+						if end := float64(*c.SourceEndFrame) / scene.Delivery.FPS; !fitsWithinTake(end, d) {
 							return nil, fail(fmt.Sprintf("clips[%d].source_end_frame", i),
 								"clip %q source interval [%d, %d) at %v fps ends at %.4fs, beyond selected take %q duration %.4fs",
 								c.ID, *c.SourceStartFrame, *c.SourceEndFrame, scene.Delivery.FPS, end, c.Take, d)
@@ -173,7 +187,7 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 						// looping or holding: a span longer
 						// than the take is a refusal, not a
 						// silent stretch.
-						if span := float64(c.EndFrame-c.StartFrame) / scene.Delivery.FPS; span > d+1e-9 {
+						if span := float64(c.EndFrame-c.StartFrame) / scene.Delivery.FPS; !fitsWithinTake(span, d) {
 							return nil, fail(fmt.Sprintf("clips[%d].end_frame", i),
 								"clip %q spans %.4fs at %v fps with no source interval, beyond selected take %q duration %.4fs (no implicit loop or hold)",
 								c.ID, span, scene.Delivery.FPS, c.Take, d)

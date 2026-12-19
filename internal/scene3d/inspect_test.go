@@ -2,10 +2,14 @@ package scene3d
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -311,5 +315,164 @@ func TestInspectProjectRefusesCanvasSpanBeyondTakeWithoutSourceInterval(t *testi
 	_, err = InspectProject(scenePath, root)
 	if err == nil || !strings.HasPrefix(err.Error(), "clips[2].end_frame:") || !strings.Contains(err.Error(), "no implicit loop or hold") {
 		t.Fatalf("want canvas-span refusal at clips[2].end_frame, got %v", err)
+	}
+}
+
+// retimePartnerPlantTake07 rewrites the partner fixture's plant take
+// so its last key time is the float32 nearest 0.7s — the boundary
+// case from the timing retest on c6e531f: the stored endpoint is
+// 0.699999988079071 while 21 frames at 30 fps is the float64 quotient
+// 21/30, slightly above 0.7. The scene digest is refreshed, so only
+// the duration comparison can accept or refuse the result.
+func retimePartnerPlantTake07(t *testing.T, root string) string {
+	t.Helper()
+	dir := filepath.Join(root, "fixtures", "human-motion")
+	partner := filepath.Join(dir, "partner.gltf")
+	raw, err := os.ReadFile(partner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	buffers := doc["buffers"].([]any)
+	uri := buffers[0].(map[string]any)["uri"].(string)
+	comma := strings.Index(uri, ",")
+	bin, err := base64.StdEncoding.DecodeString(uri[comma+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	accessors := doc["accessors"].([]any)
+	views := doc["bufferViews"].([]any)
+	edited := map[int]bool{}
+	for _, a := range doc["animations"].([]any) {
+		anim := a.(map[string]any)
+		if anim["name"] != "plant" {
+			continue
+		}
+		for _, s := range anim["samplers"].([]any) {
+			idx := int(s.(map[string]any)["input"].(float64))
+			if edited[idx] {
+				continue
+			}
+			edited[idx] = true
+			acc := accessors[idx].(map[string]any)
+			bv := views[int(acc["bufferView"].(float64))].(map[string]any)
+			num := func(m map[string]any, k string) int {
+				if v, ok := m[k].(float64); ok {
+					return int(v)
+				}
+				return 0
+			}
+			base := num(bv, "byteOffset") + num(acc, "byteOffset")
+			count := int(acc["count"].(float64))
+			// Last key time -> float32(0.7); accessor max follows.
+			binary.LittleEndian.PutUint32(bin[base+(count-1)*4:], math.Float32bits(0.7))
+			acc["max"] = []any{float64(float32(0.7))}
+		}
+	}
+	if len(edited) == 0 {
+		t.Fatal("plant take input accessors not found")
+	}
+	buffers[0].(map[string]any)["uri"] = uri[:comma+1] + base64.StdEncoding.EncodeToString(bin)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partner, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(out)
+	scenePath := filepath.Join(dir, "scene3d.json")
+	sb, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed := strings.Replace(string(sb),
+		"0c960100dce81c0aa0947acf1347b16d8a0a39713567eb226619b0d9c3e259e4",
+		hex.EncodeToString(sum[:]), 1)
+	if refreshed == string(sb) {
+		t.Fatal("partner digest not found to refresh")
+	}
+	if err := os.WriteFile(scenePath, []byte(refreshed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return scenePath
+}
+
+func setPartnerIdle(t *testing.T, scenePath, old, new string) {
+	t.Helper()
+	b, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), old, new, 1)
+	if edited == string(b) {
+		t.Fatalf("partner-idle span %q not found", old)
+	}
+	if err := os.WriteFile(scenePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Boundary controls for the shared precision-aware comparison: a
+// float32 0.7s take at 30 fps accepts exactly 21 frames and rejects
+// 22, on both duration-check paths.
+func TestInspectProjectFloat32TakeBoundaryCanvasSpan(t *testing.T) {
+	const span = `"start_frame": 0,
+      "end_frame": 15`
+	for _, tc := range []struct {
+		end     string
+		wantErr bool
+	}{
+		{`"start_frame": 0,
+      "end_frame": 21`, false},
+		{`"start_frame": 0,
+      "end_frame": 22`, true},
+	} {
+		root := copyFixtureProject(t)
+		scenePath := retimePartnerPlantTake07(t, root)
+		setPartnerIdle(t, scenePath, span, tc.end)
+		report, err := InspectProject(scenePath, root)
+		if tc.wantErr {
+			if err == nil || !strings.HasPrefix(err.Error(), "clips[3].end_frame:") {
+				t.Fatalf("end %s: want canvas-span refusal at clips[3].end_frame, got %v", tc.end, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("end %s: exact float32 fit must be accepted, got %v", tc.end, err)
+		}
+		if !report.PlaybackReady {
+			t.Fatalf("end %s: report not playback ready: %+v", tc.end, report.Clips)
+		}
+	}
+}
+
+func TestInspectProjectFloat32TakeBoundarySourceInterval(t *testing.T) {
+	for _, tc := range []struct {
+		srcEnd  int
+		wantErr bool
+	}{
+		{21, false},
+		{22, true},
+	} {
+		root := copyFixtureProject(t)
+		scenePath := retimePartnerPlantTake07(t, root)
+		setPartnerIdle(t, scenePath, `"asset_id": "partner-rig",
+      "take": "plant",`,
+			`"asset_id": "partner-rig",
+      "take": "plant", "source_start_frame": 0, "source_end_frame": `+strconv.Itoa(tc.srcEnd)+`,`)
+		_, err := InspectProject(scenePath, root)
+		if tc.wantErr {
+			if err == nil || !strings.HasPrefix(err.Error(), "clips[3].source_end_frame:") {
+				t.Fatalf("source end %d: want refusal at clips[3].source_end_frame, got %v", tc.srcEnd, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("source end %d: exact float32 fit must be accepted, got %v", tc.srcEnd, err)
+		}
 	}
 }
