@@ -254,6 +254,16 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			map[string]any{"id": "hook", "text": "Why is the sky blue? Sunlight scatters off the air.", "start_seconds": 0, "end_seconds": 4},
 			map[string]any{"id": "body", "text": "Blue light scatters most, so it reaches your eye from every direction.", "start_seconds": 4, "end_seconds": 10},
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
+		{name: "prop_create", tool: "prop_create", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: req(map[string]any{"program": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
+		{name: "prop_inspect", tool: "prop_inspect", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: func(t *testing.T) any {
+				glb := out("inspect-cube.glb")
+				if err := os.WriteFile(glb, propTestGLB(t), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return map[string]any{"input_path": glb, "weld": true, "inspect": true, "output_path": out("welded.json")}
+			}, artifacts: 1},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},
