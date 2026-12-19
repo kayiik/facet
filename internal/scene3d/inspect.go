@@ -22,27 +22,44 @@ type AssetReport struct {
 // the clip asset's actual bytes when the clip names an asset; a clip
 // asset that does not parse as a motion bake is a refusal, not a silent
 // pass, because playback would consume exactly those bytes.
+//
+// Byte verification and playback readiness are separate claims.
+// PlaybackReady is true only when the clip's explicitly selected Take
+// exists in the asset and the declared source interval fits inside
+// that take. MotionDurationSeconds is the selected take's duration —
+// never the longest take in the asset, and a take is never guessed
+// from the clip ID. A clip with no selected take is byte-verifiable
+// but not playback-ready.
 type ClipReport struct {
 	ID                    string   `json:"id"`
 	ActorID               string   `json:"actor_id"`
 	AssetID               string   `json:"asset_id,omitempty"`
+	Take                  string   `json:"take,omitempty"`
 	StartFrame            int      `json:"start_frame"`
 	EndFrame              int      `json:"end_frame"`
 	MotionClips           []string `json:"motion_clips,omitempty"`
 	MotionJoints          []string `json:"motion_joints,omitempty"`
 	MotionDurationSeconds float64  `json:"motion_duration_seconds,omitempty"`
+	PlaybackReady         bool     `json:"playback_ready"`
 }
 
 // Report is the byte-aware inspection of one scene3d record in a project.
+//
+// Verified is byte verification only: every declared asset's digest
+// matched its actual project bytes. PlaybackReady is the separate
+// playback claim: every clip that plays motion selected a take that
+// exists, with a source interval that fits that take. A report can be
+// Verified without being PlaybackReady; the two are never conflated.
 type Report struct {
-	SceneID  string        `json:"scene_id"`
-	Version  string        `json:"version"`
-	Units    string        `json:"units"`
-	Axes     string        `json:"axes"`
-	Assets   []AssetReport `json:"assets"`
-	Clips    []ClipReport  `json:"clips"`
-	Delivery Delivery      `json:"delivery"`
-	Verified bool          `json:"verified"`
+	SceneID       string        `json:"scene_id"`
+	Version       string        `json:"version"`
+	Units         string        `json:"units"`
+	Axes          string        `json:"axes"`
+	Assets        []AssetReport `json:"assets"`
+	Clips         []ClipReport  `json:"clips"`
+	Delivery      Delivery      `json:"delivery"`
+	Verified      bool          `json:"verified"`
+	PlaybackReady bool          `json:"playback_ready"`
 }
 
 // InspectProject loads the scene3d record at scenePath, reads every
@@ -53,6 +70,10 @@ type Report struct {
 // formatted but wrong digest passes. Each clip that names an asset has
 // that asset parsed with ParseMotion, so an embedded clip that is not a
 // self-contained motion bake is refused here, before any encoding.
+// Playback is validated separately from bytes: a clip whose asset
+// contains no animations, whose explicitly selected take is missing
+// from the asset, or whose source interval overruns that take is
+// refused here, before any rendering.
 //
 // A tampered asset is refused at the same field path the package tests
 // pin: assets[<i>].sha256.
@@ -75,7 +96,7 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 	assetBytes := make(map[string][]byte, len(scene.Assets))
 	report := &Report{
 		SceneID: scene.ID, Version: scene.Version, Units: scene.Units, Axes: scene.Axes,
-		Delivery: scene.Delivery, Verified: true,
+		Delivery: scene.Delivery, Verified: true, PlaybackReady: true,
 	}
 	for i, a := range scene.Assets {
 		full := filepath.Join(root, filepath.FromSlash(a.Path))
@@ -96,8 +117,8 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 	if err := scene.Validate(assetBytes); err != nil {
 		return nil, err
 	}
-	for _, c := range scene.Clips {
-		cr := ClipReport{ID: c.ID, ActorID: c.ActorID, AssetID: c.AssetID, StartFrame: c.StartFrame, EndFrame: c.EndFrame}
+	for i, c := range scene.Clips {
+		cr := ClipReport{ID: c.ID, ActorID: c.ActorID, AssetID: c.AssetID, Take: c.Take, StartFrame: c.StartFrame, EndFrame: c.EndFrame}
 		if c.AssetID != "" {
 			motion, err := ParseMotion(assetBytes[c.AssetID])
 			if err != nil {
@@ -111,11 +132,39 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 			if cr.MotionJoints == nil {
 				cr.MotionJoints = []string{}
 			}
-			for _, name := range cr.MotionClips {
-				if d, err := motion.Duration(name); err == nil && d > cr.MotionDurationSeconds {
-					cr.MotionDurationSeconds = d
-				}
+			// A scene clip referencing an asset is a motion claim:
+			// playback consumes an animation from exactly those
+			// bytes. An asset with no animations at all cannot play
+			// it, however well its digest verifies — byte
+			// verification is not playback readiness. (Assets no
+			// clip references are static and remain valid with no
+			// animations.)
+			if len(cr.MotionClips) == 0 {
+				return nil, fail(fmt.Sprintf("clips[%d].asset_id", i),
+					"clip %q requires motion but asset %q contains no animations", c.ID, c.AssetID)
 			}
+			if c.Take != "" {
+				// Validate the explicitly selected take — never a
+				// take guessed from the clip ID — and the declared
+				// source interval against that take's duration.
+				d, err := motion.Duration(c.Take)
+				if err != nil {
+					return nil, fail(fmt.Sprintf("clips[%d].take", i),
+						"clip %q selected take %q not in asset %q: %v", c.ID, c.Take, c.AssetID, err)
+				}
+				cr.MotionDurationSeconds = d
+				if c.SourceStartFrame != nil && c.SourceEndFrame != nil && scene.Delivery.FPS > 0 {
+					if end := float64(*c.SourceEndFrame) / scene.Delivery.FPS; end > d+1e-9 {
+						return nil, fail(fmt.Sprintf("clips[%d].source_end_frame", i),
+							"clip %q source interval [%d, %d) at %v fps ends at %.4fs, beyond selected take %q duration %.4fs",
+							c.ID, *c.SourceStartFrame, *c.SourceEndFrame, scene.Delivery.FPS, end, c.Take, d)
+					}
+				}
+				cr.PlaybackReady = true
+			}
+		}
+		if !cr.PlaybackReady {
+			report.PlaybackReady = false
 		}
 		report.Clips = append(report.Clips, cr)
 	}

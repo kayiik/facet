@@ -874,7 +874,7 @@ var capabilities = map[string]string{
 	"pixabay_video":       "stock video search and download",
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
-	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes, embedded motion clips parsed",
+	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
 	"source_edit":         "supplied-footage editing",
@@ -1264,12 +1264,12 @@ var resultSchemas = map[string]any{
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
 	}),
-	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified"}, map[string]any{
+	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
 		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
 		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
-		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
 		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
-		"verified": booleanSchema(),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
 	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),

@@ -14,7 +14,11 @@ import (
 // asset ID, and each clip's asset is parsed with ParseMotion. A
 // correctly formatted but wrong digest — which scene3d.Parse accepts,
 // because it validates with no bytes — is refused here at
-// assets[<i>].sha256, before any encoding.
+// assets[<i>].sha256, before any encoding. Byte verification
+// (verified) is reported separately from playback readiness
+// (playback_ready): a clip whose asset has no animations, whose
+// explicitly selected take is missing, or whose source interval
+// overruns that take is refused here, before any rendering.
 
 type scene3dInspectRequest struct {
 	ScenePath  string `json:"scene_path"`
@@ -55,10 +59,11 @@ func doScene3DInspectContext(ctx context.Context, op string, data []byte) (any, 
 			c.MotionJoints = []string{}
 		}
 		clips = append(clips, map[string]any{
-			"id": c.ID, "actor_id": c.ActorID, "asset_id": c.AssetID,
+			"id": c.ID, "actor_id": c.ActorID, "asset_id": c.AssetID, "take": c.Take,
 			"start_frame": c.StartFrame, "end_frame": c.EndFrame,
 			"motion_clips": c.MotionClips, "motion_joints": c.MotionJoints,
 			"motion_duration_seconds": c.MotionDurationSeconds,
+			"playback_ready":          c.PlaybackReady,
 		})
 	}
 	return map[string]any{
@@ -69,6 +74,8 @@ func doScene3DInspectContext(ctx context.Context, op string, data []byte) (any, 
 			"fps": report.Delivery.FPS, "width": report.Delivery.Width, "height": report.Delivery.Height,
 			"start_frame": report.Delivery.StartFrame, "end_frame": report.Delivery.EndFrame,
 		},
-		"verified": report.Verified,
+		// verified is byte verification only; playback_ready is the
+		// separate playback claim (selected takes exist and fit).
+		"verified": report.Verified, "playback_ready": report.PlaybackReady,
 	}, nil, nil
 }

@@ -34,9 +34,13 @@ type Actor struct {
 }
 
 type Clip struct {
-	ID               string `json:"id"`
-	ActorID          string `json:"actor_id"`
-	AssetID          string `json:"asset_id,omitempty"`
+	ID      string `json:"id"`
+	ActorID string `json:"actor_id"`
+	AssetID string `json:"asset_id,omitempty"`
+	// Take is the explicitly selected animation (take) inside AssetID
+	// that this clip plays. Playback validation checks exactly this
+	// take; a take is never guessed from the clip ID.
+	Take             string `json:"take,omitempty"`
 	StartFrame       int    `json:"start_frame"`
 	EndFrame         int    `json:"end_frame"`
 	SourceStartFrame *int   `json:"source_start_frame,omitempty"`

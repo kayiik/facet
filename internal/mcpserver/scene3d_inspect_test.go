@@ -1,6 +1,9 @@
 package mcpserver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +61,84 @@ func TestScene3DInspectOverMCPValidAndTampered(t *testing.T) {
 				if env.Error == nil || !strings.Contains(env.Error.Message, "assets[0].sha256:") {
 					t.Fatalf("want refusal at assets[0].sha256, got %+v", env.Error)
 				}
+			}
+		})
+	}
+}
+
+// Playback controls over MCP: with every digest valid, a scene whose
+// hero asset lost its animations, and a scene selecting a take that
+// does not exist, are both refused — byte verification is not
+// playback readiness on either route.
+func TestScene3DInspectOverMCPRefusesUnplayableScenes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		edit    func(t *testing.T, root string)
+		wantErr string
+	}{
+		{"animations removed, digest refreshed", func(t *testing.T, root string) {
+			dir := filepath.Join(root, "fixtures", "human-motion")
+			hero := filepath.Join(dir, "hero.gltf")
+			b, err := os.ReadFile(hero)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(b, &doc); err != nil {
+				t.Fatal(err)
+			}
+			delete(doc, "animations")
+			stripped, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(hero, stripped, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(stripped)
+			scene := filepath.Join(dir, "scene3d.json")
+			sb, err := os.ReadFile(scene)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refreshed := strings.Replace(string(sb),
+				"40746ca6c8ebc6560137ca7a31e486df5f2faba0dd7ad31e113e91706ea3d0a8",
+				hex.EncodeToString(sum[:]), 1)
+			if refreshed == string(sb) {
+				t.Fatal("fixture digest not found to refresh")
+			}
+			if err := os.WriteFile(scene, []byte(refreshed), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "no animations"},
+		{"selected take missing", func(t *testing.T, root string) {
+			scene := filepath.Join(root, "fixtures", "human-motion", "scene3d.json")
+			sb, err := os.ReadFile(scene)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := strings.Replace(string(sb), `"take": "kick"`, `"take": "somersault"`, 1)
+			if edited == string(sb) {
+				t.Fatal("fixture take not found to edit")
+			}
+			if err := os.WriteFile(scene, []byte(edited), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "clips[2].take:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := scene3dFixtureProject(t, false)
+			tc.edit(t, root)
+			cs := connect(t, Options{Root: root}, nil)
+			_, env := call(t, cs, "scene3d_inspect", map[string]any{
+				"scene_path":  filepath.Join(root, "fixtures", "human-motion", "scene3d.json"),
+				"project_dir": root,
+			})
+			if env.OK {
+				t.Fatalf("unplayable scene passed over MCP: %+v", env)
+			}
+			if env.Error == nil || !strings.Contains(env.Error.Message, tc.wantErr) {
+				t.Fatalf("want refusal containing %q, got %+v", tc.wantErr, env.Error)
 			}
 		})
 	}

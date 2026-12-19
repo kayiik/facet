@@ -1,6 +1,9 @@
 package scene3d
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,9 +46,26 @@ func TestInspectProjectValidControlPasses(t *testing.T) {
 	if !report.Verified || len(report.Assets) != 3 {
 		t.Fatalf("report = %+v", report)
 	}
+	// Byte verification and playback readiness are separate claims;
+	// the fixture selects an existing take for every clip, so both hold.
+	if !report.PlaybackReady {
+		t.Fatalf("report not playback ready: %+v", report.Clips)
+	}
 	for _, a := range report.Assets {
 		if !a.Verified || a.SizeBytes == 0 {
 			t.Fatalf("asset not verified: %+v", a)
+		}
+	}
+	// The selected take's duration is reported, not the longest take
+	// in the asset: run is 0.8s while kick (also in hero.gltf) is 1.0s.
+	for _, c := range report.Clips {
+		if c.ID == "run-clip" {
+			if c.Take != "run" || c.MotionDurationSeconds < 0.79 || c.MotionDurationSeconds > 0.81 {
+				t.Fatalf("run-clip = %+v, want take run at 0.8s", c)
+			}
+			if !c.PlaybackReady {
+				t.Fatalf("run-clip not playback ready: %+v", c)
+			}
 		}
 	}
 	// The embedded clip was parsed, not just digest-checked.
@@ -117,5 +137,138 @@ func TestInspectProjectRefusesMissingAssetBytes(t *testing.T) {
 	_, err := InspectProject(filepath.Join(root, "fixtures", "human-motion", "scene3d.json"), root)
 	if err == nil || !strings.HasPrefix(err.Error(), "assets[0].path:") {
 		t.Fatalf("want missing-bytes refusal at assets[0].path, got %v", err)
+	}
+}
+
+// Playback validation is separate from byte verification: an asset
+// whose animations were removed still verifies byte-for-byte once the
+// scene digest is refreshed, but a clip that plays motion from it
+// cannot be played. InspectProject must refuse it — the control the
+// independent review ran on the earlier head, where both routes
+// reported verified:true for a hero with zero takes.
+func TestInspectProjectRefusesAssetWithNoAnimations(t *testing.T) {
+	root := copyFixtureProject(t)
+	dir := filepath.Join(root, "fixtures", "human-motion")
+	hero := filepath.Join(dir, "hero.gltf")
+	b, err := os.ReadFile(hero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "animations")
+	stripped, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hero, stripped, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Refresh the scene digest so byte verification passes on the
+	// stripped bytes: only playback validation can refuse this.
+	sum := sha256.Sum256(stripped)
+	scenePath := filepath.Join(dir, "scene3d.json")
+	sb, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed := strings.Replace(string(sb),
+		"40746ca6c8ebc6560137ca7a31e486df5f2faba0dd7ad31e113e91706ea3d0a8",
+		hex.EncodeToString(sum[:]), 1)
+	if refreshed == string(sb) {
+		t.Fatal("fixture digest not found to refresh")
+	}
+	if err := os.WriteFile(scenePath, []byte(refreshed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectProject(scenePath, root)
+	if err == nil || !strings.HasPrefix(err.Error(), "clips[0].asset_id:") || !strings.Contains(err.Error(), "no animations") {
+		t.Fatalf("want no-animations refusal at clips[0].asset_id, got %v", err)
+	}
+}
+
+// A selected take that is not in the asset is refused at clips[i].take.
+// The take is the scene record's explicit selection; nothing is
+// guessed from the clip ID (kick-clip selecting a missing take must
+// fail even though a "kick" animation exists).
+func TestInspectProjectRefusesMissingSelectedTake(t *testing.T) {
+	root := copyFixtureProject(t)
+	scenePath := filepath.Join(root, "fixtures", "human-motion", "scene3d.json")
+	b, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), `"take": "kick"`, `"take": "somersault"`, 1)
+	if edited == string(b) {
+		t.Fatal("fixture take not found to edit")
+	}
+	if err := os.WriteFile(scenePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectProject(scenePath, root)
+	if err == nil || !strings.HasPrefix(err.Error(), "clips[2].take:") || !strings.Contains(err.Error(), `"somersault"`) {
+		t.Fatalf("want missing-take refusal at clips[2].take, got %v", err)
+	}
+}
+
+// The declared source interval is validated against the selected take:
+// run is 0.8s, so source frames [0, 45) at the delivery 30 fps (1.5s)
+// overrun it and are refused.
+func TestInspectProjectRefusesSourceIntervalBeyondSelectedTake(t *testing.T) {
+	root := copyFixtureProject(t)
+	scenePath := filepath.Join(root, "fixtures", "human-motion", "scene3d.json")
+	b, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), `"take": "run",`,
+		`"take": "run", "source_start_frame": 0, "source_end_frame": 45,`, 1)
+	if edited == string(b) {
+		t.Fatal("fixture take not found to edit")
+	}
+	if err := os.WriteFile(scenePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectProject(scenePath, root)
+	if err == nil || !strings.HasPrefix(err.Error(), "clips[0].source_end_frame:") {
+		t.Fatalf("want source-interval refusal at clips[0].source_end_frame, got %v", err)
+	}
+}
+
+// A clip with no selected take is byte-verified but not
+// playback-ready, and no duration is guessed for it from the asset's
+// longest take.
+func TestInspectProjectUnselectedTakeIsVerifiedButNotPlaybackReady(t *testing.T) {
+	root := copyFixtureProject(t)
+	scenePath := filepath.Join(root, "fixtures", "human-motion", "scene3d.json")
+	b, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), "      \"take\": \"kick\",\n", "", 1)
+	if edited == string(b) {
+		t.Fatal("fixture take not found to remove")
+	}
+	if err := os.WriteFile(scenePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectProject(scenePath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Verified {
+		t.Fatal("bytes still verify; Verified must stay true")
+	}
+	if report.PlaybackReady {
+		t.Fatal("unselected take must not be playback ready")
+	}
+	for _, c := range report.Clips {
+		if c.ID == "kick-clip" {
+			if c.PlaybackReady || c.MotionDurationSeconds != 0 {
+				t.Fatalf("kick-clip = %+v, want not ready and no guessed duration", c)
+			}
+		}
 	}
 }
