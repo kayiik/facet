@@ -36,21 +36,53 @@ type Corner struct {
 // Mesh is a static prop mesh. Skinned marks a skinned actor; such meshes
 // are inspectable but never weldable.
 type Mesh struct {
-	Name      string      `json:"name"`
-	Skinned   bool        `json:"skinned,omitempty"`
-	Positions []Vec3      `json:"positions"`
-	Triangles [][3]Corner `json:"triangles"`
+	Name    string `json:"name"`
+	Skinned bool   `json:"skinned,omitempty"`
+	// Deforming marks morph targets or animation: inspectable as a
+	// static base shape, never weldable into a plain static record.
+	Deforming bool `json:"deforming,omitempty"`
+	// Material is the single supported material binding shared by
+	// every primitive, preserved through GLB export. LossyExport
+	// names why export would silently drop material/attribute data
+	// outside the supported subset; such meshes stay inspectable
+	// but export is refused.
+	Material *Material `json:"material,omitempty"`
+	// sawUnboundPrimitive remembers an unbound primitive during parse
+	// so a later material-bound primitive is refused in either order.
+	sawUnboundPrimitive bool
+	LossyExport         string      `json:"lossy_export,omitempty"`
+	Positions           []Vec3      `json:"positions"`
+	Triangles           [][3]Corner `json:"triangles"`
+}
+
+// Material is the supported material subset: a single
+// pbrMetallicRoughness binding with scalar factors, no textures.
+type Material struct {
+	Name            string     `json:"name,omitempty"`
+	BaseColorFactor [4]float64 `json:"base_color_factor"`
+	MetallicFactor  *float64   `json:"metallic_factor,omitempty"`
+	RoughnessFactor *float64   `json:"roughness_factor,omitempty"`
+	DoubleSided     bool       `json:"double_sided,omitempty"`
 }
 
 // Report is the inspection record for one mesh state.
 type Report struct {
-	Name          string  `json:"name"`
-	Skinned       bool    `json:"skinned"`
-	Vertices      int     `json:"vertices"`
-	Triangles     int     `json:"triangles"`
-	BoundaryEdges int     `json:"boundary_edges"`
-	SeamCorners   int     `json:"seam_corners"`
-	Volume        float64 `json:"volume"`
+	Name      string `json:"name"`
+	Skinned   bool   `json:"skinned"`
+	Deforming bool   `json:"deforming"`
+	// Vertices is the topology position count (kept for compatibility);
+	// TopologyVertices names it explicitly. RenderVertices is the
+	// serialized vertex count a GLB needs once split corner attributes
+	// are honoured — for a seamed box, 8 topology vs 24 render. Corners
+	// is 3*Triangles. The two counts must never be conflated.
+	Vertices         int     `json:"vertices"`
+	TopologyVertices int     `json:"topology_vertices"`
+	RenderVertices   int     `json:"render_vertices"`
+	Corners          int     `json:"corners"`
+	Triangles        int     `json:"triangles"`
+	BoundaryEdges    int     `json:"boundary_edges"`
+	SeamCorners      int     `json:"seam_corners"`
+	Volume           float64 `json:"volume"`
 }
 
 // WeldOptions gates welding. ExplicitlySelected must be true for any
@@ -72,6 +104,9 @@ type WeldResult struct {
 
 // ErrSkinned is returned when welding a skinned actor is attempted.
 var ErrSkinned = errors.New("props: refusing to weld a skinned actor")
+
+// ErrDeforming is returned when welding a morph/animated input is attempted.
+var ErrDeforming = errors.New("props: refusing to weld a deforming (morph target or animated) input as a static prop")
 
 func (m Mesh) validate() error {
 	if len(m.Positions) == 0 {
@@ -99,7 +134,7 @@ func (m Mesh) validate() error {
 }
 
 func (m Mesh) clone() Mesh {
-	out := Mesh{Name: m.Name, Skinned: m.Skinned}
+	out := Mesh{Name: m.Name, Skinned: m.Skinned, Deforming: m.Deforming, Material: m.Material, LossyExport: m.LossyExport}
 	out.Positions = append([]Vec3(nil), m.Positions...)
 	out.Triangles = append([][3]Corner(nil), m.Triangles...)
 	return out
@@ -114,6 +149,7 @@ func Inspect(m Mesh) (Report, error) {
 	}
 	type edge [2]int
 	uses := map[edge]int{}
+	render := map[Corner]bool{}
 	seams := 0
 	volume := 0.0
 	for _, tri := range m.Triangles {
@@ -123,6 +159,7 @@ func Inspect(m Mesh) (Report, error) {
 				a, b = b, a
 			}
 			uses[edge{a, b}]++
+			render[tri[i]] = true
 			if tri[i].Seam {
 				seams++
 			}
@@ -137,8 +174,10 @@ func Inspect(m Mesh) (Report, error) {
 		}
 	}
 	return Report{
-		Name: m.Name, Skinned: m.Skinned,
-		Vertices: len(m.Positions), Triangles: len(m.Triangles),
+		Name: m.Name, Skinned: m.Skinned, Deforming: m.Deforming,
+		Vertices: len(m.Positions), TopologyVertices: len(m.Positions),
+		RenderVertices: len(render), Corners: len(m.Triangles) * 3,
+		Triangles:     len(m.Triangles),
 		BoundaryEdges: boundary, SeamCorners: seams, Volume: volume,
 	}, nil
 }
@@ -156,6 +195,9 @@ func Weld(m Mesh, opts WeldOptions) (WeldResult, error) {
 	}
 	if m.Skinned {
 		return WeldResult{}, fmt.Errorf("%w: %q", ErrSkinned, m.Name)
+	}
+	if m.Deforming {
+		return WeldResult{}, fmt.Errorf("%w: %q", ErrDeforming, m.Name)
 	}
 	if !opts.ExplicitlySelected {
 		return WeldResult{Mesh: m.clone(), Before: before, After: before}, nil
@@ -197,7 +239,7 @@ func Weld(m Mesh, opts WeldOptions) (WeldResult, error) {
 		remap[i] = found
 	}
 
-	out := Mesh{Name: m.Name, Positions: positions}
+	out := Mesh{Name: m.Name, Material: m.Material, LossyExport: m.LossyExport, Positions: positions}
 	out.Triangles = make([][3]Corner, len(m.Triangles))
 	for t, tri := range m.Triangles {
 		for i, corner := range tri {

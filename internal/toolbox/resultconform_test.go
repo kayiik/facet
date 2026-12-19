@@ -191,6 +191,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "audio_probe", tool: "audio_probe", request: req(map[string]any{"input_path": f.video}), artifacts: 0},
 		{name: "frame_sample", tool: "frame_sample", request: req(map[string]any{"input": f.video, "output_dir": out("frames"), "strategy": map[string]any{"type": "uniform", "count": 2}}), artifacts: 2},
 		{name: "scene_detect", tool: "scene_detect", request: req(map[string]any{"input_path": f.video, "output_path": out("scenes.json"), "threshold": 0.2}), artifacts: 1},
+		{name: "scene3d_contact", tool: "scene3d_contact", request: req(map[string]any{"input_path": filepath.Join("..", "..", "fixtures", "human-motion", "hero.gltf"), "take": "kick", "fps": 30.0, "support_joint": "foot_L", "support_start_frame": 0, "support_end_frame": 10, "foot_joint": "foot_R", "ball_joint": "toe_R", "foot_radius": 0.0, "ball_radius": 0.0, "impact_frame": 10, "tolerance": 0.005}), artifacts: 0},
 		{name: "visual_qa/probe", tool: "visual_qa", request: req(map[string]any{"operation": "probe", "input_path": f.video, "expected": map[string]any{"width": 320, "has_audio": true}}), artifacts: 0},
 		{name: "visual_qa/review", tool: "visual_qa", request: req(map[string]any{"operation": "review", "input_path": f.video, "output_dir": out("qa"), "timestamps": []float64{0.5, 1.0}}), artifacts: 2},
 		{name: "visual_qa/audio_levels", tool: "visual_qa", request: req(map[string]any{"operation": "audio_levels", "input_path": f.video, "timestamps": []float64{0.2}}), artifacts: 0},
@@ -255,6 +256,17 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			map[string]any{"id": "body", "text": "Blue light scatters most, so it reaches your eye from every direction.", "start_seconds": 4, "end_seconds": 10},
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
 		{name: "scene3d_inspect", tool: "scene3d_inspect", request: req(map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")}), artifacts: 0},
+		{name: "prop_create", tool: "prop_create", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: req(map[string]any{"program": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
+		{name: "prop_inspect", tool: "prop_inspect", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: func(t *testing.T) any {
+				glb := out("inspect-cube.glb")
+				if err := os.WriteFile(glb, propTestGLB(t), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return map[string]any{"input_path": glb, "weld": true, "inspect": true, "output_path": out("welded.json")}
+			}, artifacts: 1},
+		{name: "scene3d_prepare", tool: "scene3d_prepare", request: req(map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": out("prepared-scene3d.json")}), artifacts: 0},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},

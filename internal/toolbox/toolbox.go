@@ -52,11 +52,15 @@ var names = []string{
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"prop_create",
+	"prop_inspect",
 	"recipe_describe",
 	"recipe_install",
 	"recipe_search",
 	"reference_analyze",
+	"scene3d_contact",
 	"scene3d_inspect",
+	"scene3d_prepare",
 	"scene_detect",
 	"script_check",
 	"sfx_generate",
@@ -191,6 +195,12 @@ func executionFor(tool string) Execution {
 	case "recipe_search", "recipe_describe", "recipe_install":
 		provider = "facet_recipes"
 		network = true
+	case "prop_create":
+		provider = "forma"
+	case "prop_inspect":
+		// Measured locally through internal/props; Hullyeah runs only
+		// when the request asks for it.
+		provider = "local"
 	case "piper_tts":
 		provider = "piper"
 	case "ffmpeg_caption_burn":
@@ -295,7 +305,9 @@ var deterministicTools = map[string]bool{
 	"media_probe":     true,
 	"audio_probe":     true,
 	"scene_detect":    true,
+	"scene3d_contact": true,
 	"scene3d_inspect": true,
+	"scene3d_prepare": true,
 	"frame_sample":    true,
 	"script_check":    true,
 }
@@ -344,7 +356,7 @@ func ChargeableTools() []string {
 var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true, "scene3d_inspect": true,
+	"script_check": true, "plan_check": true, "scene3d_contact": true, "scene3d_inspect": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -762,6 +774,14 @@ func summary(name string) map[string]any {
 		deps = append(deps, envAnyDependency("FAL_KEY", "FLUX_API_KEY"))
 	case "kling_video":
 		deps = append(deps, envAnyDependency("FAL_KEY", "KLING_API_KEY"))
+	case "prop_create":
+		// Sculta creation needs forma; Hullyeah inspection is opt-in
+		// per request and never gates creation.
+		deps = append(deps, dependency("forma"))
+	case "prop_inspect":
+		// Hullyeah is optional: inspection and welding run locally
+		// without it, so it is listed but does not gate configured.
+		deps = append(deps, dependency("hullyeah"))
 	case "piper_tts":
 		deps = append(deps, dependency("piper"))
 	case "gflow_audio", "gflow_video", "gflow_image":
@@ -784,6 +804,8 @@ func summary(name string) map[string]any {
 		configured = true
 	} else if name == "direct_clip_search" {
 		configured = true // Wikimedia always available
+	} else if name == "prop_inspect" {
+		configured = true // hullyeah optional, see above
 	} else if name == "image_selector" || name == "video_selector" {
 		configured = true
 	}
@@ -874,6 +896,8 @@ var capabilities = map[string]string{
 	"pixabay_video":       "stock video search and download",
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
+	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
+	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record (out_path, or the draft in place), proven by the inspection report (verified, playback_ready); never overwrites a referenced asset or any existing file other than the draft itself",
 	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
@@ -889,6 +913,8 @@ var capabilities = map[string]string{
 	"plan_check":          "scene plan check: timeline gaps, variety, slideshow risk, narration coverage, provider feasibility",
 	"recipe_search":       "recipe marketplace search: find curated motion recipes by words, contract or tags without downloading a pack",
 	"recipe_describe":     "recipe marketplace details: a recipe or pack's manifest, license and install state",
+	"prop_create":         "create a static prop GLB with pinned Sculta (forma); optional Hullyeah inspection",
+	"prop_inspect":        "inspect a prop GLB or mesh record (vertices, boundary edges, volume); opt-in weld preserving seams/normals, optional Hullyeah inspection",
 	"recipe_install":      "recipe marketplace install: download a SHA-256-verified recipe pack into ~/.facet/recipes",
 }
 
@@ -928,8 +954,19 @@ var schemas = map[string]any{
 		}},
 		"image_format": map[string]any{"enum": []string{"jpg", "png"}, "default": "jpg"}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 60},
 	}},
+	"scene3d_contact": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "take", "fps", "support_joint", "support_start_frame", "support_end_frame", "foot_joint", "ball_joint", "foot_radius", "ball_radius", "impact_frame", "tolerance"}, "properties": map[string]any{
+		"input_path": map[string]any{"type": "string", "minLength": 1}, "take": map[string]any{"type": "string", "minLength": 1},
+		"fps":           map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"support_joint": map[string]any{"type": "string", "minLength": 1}, "support_start_frame": map[string]any{"type": "integer", "minimum": 0}, "support_end_frame": map[string]any{"type": "integer", "minimum": 0},
+		"foot_joint": map[string]any{"type": "string", "minLength": 1}, "ball_joint": map[string]any{"type": "string", "minLength": 1},
+		"foot_radius": map[string]any{"type": "number", "minimum": 0}, "ball_radius": map[string]any{"type": "number", "minimum": 0},
+		"impact_frame": map[string]any{"type": "integer", "minimum": 0}, "tolerance": map[string]any{"type": "number", "exclusiveMinimum": 0},
+	}},
 	"scene3d_inspect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scene_path"}, "properties": map[string]any{
 		"scene_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
+	}},
+	"scene3d_prepare": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"draft_path"}, "properties": map[string]any{
+		"draft_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"), "out_path": describedSchema(stringSchema(), "where the prepared scene record is written; defaults to draft_path (in-place preparation)"),
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
@@ -1192,6 +1229,24 @@ var schemas = map[string]any{
 		"delivery_promise": map[string]any{"enum": []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
+	"prop_create": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output_path"}, "anyOf": []any{map[string]any{"required": []string{"program"}}, map[string]any{"required": []string{"source_path"}}}, "properties": map[string]any{
+		"program":     describedSchema(nonBlankStringSchema(), "an inline forma program, e.g. cube = box(1,1,1); run with --no-fs; not a path"),
+		"source_path": stringSchema(), "output_path": describedSchema(nonBlankStringSchema(), "the .glb file to write"),
+		"name": stringSchema(), "overwrite": booleanSchema(),
+		"inspect":         describedSchema(booleanSchema(), "also run the optional pinned Hullyeah inspector over the export; creation does not need it"),
+		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
+	}},
+	"prop_inspect": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"input_path"}}, map[string]any{"required": []string{"mesh"}}, map[string]any{"required": []string{"mesh_path"}}}, "properties": map[string]any{
+		"input_path":      describedSchema(stringSchema(), "a GLB prop to measure; only read, never modified"),
+		"mesh":            describedSchema(map[string]any{"type": "object"}, "a mesh record {name, skinned, positions, triangles}"),
+		"mesh_path":       stringSchema(),
+		"weld":            describedSchema(booleanSchema(), "explicitly select this static mesh for welding coincident positions; default false preserves the split mesh exactly; a skinned actor is refused"),
+		"tolerance":       map[string]any{"type": "number", "minimum": 0},
+		"output_path":     describedSchema(stringSchema(), "write the result here: a .glb path gets a downstream-usable GLB with split corner attributes preserved as render vertices, any other path gets the mesh record JSON carrying welded topology; must differ from the input"),
+		"overwrite":       booleanSchema(),
+		"inspect":         describedSchema(booleanSchema(), "also run the optional pinned Hullyeah inspector over input_path"),
+		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
+	}},
 	"recipe_search": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"query": map[string]any{"type": "string"}, "contract": map[string]any{"enum": []string{"remotion", "hyperframes", "canvas-frame"}},
 		"tags": map[string]any{"type": "array", "items": stringSchema()}, "limit": map[string]any{"type": "integer"},
@@ -1237,6 +1292,23 @@ var resultSchemas = map[string]any{
 	"plan_check":        objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
 	// One object for both kinds recipe_describe returns: a recipe carries
 	// the recipe fields, a pack carries recipes; only kind is required.
+	"prop_create": objectSchema([]string{"operation", "provider", "program", "version", "output", "sha256", "size_bytes", "mesh", "forma"}, map[string]any{
+		"operation": map[string]any{"const": "create"}, "provider": map[string]any{"const": "sculta"},
+		"program": map[string]any{"const": "forma"}, "version": stringSchema(), "output": stringSchema(),
+		"sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "size_bytes": integerSchema(),
+		"mesh": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}), "forma": describedSchema(map[string]any{"type": "object"}, "forma's own JSON report"),
+		"hullyeah":         describedSchema(map[string]any{"type": "object"}, "inspect:true only: Hullyeah's JSON report"),
+		"hullyeah_version": describedSchema(stringSchema(), "inspect:true only"), "hullyeah_scope": describedSchema(stringSchema(), "inspect:true only: Hullyeah measured the original input, not the welded topology"),
+	}),
+	"prop_inspect": objectSchema([]string{"operation", "input", "before", "after", "welded", "corners_preserved"}, map[string]any{
+		"operation": map[string]any{"const": "inspect"}, "input": stringSchema(),
+		"before": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}), "after": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}),
+		"welded": booleanSchema(), "corners_preserved": describedSchema(booleanSchema(), "every corner kept its UV, normal and seam flag, in order"),
+		"input_sha256": describedSchema(stringSchema(), "file inputs only"), "input_unchanged": describedSchema(booleanSchema(), "file inputs only: digest after the run equals the digest before"),
+		"output": describedSchema(stringSchema(), "the prop written, when output_path was given"), "output_format": describedSchema(stringSchema(), "glb or mesh_record, when output_path was given"),
+		"hullyeah":         describedSchema(map[string]any{"type": "object"}, "inspect:true only: Hullyeah's JSON report"),
+		"hullyeah_version": describedSchema(stringSchema(), "inspect:true only"), "hullyeah_scope": describedSchema(stringSchema(), "inspect:true only: Hullyeah measured the original input, not the welded topology"),
+	}),
 	"recipe_search": objectSchema([]string{"query", "count", "recipes"}, map[string]any{
 		"query": stringSchema(), "count": integerSchema(),
 		"recipes": map[string]any{"type": "array", "items": recipeSummarySchema()},
@@ -1264,12 +1336,26 @@ var resultSchemas = map[string]any{
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
 	}),
+	"scene3d_contact": objectSchema([]string{"take", "fps", "support_joint", "support_start_frame", "support_end_frame", "support_samples", "support_max_drift_m", "foot_joint", "ball_joint", "foot_radius_m", "ball_radius_m", "impact_frame", "centre_distance_m", "surface_gap_m", "tolerance_m", "clean", "problems"}, map[string]any{
+		"take": stringSchema(), "fps": numberSchema(), "support_joint": stringSchema(), "support_start_frame": integerSchema(), "support_end_frame": integerSchema(),
+		"support_samples": integerSchema(), "support_max_drift_m": numberSchema(), "foot_joint": stringSchema(), "ball_joint": stringSchema(),
+		"foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(), "impact_frame": integerSchema(), "centre_distance_m": numberSchema(),
+		"surface_gap_m": numberSchema(), "tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
+	}),
 	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
 		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
 		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
 		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
 		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
 		"verified": booleanSchema(), "playback_ready": booleanSchema(),
+	}),
+	"scene3d_prepare": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready", "scene_path", "prepared"}, map[string]any{
+		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
+		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
+		"scene_path": stringSchema(), "prepared": booleanSchema(),
 	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
@@ -1606,8 +1692,12 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFrameSampleContext(ctx, op, data)
 	case "scene_detect":
 		return doSceneDetectContext(ctx, op, data)
+	case "scene3d_contact":
+		return doScene3DContactContext(ctx, op, data)
 	case "scene3d_inspect":
 		return doScene3DInspectContext(ctx, op, data)
+	case "scene3d_prepare":
+		return doScene3DPrepareContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":
@@ -1674,6 +1764,10 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScriptCheckContext(ctx, op, data)
 	case "plan_check":
 		return doPlanCheckContext(ctx, op, data)
+	case "prop_create":
+		return doPropCreateContext(ctx, op, data)
+	case "prop_inspect":
+		return doPropInspectContext(ctx, op, data)
 	case "recipe_search":
 		return doRecipeSearchContext(ctx, op, data)
 	case "recipe_describe":

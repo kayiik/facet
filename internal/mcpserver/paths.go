@@ -240,7 +240,7 @@ func confinePath(rootOf rootSource, key, at, value string) (string, *pathRefusal
 
 // outputKeys name the fields a tool writes to. Every other path field is an
 // input, which may point anywhere; an output must land inside the allowed root.
-var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "timing_path": true}
+var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "timing_path": true, "out_path": true}
 
 func isOutputKey(key string) bool {
 	k := strings.ToLower(key)

@@ -365,3 +365,69 @@ func TestParseMotionRejectsScaleAndStep(t *testing.T) {
 		t.Fatalf("STEP parse err = %v", err)
 	}
 }
+
+// One shared rigid-bake policy: ParseMotion (bake/inspection entry)
+// and CheckRigidBake (measurement entry) must give the same verdict
+// on the same bake — identity-noise scale passes both, and real
+// scale, matrix nodes, animated scale and STEP interpolation refuse
+// at both. Before this pin the parser demanded exact scale identity
+// (refusing the float32-noise bake the measurement accepted) and
+// allowed identity matrices the measurement refused.
+func TestRigidBakePolicyAgreesAcrossRoutes(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(fn func(map[string]any)) []byte {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		fn(doc)
+		out, _ := json.Marshal(doc)
+		return out
+	}
+	node0 := func(doc map[string]any) map[string]any {
+		return doc["nodes"].([]any)[0].(map[string]any)
+	}
+	cases := []struct {
+		name string
+		fn   func(map[string]any)
+		pass bool
+	}{
+		{"identity-noise scale", func(doc map[string]any) {
+			node0(doc)["scale"] = []float64{0.99999994, 1.0000002, 1}
+		}, true},
+		{"scale inside tolerance", func(doc map[string]any) {
+			node0(doc)["scale"] = []float64{1.00009, 0.99991, 1}
+		}, true},
+		{"scale beyond tolerance", func(doc map[string]any) {
+			node0(doc)["scale"] = []float64{1.0002, 1, 1}
+		}, false},
+		{"1.01 scale", func(doc map[string]any) {
+			node0(doc)["scale"] = []float64{1.01, 1.01, 1.01}
+		}, false},
+		{"identity matrix node", func(doc map[string]any) {
+			node0(doc)["matrix"] = []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+		}, false},
+		{"animated scale", func(doc map[string]any) {
+			ch := doc["animations"].([]any)[0].(map[string]any)["channels"].([]any)[0].(map[string]any)
+			ch["target"].(map[string]any)["path"] = "scale"
+		}, false},
+		{"STEP interpolation", func(doc map[string]any) {
+			s := doc["animations"].([]any)[0].(map[string]any)["samplers"].([]any)[0].(map[string]any)
+			s["interpolation"] = "STEP"
+		}, false},
+	}
+	for _, tc := range cases {
+		bake := mutate(tc.fn)
+		_, parseErr := ParseMotion(bake)
+		guardErr := CheckRigidBake(bake)
+		if tc.pass && (parseErr != nil || guardErr != nil) {
+			t.Fatalf("%s: must pass both routes, parse=%v guard=%v", tc.name, parseErr, guardErr)
+		}
+		if !tc.pass && (parseErr == nil || guardErr == nil) {
+			t.Fatalf("%s: must refuse at both routes, parse=%v guard=%v", tc.name, parseErr, guardErr)
+		}
+	}
+}

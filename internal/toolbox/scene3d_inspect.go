@@ -43,39 +43,5 @@ func doScene3DInspectContext(ctx context.Context, op string, data []byte) (any, 
 	if err != nil {
 		return nil, nil, failure("invalid_request", err.Error(), nil)
 	}
-	assets := make([]any, 0, len(report.Assets))
-	for _, a := range report.Assets {
-		assets = append(assets, map[string]any{
-			"id": a.ID, "kind": a.Kind, "path": a.Path, "sha256": a.SHA256,
-			"size_bytes": a.SizeBytes, "verified": a.Verified,
-		})
-	}
-	clips := make([]any, 0, len(report.Clips))
-	for _, c := range report.Clips {
-		if c.MotionClips == nil {
-			c.MotionClips = []string{}
-		}
-		if c.MotionJoints == nil {
-			c.MotionJoints = []string{}
-		}
-		clips = append(clips, map[string]any{
-			"id": c.ID, "actor_id": c.ActorID, "asset_id": c.AssetID, "take": c.Take,
-			"start_frame": c.StartFrame, "end_frame": c.EndFrame,
-			"motion_clips": c.MotionClips, "motion_joints": c.MotionJoints,
-			"motion_duration_seconds": c.MotionDurationSeconds,
-			"playback_ready":          c.PlaybackReady,
-		})
-	}
-	return map[string]any{
-		"scene_id": report.SceneID, "version": report.Version,
-		"units": report.Units, "axes": report.Axes,
-		"assets": assets, "clips": clips,
-		"delivery": map[string]any{
-			"fps": report.Delivery.FPS, "width": report.Delivery.Width, "height": report.Delivery.Height,
-			"start_frame": report.Delivery.StartFrame, "end_frame": report.Delivery.EndFrame,
-		},
-		// verified is byte verification only; playback_ready is the
-		// separate playback claim (selected takes exist and fit).
-		"verified": report.Verified, "playback_ready": report.PlaybackReady,
-	}, nil, nil
+	return scene3dReportResult(report), nil, nil
 }
