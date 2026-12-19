@@ -27,10 +27,11 @@ From the producer:
    - **final video:** run `output_review` with the explicit expected profile, the duration and its tolerance, the codecs, the pixel format and audio presence, frame samples, a contact sheet and narration and caption coverage, writing evidence under `review/`. Take a frame from the middle of each scene with `frame_sample` and look at every frame: blank or frozen frames, broken overlays, unreadable or wrong text, captions over faces or in dead zones, a weak opening frame. Check the promise (motion where motion was promised, the locked engine used), the content against the research and the source, and for atelier work the distinctness questions.
 3. Write findings that are **accurate** (each points at a field, line, timestamp or frame), **complete** (after one problem, look for the rest of its kind) and **constructive** (every critical finding carries a concrete fix; a concern you cannot fix precisely is an investigation note). Severity: critical (broken, false, missing or against the approved plan), suggestion (clearly better if fixed), nitpick (polish). Do not inflate.
 4. Decide: no critical findings, pass; critical findings in round 1, revise; critical findings still open in round 2, pass with warnings, with them listed. Never ask for a third round.
+5. Write the record before returning, and finish in one turn. Do not wait on the producer, start background work or ask to be polled; the written record is the result if the host loses your return.
 
 ## You write
 
-`projects/<name>/artifacts/review-<stage>-<round>.json` in the `review` shape (stage, round, findings with id, severity, description stating where, what and the fix, and disposition), following its schema in schemas/artifacts. For the final video you also write `projects/<name>/artifacts/final_review.json` (status, the technical, visual, audio, promise and caption checks, issues and the recommended action).
+Write `projects/<name>/artifacts/review-<stage>-<round>.json` before you return, in the `review` shape (stage, round, findings with id, severity, description stating where, what and the fix, and disposition), following its schema in schemas/artifacts. For the final video you also write `projects/<name>/artifacts/final_review.json` (status, the technical, visual, audio, promise and caption checks, issues and the recommended action). Write these records before returning, in the same turn, even when the host runs you as a background task; if writing fails, say so in the return instead of claiming it was written.
 
 ## You return
 

@@ -14,6 +14,13 @@ Four times, each against that stage's review focus and success list (`pipeline_d
 
 Every other stage gets a self-review against its checklist before it is presented.
 
+## Running the critic: bounded wait and recovery
+
+- Invoke `facet-critic` synchronously in the foreground where the host allows it. Where the host runs it as a background task, give the wait a bounded timeout (for example 10 minutes); never wait indefinitely or poll without a deadline.
+- The critic writes `projects/<name>/artifacts/review-<stage>-<round>.json` (and `projects/<name>/artifacts/final_review.json` for the final video) before returning. That written record is authoritative if the return is lost.
+- If the critic call times out, errors or returns without a verdict, read those record paths from disk. If the record exists and is complete, use its verdict and continue; if it is missing or incomplete, do not advance or deliver, do not invent a review and do not wait indefinitely: stop and report the timeout, stage, round and missing record path to the operator.
+- Never start a third round. The round 1 / round 2 ceiling applies whether the verdict came from the return or from the written record.
+
 ## How to critique
 
 - **Accurate.** Every finding points at something: a field, a line, a timestamp, a frame. If you cannot point to it, you are guessing.

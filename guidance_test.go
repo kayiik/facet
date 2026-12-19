@@ -80,6 +80,74 @@ func TestToolKnowledgePointersExist(t *testing.T) {
 	}
 }
 
+// The critic runs as a separate agent and has stalled hosts waiting on a
+// background completion. Its guidance must require a synchronous or bounded
+// wait, name the record files as the authoritative result, and tell the
+// producer how to recover from a timeout without adding a third round.
+func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
+	for _, tc := range []struct {
+		file     string
+		required []string
+	}{
+		{
+			file: "skills/facet/SKILL.md",
+			required: []string{
+				"synchronously",
+				"background task",
+				"bound the wait",
+				"timeout",
+				"never wait indefinitely",
+				"review-<stage>-<round>.json",
+				"final_review.json",
+				"read those record paths from disk",
+				"missing or incomplete",
+				"stop and report",
+				"two-round ceiling",
+			},
+		},
+		{
+			file: "guidance/stages/review.md",
+			required: []string{
+				"synchronously",
+				"background task",
+				"bounded timeout",
+				"never wait indefinitely",
+				"review-<stage>-<round>.json",
+				"final_review.json",
+				"read those record paths from disk",
+				"missing or incomplete",
+				"stop and report",
+				"third round",
+				"round 1 / round 2 ceiling",
+			},
+		},
+		{
+			file: "agents/facet-critic.md",
+			required: []string{
+				"at most two rounds per stage",
+				"write the record before returning",
+				"one turn",
+				"do not wait on the producer",
+				"review-<stage>-<round>.json",
+				"final_review.json",
+				"same turn",
+				"claiming it was written",
+			},
+		},
+	} {
+		body, err := facet.Guidance(tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lower := strings.ToLower(body)
+		for _, phrase := range tc.required {
+			if !strings.Contains(lower, strings.ToLower(phrase)) {
+				t.Errorf("%s: bounded critic guidance is missing %q", tc.file, phrase)
+			}
+		}
+	}
+}
+
 func dedupe(values []string) []string {
 	var out []string
 	for i, v := range values {

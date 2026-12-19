@@ -79,10 +79,10 @@
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 12244,
-      "digest": "sha256:7d82502a9655fe632887de69aeb42432ea2efc889f1817f5b50ec61f57852068",
+      "bytes": 13121,
+      "digest": "sha256:c2d25cbc63af454560dc64945f43aca925787bf3056a78190c2f02c1f5628d00",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:5dc33ca107adc30ad2bcad45547f28b244bb9ea9c11989e40498dfea4dcfb944"
+  "bundle_digest": "sha256:e795474ff1039b89271be80c4e7548492e00a02294aec17c9c07290de3309217"
 }
