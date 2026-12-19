@@ -1280,6 +1280,7 @@ var resultSchemas = map[string]any{
 		"support_samples": integerSchema(), "support_max_drift_m": numberSchema(), "foot_joint": stringSchema(), "ball_joint": stringSchema(),
 		"foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(), "impact_frame": integerSchema(), "centre_distance_m": numberSchema(),
 		"surface_gap_m": numberSchema(), "tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
+	}),
 	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
 		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
 		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),

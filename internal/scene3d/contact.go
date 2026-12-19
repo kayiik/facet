@@ -1,6 +1,8 @@
 package scene3d
 
 import (
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 )
@@ -23,11 +25,101 @@ import (
 //     penetration, and both directions are checked against the
 //     tolerance; the sign is never clamped away.
 //
+// The measurement is scoped to rigid bakes: Motion.Sample composes
+// translation and rotation only. A bake carrying nonidentity node
+// scale, matrix nodes, or non-LINEAR sampler interpolation would be
+// silently mis-measured, so CheckRigidBake refuses those up front
+// and the installed route runs it before measuring. (Parser-level
+// validation of the shared motion format is #126's scope; this guard
+// covers only what the contact measurement itself asserts.)
+//
 // Radii are declarations, not guesses: a joint that sits ON the
 // surface it represents (a toe-tip joint, for example) declares
 // radius 0, while a joint at a sphere's centre declares the sphere
 // radius. The report restates the declared radii so a measurement
 // can be re-graded under a different declaration without re-sampling.
+
+// CheckRigidBake reports whether a motion bake stays inside the
+// rigid subset MeasureContact can measure truthfully: no node
+// matrix, no nonidentity node scale, and no sampler interpolation
+// other than LINEAR (an absent interpolation is LINEAR in glTF).
+// It reads the bake's document chunk only; anything it cannot
+// interpret is refused rather than waved through.
+func CheckRigidBake(data []byte) error {
+	doc := data
+	if len(data) >= 12 && string(data[:4]) == "glTF" {
+		doc = nil
+		for off := 12; off+8 <= len(data); {
+			length := int(binary.LittleEndian.Uint32(data[off : off+4]))
+			if off+8+length > len(data) {
+				return fmt.Errorf("contact: truncated GLB chunk")
+			}
+			if string(data[off+4:off+8]) == "JSON" {
+				doc = data[off+8 : off+8+length]
+				break
+			}
+			off += 8 + length
+		}
+		if doc == nil {
+			return fmt.Errorf("contact: GLB has no JSON chunk")
+		}
+	}
+	var g struct {
+		Nodes []struct {
+			Name  string    `json:"name"`
+			Scale []float64 `json:"scale"`
+		} `json:"nodes"`
+		Animations []struct {
+			Name     string `json:"name"`
+			Samplers []struct {
+				Interpolation string `json:"interpolation"`
+			} `json:"samplers"`
+		} `json:"animations"`
+	}
+	// Presence of "matrix" cannot be told from an empty slice, so
+	// decode nodes twice: once typed, once as raw maps for key
+	// presence.
+	var raw struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal(doc, &raw); err != nil {
+		return fmt.Errorf("contact: invalid bake document: %w", err)
+	}
+	if err := json.Unmarshal(doc, &g); err != nil {
+		return fmt.Errorf("contact: invalid bake document: %w", err)
+	}
+	for i, n := range g.Nodes {
+		name := n.Name
+		if name == "" {
+			name = fmt.Sprintf("node %d", i)
+		}
+		if i < len(raw.Nodes) {
+			if _, ok := raw.Nodes[i]["matrix"]; ok {
+				return fmt.Errorf("contact: bake node %q uses a matrix transform; only rigid translation/rotation bakes are measurable", name)
+			}
+		}
+		for _, s := range n.Scale {
+			// Identity is judged with an absolute tolerance of
+			// 1e-4: real bakes carry float32 export noise around
+			// 1 (observed up to ~2e-6 from matrix decomposition),
+			// which bounds the measurement error it can cause to
+			// ~1e-5 m at these distances — far under any declared
+			// tolerance — while any scale that could actually move
+			// a measurement (1.01, 2, ...) is refused.
+			if math.Abs(s-1) > 1e-4 {
+				return fmt.Errorf("contact: bake node %q has nonidentity scale %v; world-space measurement would be false, refusing", name, n.Scale)
+			}
+		}
+	}
+	for _, anim := range g.Animations {
+		for _, s := range anim.Samplers {
+			if s.Interpolation != "" && s.Interpolation != "LINEAR" {
+				return fmt.Errorf("contact: clip %q uses %s interpolation; only LINEAR bakes are measurable", anim.Name, s.Interpolation)
+			}
+		}
+	}
+	return nil
+}
 
 // ContactQuery is one declared contact measurement.
 type ContactQuery struct {
@@ -95,7 +187,11 @@ func MeasureContact(m *Motion, q ContactQuery) (*ContactReport, error) {
 	}
 	at := func(frame int) (map[string]Pose, error) {
 		t := float64(frame) / q.FPS
-		if t > duration+1e-9 {
+		// The take's timestamps are float32 in the bake; the frame
+		// boundary is judged at that precision (the same helper the
+		// scene inspection uses), so a frame landing exactly on the
+		// float32 end time is inside, and the next frame is outside.
+		if !fitsWithinTake(t, duration) {
 			return nil, fmt.Errorf("contact: frame %d at %.4fs is outside take %q (duration %.4fs)", frame, t, q.Take, duration)
 		}
 		return m.Sample(q.Take, t)

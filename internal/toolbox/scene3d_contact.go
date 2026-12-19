@@ -52,6 +52,9 @@ func doScene3DContactContext(ctx context.Context, op string, data []byte) (any, 
 	if err != nil {
 		return nil, nil, failure("input_not_found", "input_path cannot be read: "+bounded(err.Error()), nil)
 	}
+	if err := scene3d.CheckRigidBake(body); err != nil {
+		return nil, nil, failure("invalid_request", err.Error(), nil)
+	}
 	motion, err := scene3d.ParseMotion(body)
 	if err != nil {
 		return nil, nil, failure("invalid_request", "input is not a parseable motion bake: "+err.Error(), nil)
