@@ -40,9 +40,26 @@ type Mesh struct {
 	Skinned bool   `json:"skinned,omitempty"`
 	// Deforming marks morph targets or animation: inspectable as a
 	// static base shape, never weldable into a plain static record.
-	Deforming bool        `json:"deforming,omitempty"`
-	Positions []Vec3      `json:"positions"`
-	Triangles [][3]Corner `json:"triangles"`
+	Deforming bool `json:"deforming,omitempty"`
+	// Material is the single supported material binding shared by
+	// every primitive, preserved through GLB export. LossyExport
+	// names why export would silently drop material/attribute data
+	// outside the supported subset; such meshes stay inspectable
+	// but export is refused.
+	Material    *Material   `json:"material,omitempty"`
+	LossyExport string      `json:"lossy_export,omitempty"`
+	Positions   []Vec3      `json:"positions"`
+	Triangles   [][3]Corner `json:"triangles"`
+}
+
+// Material is the supported material subset: a single
+// pbrMetallicRoughness binding with scalar factors, no textures.
+type Material struct {
+	Name            string     `json:"name,omitempty"`
+	BaseColorFactor [4]float64 `json:"base_color_factor"`
+	MetallicFactor  *float64   `json:"metallic_factor,omitempty"`
+	RoughnessFactor *float64   `json:"roughness_factor,omitempty"`
+	DoubleSided     bool       `json:"double_sided,omitempty"`
 }
 
 // Report is the inspection record for one mesh state.
@@ -114,7 +131,7 @@ func (m Mesh) validate() error {
 }
 
 func (m Mesh) clone() Mesh {
-	out := Mesh{Name: m.Name, Skinned: m.Skinned, Deforming: m.Deforming}
+	out := Mesh{Name: m.Name, Skinned: m.Skinned, Deforming: m.Deforming, Material: m.Material, LossyExport: m.LossyExport}
 	out.Positions = append([]Vec3(nil), m.Positions...)
 	out.Triangles = append([][3]Corner(nil), m.Triangles...)
 	return out
@@ -219,7 +236,7 @@ func Weld(m Mesh, opts WeldOptions) (WeldResult, error) {
 		remap[i] = found
 	}
 
-	out := Mesh{Name: m.Name, Positions: positions}
+	out := Mesh{Name: m.Name, Material: m.Material, LossyExport: m.LossyExport, Positions: positions}
 	out.Triangles = make([][3]Corner, len(m.Triangles))
 	for t, tri := range m.Triangles {
 		for i, corner := range tri {

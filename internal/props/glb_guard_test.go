@@ -165,3 +165,136 @@ func TestWriteGLBWeldedRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Normal transformation: rotation, nonuniform scale and reflection all
+// go through the inverse-transpose. Compared against independently
+// transformed original geometry, not just the parsed record.
+func TestParseGLBNormalTransform(t *testing.T) {
+	orig := KnownBox()
+	cases := []struct {
+		name  string
+		node  func(map[string]any)
+		xform func(Vec3) Vec3 // position transform
+		norm  func(Vec3) Vec3 // expected normal transform
+	}{
+		{"rotate90z", func(n map[string]any) {
+			n["rotation"] = []float64{0, 0, math.Sqrt(0.5), math.Sqrt(0.5)}
+		}, func(p Vec3) Vec3 { return Vec3{-p[1], p[0], p[2]} },
+			func(n Vec3) Vec3 { return Vec3{-n[1], n[0], n[2]} }},
+		{"nonuniform", func(n map[string]any) {
+			n["scale"] = []float64{2, 1, 1}
+		}, func(p Vec3) Vec3 { return Vec3{2 * p[0], p[1], p[2]} },
+			func(n Vec3) Vec3 {
+				v := Vec3{n[0] / 2, n[1], n[2]}
+				l := math.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+				return Vec3{v[0] / l, v[1] / l, v[2] / l}
+			}},
+		{"reflectx", func(n map[string]any) {
+			n["scale"] = []float64{-1, 1, 1}
+		}, func(p Vec3) Vec3 { return Vec3{-p[0], p[1], p[2]} },
+			func(n Vec3) Vec3 { return Vec3{-n[0], n[1], n[2]} }},
+	}
+	for _, tc := range cases {
+		data := mutateGLB(t, buildGLB(t, orig, false, nil), func(doc map[string]any) {
+			tc.node(doc["nodes"].([]any)[0].(map[string]any))
+		})
+		mesh, err := ParseGLB(data, "")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for i := range orig.Triangles {
+			for j := range orig.Triangles[i] {
+				a, b := orig.Triangles[i][j], mesh.Triangles[i][j]
+				wantP, gotP := tc.xform(orig.Positions[a.Vertex]), mesh.Positions[b.Vertex]
+				wantN := tc.norm(a.Normal)
+				for k := 0; k < 3; k++ {
+					if math.Abs(wantP[k]-gotP[k]) > 1e-6 {
+						t.Fatalf("%s corner %d/%d position %v, want %v", tc.name, i, j, gotP, wantP)
+					}
+					if math.Abs(wantN[k]-b.Normal[k]) > 1e-6 {
+						t.Fatalf("%s corner %d/%d normal %v, want %v", tc.name, i, j, b.Normal, wantN)
+					}
+				}
+			}
+		}
+		// Welded re-export keeps the transformed normals exact.
+		res, err := Weld(mesh, WeldOptions{ExplicitlySelected: true})
+		if err != nil {
+			t.Fatalf("%s weld: %v", tc.name, err)
+		}
+		glb, err := WriteGLB(res.Mesh)
+		if err != nil {
+			t.Fatalf("%s WriteGLB: %v", tc.name, err)
+		}
+		back, err := ParseGLB(glb, "")
+		if err != nil {
+			t.Fatalf("%s reparse: %v", tc.name, err)
+		}
+		for i := range mesh.Triangles {
+			for j := range mesh.Triangles[i] {
+				for k := 0; k < 3; k++ {
+					if math.Abs(mesh.Triangles[i][j].Normal[k]-back.Triangles[i][j].Normal[k]) > 1e-6 {
+						t.Fatalf("%s corner %d/%d normal changed on re-export", tc.name, i, j)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Material bindings: a supported single material survives weld and
+// re-export; an unsupported (textured) material stays inspectable but
+// export is explicitly refused, welded or not.
+func TestParseGLBMaterialPreservedOrRefused(t *testing.T) {
+	red := mutateGLB(t, buildGLB(t, KnownBox(), false, nil), func(doc map[string]any) {
+		doc["materials"] = []any{map[string]any{
+			"name":                 "red",
+			"pbrMetallicRoughness": map[string]any{"baseColorFactor": []float64{1, 0, 0, 1}},
+		}}
+		firstPrimitive(doc)["material"] = 0
+	})
+	mesh, err := ParseGLB(red, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mesh.Material == nil || mesh.Material.BaseColorFactor != [4]float64{1, 0, 0, 1} || mesh.LossyExport != "" {
+		t.Fatalf("material = %+v lossy=%q", mesh.Material, mesh.LossyExport)
+	}
+	res, err := Weld(mesh, WeldOptions{ExplicitlySelected: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	glb, err := WriteGLB(res.Mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseGLB(glb, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Material == nil || back.Material.BaseColorFactor != [4]float64{1, 0, 0, 1} {
+		t.Fatalf("round-trip material = %+v, want red preserved", back.Material)
+	}
+
+	textured := mutateGLB(t, buildGLB(t, KnownBox(), false, nil), func(doc map[string]any) {
+		doc["materials"] = []any{map[string]any{
+			"pbrMetallicRoughness": map[string]any{
+				"baseColorTexture": map[string]any{"index": 0},
+			},
+		}}
+		firstPrimitive(doc)["material"] = 0
+	})
+	mesh, err = ParseGLB(textured, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mesh.LossyExport == "" {
+		t.Fatal("textured material must mark lossy export")
+	}
+	if _, err := Inspect(mesh); err != nil {
+		t.Fatalf("lossy mesh must stay inspectable: %v", err)
+	}
+	if _, err := WriteGLB(mesh); err == nil {
+		t.Fatal("lossy export must be refused, not silently stripped")
+	}
+}

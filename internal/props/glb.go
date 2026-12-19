@@ -45,10 +45,12 @@ type glbDocument struct {
 			Indices    *int             `json:"indices"`
 			Mode       *int             `json:"mode"`
 			Targets    []map[string]int `json:"targets"`
+			Material   *int             `json:"material"`
 		} `json:"primitives"`
 	} `json:"meshes"`
-	Animations []json.RawMessage `json:"animations"`
-	Skins      []json.RawMessage `json:"skins"`
+	Animations []json.RawMessage            `json:"animations"`
+	Materials  []map[string]json.RawMessage `json:"materials"`
+	Skins      []json.RawMessage            `json:"skins"`
 	Buffers    []struct {
 		URI        string `json:"uri"`
 		ByteLength int    `json:"byteLength"`
@@ -172,6 +174,18 @@ func ParseGLB(data []byte, name string) (Mesh, error) {
 			}
 			if _, ok := prim.Attributes["JOINTS_0"]; ok {
 				mesh.Skinned = true
+			}
+			for attr := range prim.Attributes {
+				switch attr {
+				case "POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0":
+				default:
+					if mesh.LossyExport == "" {
+						mesh.LossyExport = fmt.Sprintf("attribute %s is outside the supported static-prop subset", attr)
+					}
+				}
+			}
+			if err := doc.bindMaterial(&mesh, prim.Material); err != nil {
+				return Mesh{}, err
 			}
 			posIdx, ok := prim.Attributes["POSITION"]
 			if !ok {
@@ -417,14 +431,18 @@ func (m mat4) applyNormal(n Vec3) Vec3 {
 	r0 := Vec3{m[0], m[4], m[8]}
 	r1 := Vec3{m[1], m[5], m[9]}
 	r2 := Vec3{m[2], m[6], m[10]}
-	// Columns of the cofactor matrix are cross products of row pairs.
+	// Rows of the cofactor matrix are cross products of row pairs;
+	// the inverse-transpose is cofactor/determinant, so each output
+	// component is the dot of one cofactor row with the normal.
+	// (Applying the rows as columns transposes the cofactor and
+	// rotates normals the wrong way.) A negative determinant
+	// (reflection) flips the sign back.
 	c0 := cross(r1, r2)
 	c1 := cross(r2, r0)
 	c2 := cross(r0, r1)
-	out := Vec3{
-		c0[0]*n[0] + c1[0]*n[1] + c2[0]*n[2],
-		c0[1]*n[0] + c1[1]*n[1] + c2[1]*n[2],
-		c0[2]*n[0] + c1[2]*n[1] + c2[2]*n[2],
+	out := Vec3{dot(c0, n), dot(c1, n), dot(c2, n)}
+	if det := dot(r0, c0); det < 0 {
+		out = Vec3{-out[0], -out[1], -out[2]}
 	}
 	if length := math.Sqrt(dot(out, out)); length > 0 {
 		out = Vec3{out[0] / length, out[1] / length, out[2] / length}
@@ -463,4 +481,93 @@ func nodeMatrix(matrix, translation, rotation, scale []float64) mat4 {
 		r[2] * s[2], r[5] * s[2], r[8] * s[2], 0,
 		t[0], t[1], t[2], 1,
 	}
+}
+
+// bindMaterial records a primitive's material binding in the supported
+// subset: one shared pbrMetallicRoughness material with scalar factors
+// and no textures/extensions. Anything else marks the mesh lossy for
+// export (still inspectable) instead of silently dropping it.
+func (d *glbDocument) bindMaterial(mesh *Mesh, idx *int) error {
+	if idx == nil {
+		if mesh.Material != nil && mesh.LossyExport == "" {
+			mesh.LossyExport = "primitives mix material-bound and unbound geometry"
+		}
+		return nil
+	}
+	if *idx < 0 || *idx >= len(d.Materials) {
+		return fmt.Errorf("props: GLB material %d of %d", *idx, len(d.Materials))
+	}
+	raw := d.Materials[*idx]
+	mat := &Material{BaseColorFactor: [4]float64{1, 1, 1, 1}}
+	lossy := ""
+	for key, value := range raw {
+		switch key {
+		case "name":
+			_ = json.Unmarshal(value, &mat.Name)
+		case "doubleSided":
+			_ = json.Unmarshal(value, &mat.DoubleSided)
+		case "alphaMode":
+			var mode string
+			_ = json.Unmarshal(value, &mode)
+			if mode != "" && mode != "OPAQUE" {
+				lossy = "material alphaMode " + mode + " is outside the supported subset"
+			}
+		case "pbrMetallicRoughness":
+			var pbr map[string]json.RawMessage
+			if err := json.Unmarshal(value, &pbr); err != nil {
+				lossy = "material pbrMetallicRoughness is not an object"
+				break
+			}
+			for pk, pv := range pbr {
+				switch pk {
+				case "baseColorFactor":
+					var rgba [4]float64
+					if err := json.Unmarshal(pv, &rgba); err == nil {
+						mat.BaseColorFactor = rgba
+					} else {
+						lossy = "material baseColorFactor is not RGBA"
+					}
+				case "metallicFactor":
+					var f float64
+					if err := json.Unmarshal(pv, &f); err == nil {
+						mat.MetallicFactor = &f
+					}
+				case "roughnessFactor":
+					var f float64
+					if err := json.Unmarshal(pv, &f); err == nil {
+						mat.RoughnessFactor = &f
+					}
+				default:
+					lossy = "material pbrMetallicRoughness." + pk + " (texture or extension) is outside the supported subset"
+				}
+			}
+		default:
+			lossy = "material field " + key + " is outside the supported subset"
+		}
+	}
+	if lossy != "" {
+		if mesh.LossyExport == "" {
+			mesh.LossyExport = lossy
+		}
+		return nil
+	}
+	if mesh.Material == nil {
+		mesh.Material = mat
+		return nil
+	}
+	a, b := mesh.Material, mat
+	same := a.Name == b.Name && a.BaseColorFactor == b.BaseColorFactor &&
+		a.DoubleSided == b.DoubleSided &&
+		(a.MetallicFactor == nil) == (b.MetallicFactor == nil) &&
+		(a.RoughnessFactor == nil) == (b.RoughnessFactor == nil)
+	if same && a.MetallicFactor != nil {
+		same = *a.MetallicFactor == *b.MetallicFactor
+	}
+	if same && a.RoughnessFactor != nil {
+		same = *a.RoughnessFactor == *b.RoughnessFactor
+	}
+	if !same && mesh.LossyExport == "" {
+		mesh.LossyExport = "multiple distinct materials are outside the supported single-material subset"
+	}
+	return nil
 }

@@ -360,6 +360,11 @@ func doPropInspectContext(ctx context.Context, op string, data []byte) (any, []s
 		result["input_sha256"] = digestBefore
 		result["input_unchanged"] = digestAfter == digestBefore
 	}
+	if r.OutputPath != "" && welded.Mesh.LossyExport != "" &&
+		!strings.EqualFold(filepath.Ext(r.OutputPath), ".glb") {
+		return nil, nil, failure("invalid_request",
+			"refusing lossy mesh-record export: "+welded.Mesh.LossyExport, nil)
+	}
 	if r.OutputPath != "" {
 		// A .glb output is a downstream-usable prop: split corner
 		// attributes are serialized as render vertices, preserved

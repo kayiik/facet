@@ -26,6 +26,9 @@ func WriteGLB(m Mesh) ([]byte, error) {
 	if m.Deforming {
 		return nil, fmt.Errorf("%w: %q", ErrDeforming, m.Name)
 	}
+	if m.LossyExport != "" {
+		return nil, fmt.Errorf("props: refusing lossy GLB export of %q: %s", m.Name, m.LossyExport)
+	}
 	type renderVertex struct {
 		pos    Vec3
 		normal Vec3
@@ -82,17 +85,16 @@ func WriteGLB(m Mesh) ([]byte, error) {
 	if name == "" {
 		name = "prop"
 	}
+	primitive := map[string]any{
+		"attributes": map[string]int{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+		"indices":    3, "mode": 4,
+	}
 	doc := map[string]any{
-		"asset":  map[string]any{"version": "2.0", "generator": "facet props"},
-		"scene":  0,
-		"scenes": []any{map[string]any{"nodes": []int{0}}},
-		"nodes":  []any{map[string]any{"mesh": 0, "name": name}},
-		"meshes": []any{map[string]any{"name": name, "primitives": []any{
-			map[string]any{
-				"attributes": map[string]int{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
-				"indices":    3, "mode": 4,
-			},
-		}}},
+		"asset":   map[string]any{"version": "2.0", "generator": "facet props"},
+		"scene":   0,
+		"scenes":  []any{map[string]any{"nodes": []int{0}}},
+		"nodes":   []any{map[string]any{"mesh": 0, "name": name}},
+		"meshes":  []any{map[string]any{"name": name, "primitives": []any{primitive}}},
 		"buffers": []any{map[string]any{"byteLength": bin.Len()}},
 		"bufferViews": []any{
 			map[string]any{"buffer": 0, "byteOffset": posOff, "byteLength": posLen},
@@ -107,6 +109,24 @@ func WriteGLB(m Mesh) ([]byte, error) {
 			map[string]any{"bufferView": 2, "componentType": 5126, "count": len(verts), "type": "VEC2"},
 			map[string]any{"bufferView": 3, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
 		},
+	}
+	if m.Material != nil {
+		pbr := map[string]any{"baseColorFactor": m.Material.BaseColorFactor}
+		if m.Material.MetallicFactor != nil {
+			pbr["metallicFactor"] = *m.Material.MetallicFactor
+		}
+		if m.Material.RoughnessFactor != nil {
+			pbr["roughnessFactor"] = *m.Material.RoughnessFactor
+		}
+		material := map[string]any{"pbrMetallicRoughness": pbr}
+		if m.Material.Name != "" {
+			material["name"] = m.Material.Name
+		}
+		if m.Material.DoubleSided {
+			material["doubleSided"] = true
+		}
+		doc["materials"] = []any{material}
+		primitive["material"] = 0
 	}
 	jsonChunk, err := json.Marshal(doc)
 	if err != nil {
