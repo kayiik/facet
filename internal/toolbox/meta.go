@@ -54,6 +54,7 @@ var toolMeta = map[string]Meta{
 	"media_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
 	"audio_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
 	"frame_sample":      {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
+	"scene3d_contact":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"scene_detect":      {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
 	"scene3d_inspect":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"visual_qa":         {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
