@@ -50,12 +50,39 @@ func issue172File(t *testing.T, dir, name string) string {
 	return path
 }
 
+// issue172SameFile compares filesystem identity rather than path spellings:
+// Windows may spell one temp directory with an 8.3 short name (RUNNER~1) in
+// one place and its long canonical form (runneradmin) in another, even though
+// both name the same file.
+func issue172SameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
+// The artifact comparison must keep rejecting a sidecar reported at a
+// different destination, and one absent from artifacts altogether.
+func TestIssue172SidecarIdentityDetectsWrongOrMissingArtifact(t *testing.T) {
+	dir := t.TempDir()
+	want := issue172File(t, dir, "cues.json")
+	wrong := issue172File(t, dir, "other.json")
+	if !issue172SameFile(want, want) {
+		t.Fatal("an existing expected sidecar did not match itself")
+	}
+	if issue172SameFile(wrong, want) {
+		t.Fatal("a sidecar at a different destination matched the expected path")
+	}
+	if issue172SameFile(filepath.Join(dir, "missing.json"), want) {
+		t.Fatal("a missing sidecar matched the expected path")
+	}
+}
+
 // A nested field the decoder matches case-insensitively must be classified by
 // the same path policy as its canonical spelling. output_review's
 // coverage.timing_path is an output key, so an external value is refused; the
 // case variant used to reach the estimate untouched (issue #172 case 1).
 func TestIssue172OutputReviewNestedCaseVariantIsCanonicalizedAndConfined(t *testing.T) {
-	root := t.TempDir()
+	root := testRoot(t)
 	external := t.TempDir()
 	issue172File(t, root, "clip.mp4")
 	issue172File(t, external, "timing.json")
@@ -157,7 +184,7 @@ func TestIssue172OutputReviewNestedCaseVariantIsCanonicalizedAndConfined(t *test
 // against the root in any casing, and refuse a disagreement with input_path
 // before running (issue #172 case 2).
 func TestIssue172LegacyInputAliasesResolveAgainstRootRegardlessOfCase(t *testing.T) {
-	root := t.TempDir()
+	root := testRoot(t)
 	external := t.TempDir()
 	issue172File(t, root, "clip.mp4")
 	issue172File(t, external, "outside.mp4")
@@ -297,7 +324,7 @@ func TestIssue172LegacyInputAliasesResolveAgainstRootRegardlessOfCase(t *testing
 // sidecar must be described with the same measured provenance as every other
 // artifact, not omitted from the envelope (issue #172 case 3).
 func TestIssue172SubtitleGenSidecarArtifactProvenance(t *testing.T) {
-	root := t.TempDir()
+	root := testRoot(t)
 	cs := issue172Session(t, Options{Root: root})
 	// The beats item uses case variants for both of its fields, so the array
 	// and object walk is exercised by a real tool request.
@@ -316,7 +343,7 @@ func TestIssue172SubtitleGenSidecarArtifactProvenance(t *testing.T) {
 	wantCues := filepath.Join(root, "captions", "cues.json")
 	var cues *toolbox.Artifact
 	for i := range env.Artifacts {
-		if samePath(env.Artifacts[i].Path, wantCues) {
+		if issue172SameFile(env.Artifacts[i].Path, wantCues) {
 			cues = &env.Artifacts[i]
 		}
 	}
@@ -344,7 +371,7 @@ func TestIssue172SubtitleGenSidecarArtifactProvenance(t *testing.T) {
 }
 
 func TestIssue172SubtitleGenRefusesExternalSidecarBeforeWriting(t *testing.T) {
-	root := t.TempDir()
+	root := testRoot(t)
 	external := t.TempDir()
 	cs := issue172Session(t, Options{Root: root})
 	sentinel := []byte("{\"version\":\"1.0\",\"cues\":[]}\n")
@@ -432,7 +459,7 @@ func TestIssue172SubtitleGenRefusesExternalSidecarBeforeWriting(t *testing.T) {
 // conflicting spellings refused before the runner, which stands in for the
 // provider here (no network or live TTS call).
 func TestIssue172EdgeTTSCaseAliasesRefusedBeforeRunner(t *testing.T) {
-	root := t.TempDir()
+	root := testRoot(t)
 	external := t.TempDir()
 	rec := &recorder{}
 	setRunner(t, rec.run)
