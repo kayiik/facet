@@ -376,6 +376,24 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	if !isObject {
 		return trimmed, nil
 	}
+	// The tools' decoder matches field names case-insensitively
+	// (encoding/json), while every policy in this server — output
+	// normalization, path classification, confinement — keys on the
+	// canonical names in the tool's declared schema. A case variant
+	// such as "Draft_Path" therefore reached the executor as a field
+	// the boundary never saw: scene3d_prepare read its draft from a
+	// case-variant key, no canonical out_path existed to normalize or
+	// confine, and the executor overwrote the draft in place wherever
+	// it lived (PR #171 retest, comment 7871754808). Policy: one
+	// canonical spelling per field at this boundary, applied before
+	// any other processing — a key that case-folds to a declared
+	// field is rewritten to the canonical name, and two spellings of
+	// one field in a single request are refused as conflicting,
+	// whatever their values.
+	if conflict := canonicalizeArgKeys(tool, args); conflict != "" {
+		o := failure(tool, op, "invalid_request", conflict, nil)
+		return nil, &o
+	}
 	// A tool whose omitted output defaults to one of its inputs writes
 	// to that input when the field is absent — a destination the
 	// confinement walk cannot see. Declare the default explicitly so
@@ -414,6 +432,43 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 		return nil, &o
 	}
 	return data, nil
+}
+
+// canonicalizeArgKeys rewrites argument keys that case-insensitively
+// match a declared field of the tool to the field's canonical name,
+// so the boundary's literal-key policies and the tool's
+// case-insensitive decoder can never disagree about which fields
+// were supplied. It returns a refusal message when two supplied
+// keys spell the same field two ways. Keys matching no declared
+// field pass through untouched; the tool's strict decoder refuses
+// them in its own words.
+func canonicalizeArgKeys(tool string, args map[string]any) string {
+	schema, _ := inputSchema(tool)
+	props, _ := schema["properties"].(map[string]any)
+	if len(props) == 0 {
+		return ""
+	}
+	for key := range args {
+		if _, canonical := props[key]; canonical {
+			continue
+		}
+		match := ""
+		for name := range props {
+			if strings.EqualFold(key, name) {
+				match = name
+				break
+			}
+		}
+		if match == "" {
+			continue
+		}
+		if _, present := args[match]; present {
+			return "conflicting spellings of field " + match + ": both " + match + " and " + key + " supplied"
+		}
+		args[match] = args[key]
+		delete(args, key)
+	}
+	return ""
 }
 
 // lazyRoot resolves a call's allowed root the first time a path argument
