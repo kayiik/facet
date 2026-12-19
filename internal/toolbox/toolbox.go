@@ -56,6 +56,7 @@ var names = []string{
 	"recipe_install",
 	"recipe_search",
 	"reference_analyze",
+	"scene3d_inspect",
 	"scene_detect",
 	"script_check",
 	"sfx_generate",
@@ -286,16 +287,17 @@ func MayCharge(tool string) bool { return chargeableTools[tool] }
 // to be non-deterministic; it is simply unproven, and claiming a guarantee
 // nobody measured is how the false documentation in this repo got written.
 var deterministicTools = map[string]bool{
-	"video_trimmer":  true,
-	"color_grade":    true,
-	"subtitle_gen":   true,
-	"canvas_compose": true,
-	"video_compose":  true,
-	"media_probe":    true,
-	"audio_probe":    true,
-	"scene_detect":   true,
-	"frame_sample":   true,
-	"script_check":   true,
+	"video_trimmer":   true,
+	"color_grade":     true,
+	"subtitle_gen":    true,
+	"canvas_compose":  true,
+	"video_compose":   true,
+	"media_probe":     true,
+	"audio_probe":     true,
+	"scene_detect":    true,
+	"scene3d_inspect": true,
+	"frame_sample":    true,
+	"script_check":    true,
 }
 
 // Deterministic reports whether this Operation is a proven deterministic
@@ -342,7 +344,7 @@ func ChargeableTools() []string {
 var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true,
+	"script_check": true, "plan_check": true, "scene3d_inspect": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -872,6 +874,7 @@ var capabilities = map[string]string{
 	"pixabay_video":       "stock video search and download",
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
+	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
 	"source_edit":         "supplied-footage editing",
@@ -924,6 +927,9 @@ var schemas = map[string]any{
 			objectSchema([]string{"type", "count"}, map[string]any{"type": map[string]any{"const": "scenes"}, "count": map[string]any{"type": "integer", "minimum": 1}, "threshold": map[string]any{"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}}),
 		}},
 		"image_format": map[string]any{"enum": []string{"jpg", "png"}, "default": "jpg"}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 60},
+	}},
+	"scene3d_inspect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scene_path"}, "properties": map[string]any{
+		"scene_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
@@ -1257,6 +1263,13 @@ var resultSchemas = map[string]any{
 	}),
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
+	}),
+	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
+		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
+		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
 	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
@@ -1593,6 +1606,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFrameSampleContext(ctx, op, data)
 	case "scene_detect":
 		return doSceneDetectContext(ctx, op, data)
+	case "scene3d_inspect":
+		return doScene3DInspectContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":

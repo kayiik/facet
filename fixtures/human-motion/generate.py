@@ -140,7 +140,7 @@ def make_actor(fname,color,scale=1.0):
       "buffers":[{"byteLength":len(buf.data),"uri":"data:application/octet-stream;base64,"+base64.b64encode(bytes(buf.data)).decode()}],
       "bufferViews":buf.views,"accessors":buf.accs}
     path=os.path.join(OUT,fname)
-    open(path,"w").write(json.dumps(gltf,indent=1)+"\n")
+    open(path,"w",encoding="utf-8",newline="\n").write(json.dumps(gltf,indent=1)+"\n")
     return path
 def make_ball():
     buf=Buf(); pos=[]; indices=[]; R=0.11; rings,segs=10,16
@@ -160,7 +160,7 @@ def make_ball():
       "materials":[{"name":"ball","pbrMetallicRoughness":{"baseColorFactor":[0.95,0.95,0.95,1],"metallicFactor":0,"roughnessFactor":0.6}}],
       "buffers":[{"byteLength":len(buf.data),"uri":"data:application/octet-stream;base64,"+base64.b64encode(bytes(buf.data)).decode()}],
       "bufferViews":buf.views,"accessors":buf.accs}
-    path=os.path.join(OUT,"ball.gltf"); open(path,"w").write(json.dumps(gltf,indent=1)+"\n"); return path
+    path=os.path.join(OUT,"ball.gltf"); open(path,"w",encoding="utf-8",newline="\n").write(json.dumps(gltf,indent=1)+"\n"); return path
 hero=make_actor("hero.gltf",[0.13,0.27,0.45,1],1.0)
 partner=make_actor("partner.gltf",[0.55,0.16,0.16,1],0.97)
 ball=make_ball()
@@ -184,20 +184,20 @@ manifest={
            {"id":"partner-rig","path":"partner.gltf","kind":"rig","sha256":sha(partner)},
            {"id":"ball","path":"ball.gltf","kind":"mesh","sha256":sha(ball)}],
  "samples":{"still":"still.svg","motion":"motion.svg"}}
-open(os.path.join(OUT,"manifest.json"),"w").write(json.dumps(manifest,indent=2)+"\n")
+open(os.path.join(OUT,"manifest.json"),"w",encoding="utf-8",newline="\n").write(json.dumps(manifest,indent=2)+"\n")
 scene={"version":"1.0","id":"human-motion-fixture","units":"meters","axes":"right_handed_y_up",
  "assets":[{"id":a["id"],"kind":a["kind"],"path":"fixtures/human-motion/"+a["path"],"sha256":a["sha256"]} for a in manifest["assets"]],
  "actors":[{"id":"hero","asset_id":"hero-rig"},{"id":"partner","asset_id":"partner-rig"},{"id":"ball-actor","asset_id":"ball"}],
- "clips":[{"id":"run-clip","actor_id":"hero","asset_id":"hero-rig","start_frame":0,"end_frame":24},
-          {"id":"plant-clip","actor_id":"hero","asset_id":"hero-rig","start_frame":24,"end_frame":39},
-          {"id":"kick-clip","actor_id":"hero","asset_id":"hero-rig","start_frame":39,"end_frame":69},
-          {"id":"partner-idle","actor_id":"partner","asset_id":"partner-rig","start_frame":0,"end_frame":69}],
+ "clips":[{"id":"run-clip","actor_id":"hero","asset_id":"hero-rig","take":"run","start_frame":0,"end_frame":24},
+          {"id":"plant-clip","actor_id":"hero","asset_id":"hero-rig","take":"plant","start_frame":24,"end_frame":39},
+          {"id":"kick-clip","actor_id":"hero","asset_id":"hero-rig","take":"kick","start_frame":39,"end_frame":69},
+          {"id":"partner-idle","actor_id":"partner","asset_id":"partner-rig","take":"plant","start_frame":0,"end_frame":15}],
  "contacts":[{"id":"plant-foot","actor_id":"hero","other_actor_id":"ball-actor","joint":"foot_L","start_frame":24,"end_frame":69},
              {"id":"kick-contact","actor_id":"hero","other_actor_id":"ball-actor","joint":"foot_R","start_frame":49,"end_frame":55}],
  "cameras":[{"id":"cam-a","focal_length_mm":35,"look_at_actor_id":"hero"}],
  "shots":[{"id":"shot-1","camera_id":"cam-a","clip_ids":["run-clip","plant-clip","kick-clip"],"start_frame":0,"end_frame":69}],
  "delivery":{"fps":30,"width":1920,"height":1080,"start_frame":0,"end_frame":69}}
-open(os.path.join(OUT,"scene3d.json"),"w").write(json.dumps(scene,indent=2)+"\n")
+open(os.path.join(OUT,"scene3d.json"),"w",encoding="utf-8",newline="\n").write(json.dumps(scene,indent=2)+"\n")
 # SVG still + motion: 2D side FK from key angles (deg, + = forward swing)
 def pose(thighR,shinR,footR,thighL,shinL,lean):
     # returns dict of 2D points (x forward, y up) meters
@@ -223,12 +223,12 @@ kick=pose(75,5,-15,8,14,16)
 still=f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480"><rect width="640" height="480" fill="#eef3f8"/><line x1="0" y1="420" x2="640" y2="420" stroke="#8aa"/><circle cx="430" cy="396" r="24" fill="#fff" stroke="#333"/>{svg_pose(kick,"#224466")}<text x="16" y="28" font-family="sans-serif" font-size="15">Facet fixture still — kick contact, adult proportions 1.94m incl. head clearance scale</text></svg>\n'
 # fix caption height
 still=still.replace("1.94m incl. head clearance scale",f"{HEIGHT:.2f}m hero")
-open(os.path.join(OUT,"still.svg"),"w").write(still)
+open(os.path.join(OUT,"still.svg"),"w",encoding="utf-8",newline="\n").write(still)
 poses=[pose(-35,20,-10,40,90,5),pose(40,90,15,-35,20,8),pose(12,18,0,-38,95,10),pose(75,5,-15,8,14,16),pose(20,35,0,10,16,8)]
 groups=""
 for i,p in enumerate(poses):
     vals=";".join("1" if j==i else "0" for j in range(len(poses)))+";"+("1" if i==0 else "0")
     groups+=f'<g opacity="{1 if i==0 else 0}">{svg_pose(p,"#224466")}<animate attributeName="opacity" values="{vals}" dur="2.3s" repeatCount="indefinite"/></g>'
 motion=f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480"><rect width="640" height="480" fill="#eef3f8"/><line x1="0" y1="420" x2="640" y2="420" stroke="#8aa"/><circle cx="430" cy="396" r="24" fill="#fff" stroke="#333"/>{groups}<text x="16" y="28" font-family="sans-serif" font-size="15">run → plant → kick motion sample (69 frames @30fps)</text></svg>\n'
-open(os.path.join(OUT,"motion.svg"),"w").write(motion)
+open(os.path.join(OUT,"motion.svg"),"w",encoding="utf-8",newline="\n").write(motion)
 print("height",HEIGHT,"assets",[(a["path"],a["sha256"][:12]) for a in manifest["assets"]])
