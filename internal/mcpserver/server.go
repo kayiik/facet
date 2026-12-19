@@ -381,9 +381,23 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	// confinement walk cannot see. Declare the default explicitly so
 	// the implied write is confined (and refused outside the root)
 	// exactly like an explicit one. scene3d_prepare prepares its draft
-	// in place when out_path is omitted.
+	// in place when out_path is omitted — and an explicitly empty or
+	// null out_path means the same thing to its executor (the empty
+	// string decodes to the in-place default), so all three spellings
+	// of "no destination given" are normalized to the draft BEFORE
+	// confinement. Without this, ""/null slipped past both the
+	// insertion (key present) and the confinement walk (empty values
+	// pass through), and the executor overwrote the draft wherever it
+	// lived (PR #170 retest, comment 7870834938).
 	if tool == "scene3d_prepare" {
-		if _, hasOut := args["out_path"]; !hasOut {
+		normalize := false
+		switch v := args["out_path"].(type) {
+		case nil:
+			normalize = true // absent or JSON null
+		case string:
+			normalize = strings.TrimSpace(v) == ""
+		}
+		if normalize {
 			if draft, ok := args["draft_path"]; ok {
 				args["out_path"] = draft
 			}

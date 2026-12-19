@@ -77,6 +77,36 @@ func TestScene3DPrepareOverMCPConfinesWrites(t *testing.T) {
 	if string(after) != string(draftBefore) {
 		t.Fatal("external draft was implicitly overwritten")
 	}
+
+	// The other spellings of "no destination given" — an explicitly
+	// empty string and a JSON null — decode to the same in-place
+	// default in the executor, so they are normalized to the draft
+	// before confinement and refused identically (PR #170 retest,
+	// comment 7870834938: both previously overwrote the external
+	// draft and reported success).
+	for _, tc := range []struct {
+		name string
+		out  any
+	}{
+		{"explicit empty out_path", ""},
+		{"explicit null out_path", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, env := call(t, cs, "scene3d_prepare", map[string]any{
+				"draft_path": extDraft, "project_dir": external, "out_path": tc.out,
+			})
+			if env.OK {
+				t.Fatalf("%s: in-place write outside the root accepted: %+v", tc.name, env)
+			}
+			after, err := os.ReadFile(extDraft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(draftBefore) {
+				t.Fatalf("%s: external draft bytes changed", tc.name)
+			}
+		})
+	}
 }
 
 func TestScene3DPrepareOverMCPRefusesAssetAlias(t *testing.T) {
@@ -100,6 +130,38 @@ func TestScene3DPrepareOverMCPRefusesAssetAlias(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatal("referenced asset bytes changed")
+	}
+}
+
+// In-place preparation inside the root stays valid under every
+// spelling of "no destination given": the draft is prepared where
+// it lives, and the result inspects clean.
+func TestScene3DPrepareOverMCPInPlaceInRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(map[string]any)
+	}{
+		{"absent", func(m map[string]any) {}},
+		{"empty", func(m map[string]any) { m["out_path"] = "" }},
+		{"null", func(m map[string]any) { m["out_path"] = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := scene3dFixtureProject(t, false)
+			draft := prepareDraft(t, root)
+			cs := connect(t, Options{Root: root}, nil)
+			args := map[string]any{"draft_path": draft, "project_dir": root}
+			tc.set(args)
+			_, env := call(t, cs, "scene3d_prepare", args)
+			if !env.OK {
+				t.Fatalf("in-root in-place preparation (%s) refused: %+v", tc.name, env)
+			}
+			_, env = call(t, cs, "scene3d_inspect", map[string]any{
+				"scene_path": draft, "project_dir": root,
+			})
+			if !env.OK {
+				t.Fatalf("in-place prepared draft (%s) does not inspect: %+v", tc.name, env)
+			}
+		})
 	}
 }
 
