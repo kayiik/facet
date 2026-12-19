@@ -146,3 +146,76 @@ func TestCheckRigidBakeGuard(t *testing.T) {
 		t.Fatalf("STEP interpolation must be refused, got %v", err)
 	}
 }
+
+// TestRigidBakePolicyAgreesAcrossRoutes pins the retested defect #126:
+// ParseMotion and CheckRigidBake must give the same accept/refuse
+// verdict on every bake under the single shared rigid policy. Node
+// scale identity uses rigidScaleIsIdentity (len 0 or 3, components
+// within 1e-4); any matrix key, animated scale and non-LINEAR
+// interpolation refuse on both routes.
+func TestRigidBakePolicyAgreesAcrossRoutes(t *testing.T) {
+	type tc struct {
+		name    string
+		mutate  func(doc map[string]any)
+		refused bool
+		want    string
+	}
+	identity := []any{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0}
+	cases := []tc{
+		{"unmodified", func(map[string]any) {}, false, ""},
+		{"scale float32 noise around 1", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{0.99999994, 1.0000002, 1.0}
+		}, false, ""},
+		{"scale within tolerance", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{1.00005, 0.99995, 1.0}
+		}, false, ""},
+		{"scale beyond tolerance", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{1.0002, 1.0, 1.0}
+		}, true, "scale"},
+		{"scale 1.01", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{1.01, 1.01, 1.01}
+		}, true, "scale"},
+		{"scale wrong shape", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{1.0, 1.0}
+		}, true, "scale"},
+		{"scale too many components", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["scale"] = []any{1.0, 1.0, 1.0, 1.0}
+		}, true, "scale"},
+		{"explicit identity matrix", func(doc map[string]any) {
+			doc["nodes"].([]any)[0].(map[string]any)["matrix"] = identity
+		}, true, "matrix"},
+		{"matrix with TRS removed", func(doc map[string]any) {
+			n := doc["nodes"].([]any)[0].(map[string]any)
+			delete(n, "translation")
+			delete(n, "rotation")
+			delete(n, "scale")
+			n["matrix"] = identity
+		}, true, "matrix"},
+		{"animated scale", func(doc map[string]any) {
+			anim := doc["animations"].([]any)[0].(map[string]any)
+			anim["channels"].([]any)[0].(map[string]any)["target"].(map[string]any)["path"] = "scale"
+		}, true, "scale"},
+		{"STEP interpolation", func(doc map[string]any) {
+			anim := doc["animations"].([]any)[0].(map[string]any)
+			anim["samplers"].([]any)[0].(map[string]any)["interpolation"] = "STEP"
+		}, true, "STEP"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc, bin := partnerDoc(t)
+			c.mutate(doc)
+			data := partnerBytes(t, doc, bin)
+			_, parseErr := ParseMotion(data)
+			rigidErr := CheckRigidBake(data)
+			if (parseErr != nil) != c.refused || (rigidErr != nil) != c.refused {
+				t.Fatalf("routes disagree with policy: want refused=%v, ParseMotion=%v, CheckRigidBake=%v",
+					c.refused, parseErr, rigidErr)
+			}
+			if c.refused {
+				if !strings.Contains(parseErr.Error(), c.want) || !strings.Contains(rigidErr.Error(), c.want) {
+					t.Fatalf("refusal should mention %q: ParseMotion=%v, CheckRigidBake=%v", c.want, parseErr, rigidErr)
+				}
+			}
+		})
+	}
+}

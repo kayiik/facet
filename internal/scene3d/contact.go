@@ -41,8 +41,9 @@ import (
 
 // CheckRigidBake reports whether a motion bake stays inside the
 // rigid subset MeasureContact can measure truthfully: no node
-// matrix, no nonidentity node scale, and no sampler interpolation
-// other than LINEAR (an absent interpolation is LINEAR in glTF).
+// matrix, no nonidentity node scale, no animated scale, and no
+// sampler interpolation other than LINEAR (an absent interpolation
+// is LINEAR in glTF).
 // It reads the bake's document chunk only; anything it cannot
 // interpret is refused rather than waved through.
 func CheckRigidBake(data []byte) error {
@@ -66,24 +67,21 @@ func CheckRigidBake(data []byte) error {
 	}
 	var g struct {
 		Nodes []struct {
-			Name  string    `json:"name"`
-			Scale []float64 `json:"scale"`
+			Name   string          `json:"name"`
+			Scale  []float64       `json:"scale"`
+			Matrix json.RawMessage `json:"matrix"`
 		} `json:"nodes"`
 		Animations []struct {
 			Name     string `json:"name"`
+			Channels []struct {
+				Target struct {
+					Path string `json:"path"`
+				} `json:"target"`
+			} `json:"channels"`
 			Samplers []struct {
 				Interpolation string `json:"interpolation"`
 			} `json:"samplers"`
 		} `json:"animations"`
-	}
-	// Presence of "matrix" cannot be told from an empty slice, so
-	// decode nodes twice: once typed, once as raw maps for key
-	// presence.
-	var raw struct {
-		Nodes []map[string]any `json:"nodes"`
-	}
-	if err := json.Unmarshal(doc, &raw); err != nil {
-		return fmt.Errorf("contact: invalid bake document: %w", err)
 	}
 	if err := json.Unmarshal(doc, &g); err != nil {
 		return fmt.Errorf("contact: invalid bake document: %w", err)
@@ -93,25 +91,23 @@ func CheckRigidBake(data []byte) error {
 		if name == "" {
 			name = fmt.Sprintf("node %d", i)
 		}
-		if i < len(raw.Nodes) {
-			if _, ok := raw.Nodes[i]["matrix"]; ok {
-				return fmt.Errorf("contact: bake node %q uses a matrix transform; only rigid translation/rotation bakes are measurable", name)
-			}
+		if rigidMatrixRefused(n.Matrix) {
+			return fmt.Errorf("contact: bake node %q uses a matrix transform; only rigid translation/rotation bakes are measurable", name)
 		}
-		for _, s := range n.Scale {
-			// Identity is judged with an absolute tolerance of
-			// 1e-4: real bakes carry float32 export noise around
-			// 1 (observed up to ~2e-6 from matrix decomposition),
-			// which bounds the measurement error it can cause to
-			// ~1e-5 m at these distances — far under any declared
-			// tolerance — while any scale that could actually move
-			// a measurement (1.01, 2, ...) is refused.
-			if math.Abs(s-1) > 1e-4 {
-				return fmt.Errorf("contact: bake node %q has nonidentity scale %v; world-space measurement would be false, refusing", name, n.Scale)
-			}
+		// Identity is judged by the shared rigid-bake helper
+		// (rigidScaleIsIdentity, 1e-4 tolerance for float32 export
+		// noise) — the same verdict ParseMotion gives, so the
+		// measurement and bake routes never disagree on a bake.
+		if !rigidScaleIsIdentity(n.Scale) {
+			return fmt.Errorf("contact: bake node %q has nonidentity scale %v; world-space measurement would be false, refusing", name, n.Scale)
 		}
 	}
 	for _, anim := range g.Animations {
+		for _, ch := range anim.Channels {
+			if ch.Target.Path == "scale" {
+				return fmt.Errorf("contact: clip %q animates scale; only rigid bakes are measurable", anim.Name)
+			}
+		}
 		for _, s := range anim.Samplers {
 			if s.Interpolation != "" && s.Interpolation != "LINEAR" {
 				return fmt.Errorf("contact: clip %q uses %s interpolation; only LINEAR bakes are measurable", anim.Name, s.Interpolation)

@@ -311,3 +311,72 @@ func TestMotionParseGLB(t *testing.T) {
 		t.Fatalf("GLB pose %+v != glTF pose %+v", a["foot_R"], b["foot_R"])
 	}
 }
+
+// #126 false-pass controls: a foot below its target, a contact window
+// falling between regular samples, and a missing marker must all be
+// rejected, not skipped. GroundY is set from the foot's height at the
+// window start so the intended signed gap is exact.
+func TestMotionContactInspectionControls(t *testing.T) {
+	m := loadMotion(t, filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
+	cases := []struct {
+		name       string
+		start, end float64
+		samples    int
+		joint      string
+		gap        float64 // intended signed separation at start
+		wantOK     bool
+	}{
+		{"zero gap at start", 0, 0, 31, "foot_L", 0, true},
+		{"above target at start", 0, 0, 31, "foot_L", 0.05, false},
+		{"below target at start", 0, 0, 31, "foot_L", -0.05, false},
+		{"above target between samples", 1.0 / 60, 1.0 / 60, 31, "foot_L", 0.05, false},
+		{"below target between samples", 1.0 / 60, 1.0 / 60, 31, "foot_L", -0.05, false},
+		{"narrow missed window", 0.015, 0.018, 31, "foot_L", 0.05, false},
+		{"missing marker between samples", 1.0 / 60, 1.0 / 60, 31, "nonexistent_marker", 0.05, false},
+		{"missing marker on sample", 1.0 / 60, 1.0 / 60, 61, "nonexistent_marker", 0.05, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			poses, err := m.Sample("kick_retargeted", tc.start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := kickOptions(poses["foot_L"].Position[1] - tc.gap)
+			opts.ContactJoint = tc.joint
+			opts.ContactStart, opts.ContactEnd = tc.start, tc.end
+			opts.Samples = tc.samples
+			rep, err := m.Inspect("kick_retargeted", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK() != tc.wantOK {
+				t.Fatalf("OK=%v flags=%v separation=%+.6f samples=%d, want OK=%v",
+					rep.OK(), rep.Flags, rep.ContactSeparation, rep.ContactSamples, tc.wantOK)
+			}
+			if tc.joint == "foot_L" {
+				if rep.ContactSamples == 0 {
+					t.Fatal("contact window was not measured")
+				}
+				if math.Abs(rep.ContactSeparation-tc.gap) > 0.001 {
+					t.Fatalf("signed separation %+.6fm, want %+.3fm", rep.ContactSeparation, tc.gap)
+				}
+			} else if !strings.Contains(strings.Join(rep.Flags, "; "), "not in skeleton") {
+				t.Fatalf("missing marker flags %v, want not-in-skeleton", rep.Flags)
+			}
+		})
+	}
+	// Invalid bounds fail explicitly instead of measuring nothing.
+	for _, tc := range []struct{ start, end float64 }{{0.5, 0.4}, {-0.1, 0.5}, {0.5, 1.1}} {
+		opts := kickOptions(0.05)
+		opts.ContactStart, opts.ContactEnd = tc.start, tc.end
+		rep, err := m.Inspect("kick_retargeted", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.OK() || rep.ContactSamples != 0 ||
+			!strings.Contains(strings.Join(rep.Flags, "; "), "outside clip") {
+			t.Fatalf("window [%v,%v]: flags=%v samples=%d, want explicit outside-clip flag",
+				tc.start, tc.end, rep.Flags, rep.ContactSamples)
+		}
+	}
+}

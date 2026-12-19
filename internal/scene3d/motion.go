@@ -85,10 +85,12 @@ type Motion struct {
 
 type gltfFile struct {
 	Nodes []struct {
-		Name        string    `json:"name"`
-		Translation []float64 `json:"translation"`
-		Rotation    []float64 `json:"rotation"`
-		Children    []int     `json:"children"`
+		Name        string          `json:"name"`
+		Translation []float64       `json:"translation"`
+		Rotation    []float64       `json:"rotation"`
+		Scale       []float64       `json:"scale"`
+		Matrix      json.RawMessage `json:"matrix"`
+		Children    []int           `json:"children"`
 	} `json:"nodes"`
 	Animations []struct {
 		Name     string `json:"name"`
@@ -100,10 +102,24 @@ type gltfFile struct {
 			} `json:"target"`
 		} `json:"channels"`
 		Samplers []struct {
-			Input  int `json:"input"`
-			Output int `json:"output"`
+			Input         int    `json:"input"`
+			Output        int    `json:"output"`
+			Interpolation string `json:"interpolation"`
 		} `json:"samplers"`
 	} `json:"animations"`
+	Meshes []struct {
+		Primitives []struct {
+			Attributes map[string]int   `json:"attributes"`
+			Indices    *int             `json:"indices"`
+			Targets    []map[string]int `json:"targets"`
+		} `json:"primitives"`
+	} `json:"meshes"`
+	Skins []struct {
+		InverseBindMatrices *int `json:"inverseBindMatrices"`
+	} `json:"skins"`
+	Images []struct {
+		BufferView *int `json:"bufferView"`
+	} `json:"images"`
 	Accessors []struct {
 		BufferView    int    `json:"bufferView"`
 		ByteOffset    int    `json:"byteOffset"`
@@ -121,6 +137,40 @@ type gltfFile struct {
 		URI        string `json:"uri"`
 		ByteLength int    `json:"byteLength"`
 	} `json:"buffers"`
+}
+
+// rigidScaleTolerance is the shared identity tolerance for node
+// scale in a rigid bake: components within this distance of 1 are
+// float32 export noise (observed up to ~2e-6), bounding the error
+// ignoring them can cause to ~1e-5 m at shot distances, while any
+// scale that could actually move a measurement refuses.
+const rigidScaleTolerance = 1e-4
+
+// rigidScaleIsIdentity reports whether a node's declared scale is
+// identity under the shared rigid-bake policy. An absent scale is
+// identity in glTF; a present one must have exactly three components,
+// each within rigidScaleTolerance of 1.
+func rigidScaleIsIdentity(scale []float64) bool {
+	if len(scale) == 0 {
+		return true
+	}
+	if len(scale) != 3 {
+		return false
+	}
+	for _, s := range scale {
+		if math.Abs(s-1) > rigidScaleTolerance {
+			return false
+		}
+	}
+	return true
+}
+
+// rigidMatrixRefused reports whether a node declares a matrix transform.
+// Any matrix key refuses, including an explicit identity matrix: the
+// rigid subset composes translation/rotation only, and both ParseMotion
+// and CheckRigidBake must give the same verdict on it.
+func rigidMatrixRefused(matrix json.RawMessage) bool {
+	return len(matrix) > 0
 }
 
 // ParseMotion parses a motion bake: binary GLB (what BoneDry exports)
@@ -158,6 +208,36 @@ func ParseMotion(data []byte) (*Motion, error) {
 	var g gltfFile
 	if err := json.Unmarshal(doc, &g); err != nil {
 		return nil, fmt.Errorf("motion: invalid glTF: %w", err)
+	}
+	// Shared rigid-bake policy (one verdict for the #126 bake, the
+	// #168 contact measurement and scene inspection): Sample composes
+	// translation/rotation only, so anything it cannot evaluate must
+	// refuse explicitly rather than silently report unscaled world
+	// positions. Node scale counts as identity iff every component is
+	// within rigidScaleTolerance of 1 (float32 export noise; the
+	// private #127 bake carries up to ~2e-6); beyond that, matrix
+	// nodes, animated scale and non-LINEAR interpolation all refuse.
+	// CheckRigidBake applies the same helper at measurement entry, so
+	// no two routes give opposite verdicts on the same bake.
+	for _, n := range g.Nodes {
+		if !rigidScaleIsIdentity(n.Scale) {
+			return nil, fmt.Errorf("motion: node %q has nonidentity scale %v; rigid baked inputs only", n.Name, n.Scale)
+		}
+		if rigidMatrixRefused(n.Matrix) {
+			return nil, fmt.Errorf("motion: node %q uses a matrix transform; rigid baked inputs only", n.Name)
+		}
+	}
+	for _, anim := range g.Animations {
+		for _, s := range anim.Samplers {
+			if s.Interpolation != "" && s.Interpolation != "LINEAR" {
+				return nil, fmt.Errorf("motion: clip %q uses %s interpolation; LINEAR only", anim.Name, s.Interpolation)
+			}
+		}
+		for _, ch := range anim.Channels {
+			if ch.Target.Path == "scale" {
+				return nil, fmt.Errorf("motion: clip %q animates scale; rigid baked inputs only", anim.Name)
+			}
+		}
 	}
 	if bin == nil {
 		if len(g.Buffers) == 0 || g.Buffers[0].URI == "" {
@@ -503,10 +583,16 @@ type MotionReport struct {
 	// ~180 degrees), so from-rest angles are not comparable.
 	JointAngleDeg map[string]float64
 	// ContactDrift is the contact joint's largest horizontal move
-	// from its contact-start position; ContactSeparation its largest
-	// height above GroundY, both meters over the contact window.
+	// from its contact-start position, meters over the contact
+	// window. ContactSeparation is the signed height above GroundY
+	// with the largest absolute value over the window, so a foot
+	// pushed below its target reports a negative gap instead of
+	// hiding behind a maximum against zero. ContactSamples is how
+	// many contact times were actually measured; it is zero only
+	// when a flag explains why no measurement was possible.
 	ContactDrift      float64
 	ContactSeparation float64
+	ContactSamples    int
 	Flags             []string
 }
 
@@ -520,6 +606,19 @@ func (m *Motion) rootName() string {
 		}
 	}
 	return ""
+}
+
+// dedupeTimes drops sorted times within a nanosecond of the previous
+// kept time, so declared endpoints that coincide with regular samples
+// are measured once.
+func dedupeTimes(times []float64) []float64 {
+	out := times[:0]
+	for _, t := range times {
+		if len(out) == 0 || t-out[len(out)-1] > 1e-9 {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Inspect checks one clip against opts. Flags name the failure in
@@ -569,10 +668,9 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 	sort.Strings(r.MissingBones)
 	sort.Strings(r.ExtraBones)
 
-	// Sample the clip once; root travel, joint angles and the contact
-	// residual all read the same poses a player would show.
+	// Sample the clip once; root travel and joint angles read the
+	// same poses a player would show.
 	var rootMin, rootMax Vec3
-	var contactStart *Vec3
 	for i := 0; i < opts.Samples; i++ {
 		t := c.duration * float64(i) / float64(opts.Samples-1)
 		poses, err := m.Sample(clip, t)
@@ -588,19 +686,72 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 				rootMax[a] = math.Max(rootMax[a], root.Position[a])
 			}
 		}
-		if opts.ContactJoint != "" && t >= opts.ContactStart-1e-9 && t <= opts.ContactEnd+1e-9 {
-			pose, ok := poses[opts.ContactJoint]
-			if !ok {
-				r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
-				break
+	}
+	// Contact residual. The marker and the declared window are
+	// validated before any sampling, and the declared start and end
+	// times are always measured, so a contact window that falls
+	// between the regular sample times (or a marker that does not
+	// exist) can never pass by being skipped. A window that cannot
+	// be measured flags explicitly instead.
+	if opts.ContactJoint != "" {
+		measurable := true
+		if _, ok := m.byName[opts.ContactJoint]; !ok {
+			r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
+			measurable = false
+		}
+		if math.IsNaN(opts.ContactStart) || math.IsNaN(opts.ContactEnd) ||
+			math.IsInf(opts.ContactStart, 0) || math.IsInf(opts.ContactEnd, 0) ||
+			opts.ContactStart < -1e-9 || opts.ContactEnd < opts.ContactStart-1e-9 ||
+			opts.ContactEnd > c.duration+1e-9 {
+			r.Flags = append(r.Flags, fmt.Sprintf(
+				"contact window [%.3f, %.3f]s outside clip [0, %.3f]s; no contact measurement",
+				opts.ContactStart, opts.ContactEnd, c.duration))
+			measurable = false
+		}
+		if measurable {
+			times := []float64{opts.ContactStart, opts.ContactEnd}
+			for i := 0; i < opts.Samples; i++ {
+				t := c.duration * float64(i) / float64(opts.Samples-1)
+				if t >= opts.ContactStart-1e-9 && t <= opts.ContactEnd+1e-9 {
+					times = append(times, t)
+				}
 			}
-			if contactStart == nil {
-				p := pose.Position
-				contactStart = &p
+			sort.Float64s(times)
+			times = dedupeTimes(times)
+			var anchor *Vec3
+			for _, t := range times {
+				if t < 0 {
+					t = 0
+				}
+				if t > c.duration {
+					t = c.duration
+				}
+				poses, err := m.Sample(clip, t)
+				if err != nil {
+					return nil, err
+				}
+				pose, ok := poses[opts.ContactJoint]
+				if !ok {
+					r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
+					anchor = nil
+					r.ContactSamples = 0
+					break
+				}
+				if anchor == nil {
+					p := pose.Position
+					anchor = &p
+				}
+				drift := math.Hypot(pose.Position[0]-anchor[0], pose.Position[2]-anchor[2])
+				r.ContactDrift = math.Max(r.ContactDrift, drift)
+				sep := pose.Position[1] - opts.GroundY
+				if r.ContactSamples == 0 || math.Abs(sep) > math.Abs(r.ContactSeparation) {
+					r.ContactSeparation = sep
+				}
+				r.ContactSamples++
 			}
-			drift := math.Hypot(pose.Position[0]-contactStart[0], pose.Position[2]-contactStart[2])
-			r.ContactDrift = math.Max(r.ContactDrift, drift)
-			r.ContactSeparation = math.Max(r.ContactSeparation, pose.Position[1]-opts.GroundY)
+			if r.ContactSamples == 0 && len(r.Flags) == 0 {
+				r.Flags = append(r.Flags, "contact window contains no measurable sample")
+			}
 		}
 	}
 	for a := 0; a < 3; a++ {
@@ -639,8 +790,8 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 		if r.ContactDrift > opts.Tolerance {
 			r.Flags = append(r.Flags, fmt.Sprintf("contact drift %.3fm over %.3fm tolerance", r.ContactDrift, opts.Tolerance))
 		}
-		if r.ContactSeparation > opts.Tolerance {
-			r.Flags = append(r.Flags, fmt.Sprintf("contact separation %.3fm over %.3fm tolerance", r.ContactSeparation, opts.Tolerance))
+		if math.Abs(r.ContactSeparation) > opts.Tolerance {
+			r.Flags = append(r.Flags, fmt.Sprintf("contact separation %+.3fm outside ±%.3fm tolerance", r.ContactSeparation, opts.Tolerance))
 		}
 	}
 	return r, nil
