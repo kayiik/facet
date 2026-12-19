@@ -376,20 +376,56 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	if !isObject {
 		return trimmed, nil
 	}
+	// The tools' decoder matches field names case-insensitively
+	// (encoding/json), while every policy in this server — output
+	// normalization, path classification, confinement — keys on the
+	// canonical names in the tool's declared schema. A case variant
+	// such as "Draft_Path" therefore reached the executor as a field
+	// the boundary never saw: scene3d_prepare read its draft from a
+	// case-variant key, no canonical out_path existed to normalize or
+	// confine, and the executor overwrote the draft in place wherever
+	// it lived (PR #171 retest, comment 7871754808). The same gap
+	// yawned wider for legacy decoder aliases the schema does not
+	// declare at all (edge_tts "output"): not even the exact spelling
+	// was a schema field, so its case variants passed every policy
+	// and wrote outside the root. Policy: one canonical spelling per
+	// accepted field at this boundary, applied before any other
+	// processing — a key that case-folds to a declared field or a
+	// registered alias is rewritten to the canonical name, aliases
+	// resolve to their canonical fields, and two spellings of one
+	// field in a single request are refused as conflicting.
+	if conflict := canonicalizeArgKeys(tool, args); conflict != "" {
+		o := failure(tool, op, "invalid_request", conflict, nil)
+		return nil, &o
+	}
 	// A tool whose omitted output defaults to one of its inputs writes
 	// to that input when the field is absent — a destination the
 	// confinement walk cannot see. Declare the default explicitly so
 	// the implied write is confined (and refused outside the root)
 	// exactly like an explicit one. scene3d_prepare prepares its draft
-	// in place when out_path is omitted.
+	// in place when out_path is omitted — and an explicitly empty or
+	// null out_path means the same thing to its executor (the empty
+	// string decodes to the in-place default), so all three spellings
+	// of "no destination given" are normalized to the draft BEFORE
+	// confinement. Without this, ""/null slipped past both the
+	// insertion (key present) and the confinement walk (empty values
+	// pass through), and the executor overwrote the draft wherever it
+	// lived (PR #170 retest, comment 7870834938).
 	if tool == "scene3d_prepare" {
-		if _, hasOut := args["out_path"]; !hasOut {
+		normalize := false
+		switch v := args["out_path"].(type) {
+		case nil:
+			normalize = true // absent or JSON null
+		case string:
+			normalize = strings.TrimSpace(v) == ""
+		}
+		if normalize {
 			if draft, ok := args["draft_path"]; ok {
 				args["out_path"] = draft
 			}
 		}
 	}
-	confined, refusal := confineArguments(root, args)
+	confined, refusal := confineArguments(tool, root, args)
 	if refusal != nil {
 		o := failure(tool, op, refusal.code(), refusal.message(), refusal.details())
 		return nil, &o
@@ -400,6 +436,74 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 		return nil, &o
 	}
 	return data, nil
+}
+
+// canonicalizeArgKeys rewrites argument keys that case-insensitively
+// match a field the tool's decoder accepts to that field's canonical
+// name, so the boundary's literal-key policies and the tool's
+// case-insensitive decoder can never disagree about which fields
+// were supplied. The accepted names are the declared schema fields
+// plus the legacy decoder aliases (toolbox.FieldAliases): an alias
+// the schema does not declare is still a field the decoder honors,
+// so its case variants are folded too, and the alias itself is then
+// resolved to its canonical field — one name per destination for
+// every downstream policy. It returns a refusal message when two
+// supplied keys spell the same field two ways, or when an alias and
+// its canonical field name the same destination with different
+// values. Keys matching no accepted field pass through untouched;
+// the tool's strict decoder refuses them in its own words.
+func canonicalizeArgKeys(tool string, args map[string]any) string {
+	schema, _ := inputSchema(tool)
+	props, _ := schema["properties"].(map[string]any)
+	aliases := toolbox.FieldAliases(tool)
+	if len(props) == 0 && len(aliases) == 0 {
+		return ""
+	}
+	fold := func(key string) (string, bool) {
+		if _, ok := props[key]; ok {
+			return key, true
+		}
+		if _, ok := aliases[key]; ok {
+			return key, true
+		}
+		for name := range props {
+			if strings.EqualFold(key, name) {
+				return name, true
+			}
+		}
+		for name := range aliases {
+			if strings.EqualFold(key, name) {
+				return name, true
+			}
+		}
+		return "", false
+	}
+	for key := range args {
+		name, known := fold(key)
+		if !known || name == key {
+			continue
+		}
+		if _, present := args[name]; present {
+			return "conflicting spellings of field " + name + ": both " + name + " and " + key + " supplied"
+		}
+		args[name] = args[key]
+		delete(args, key)
+	}
+	for alias, canonical := range aliases {
+		value, present := args[alias]
+		if !present {
+			continue
+		}
+		if existing, clash := args[canonical]; clash {
+			if !reflect.DeepEqual(existing, value) {
+				return "conflicting fields " + alias + " and " + canonical + ": both name a destination with different values"
+			}
+		} else {
+			args[canonical] = value
+		}
+		delete(args, alias)
+	}
+	return ""
 }
 
 // lazyRoot resolves a call's allowed root the first time a path argument
