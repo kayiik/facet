@@ -25,9 +25,9 @@ type fixtureManifest struct {
 	} `json:"scale"`
 	Joints []string `json:"joints"`
 	Clips  []struct {
-		ID             string `json:"id"`
+		ID             string  `json:"id"`
 		DurationSecond float64 `json:"duration_seconds"`
-		Frames         [2]int `json:"frames"`
+		Frames         [2]int  `json:"frames"`
 	} `json:"clips"`
 	Assets []struct {
 		ID     string `json:"id"`

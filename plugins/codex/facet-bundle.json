@@ -40,6 +40,8 @@
     "piper_tts",
     "pixabay_video",
     "plan_check",
+    "prop_create",
+    "prop_inspect",
     "recipe_describe",
     "recipe_install",
     "recipe_search",
