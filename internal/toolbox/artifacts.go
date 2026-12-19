@@ -38,7 +38,9 @@ type Artifact struct {
 // carry them.
 var (
 	// artifactFields are top-level string fields holding one produced file.
-	artifactFields = []string{"output", "output_path"}
+	// cues_output is subtitle_gen's written cues.json sidecar, as distinct
+	// from its subtitle output; both are files the run produced.
+	artifactFields = []string{"output", "output_path", "cues_output"}
 	// artifactLists are top-level string arrays of produced files.
 	artifactLists = []string{"files"}
 	// artifactArrays are top-level arrays of objects; artifactItemFields are

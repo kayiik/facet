@@ -17,7 +17,11 @@ package toolbox
 // schema does declare, is drift. TestFieldAliasesMatchDecoders pins
 // both directions.
 var fieldAliases = map[string]map[string]string{
-	"edge_tts": {"output": "output_path"},
+	"edge_tts":       {"output": "output_path"},
+	"audio_probe":    {"input": "input_path"},
+	"scene_detect":   {"input": "input_path"},
+	"silence_cutter": {"input": "input_path"},
+	"visual_qa":      {"input": "input_path"},
 }
 
 // FieldAliases returns the legacy decoder aliases for a tool:

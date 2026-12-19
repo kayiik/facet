@@ -129,3 +129,51 @@ func TestArtifactsAppearOnlyWhenProduced(t *testing.T) {
 		t.Fatalf("a failed run described artifacts: %+v", failed)
 	}
 }
+
+// subtitle_gen writes a cues.json sidecar beside its subtitle output when
+// beats are given. Both files are produced by the run and both must carry
+// measured provenance, not just the subtitle output (issue #172).
+func TestSubtitleGenDescribesCuesSidecar(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "captions", "hello.srt")
+	cues := filepath.Join(dir, "captions", "cues.json")
+	request, _ := json.Marshal(map[string]any{
+		"segments":    []any{map[string]any{"text": "Hello from Facet", "start": 0, "end": 1.5}},
+		"beats":       []any{map[string]any{"id": "b1", "anchor_word": "Hello"}},
+		"output_path": out,
+		"cues_path":   cues,
+	})
+	env := RunContext(context.Background(), "subtitle_gen", request)
+	if !env.OK {
+		t.Fatalf("subtitle_gen failed: %+v", env)
+	}
+	assertArtifacts(t, "subtitle_gen", env, 2)
+	var sidecar *Artifact
+	for i := range env.Artifacts {
+		if sameFile(env.Artifacts[i].Path, cues) {
+			sidecar = &env.Artifacts[i]
+		}
+	}
+	if sidecar == nil {
+		t.Fatalf("cues sidecar missing from artifacts: %+v", env.Artifacts)
+	}
+	if sidecar.MediaType != "application/json" {
+		t.Errorf("cues media type = %q, want application/json", sidecar.MediaType)
+	}
+	var doc struct {
+		Version string `json:"version"`
+		Cues    []struct {
+			ID string `json:"id"`
+		} `json:"cues"`
+	}
+	data, err := os.ReadFile(cues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("cues sidecar is not the written document: %v", err)
+	}
+	if doc.Version != cuesFileVersion || len(doc.Cues) != 1 || doc.Cues[0].ID != "b1" {
+		t.Fatalf("cues sidecar was omitted or rewritten: %+v", doc)
+	}
+}

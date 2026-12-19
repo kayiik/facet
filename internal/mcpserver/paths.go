@@ -43,10 +43,16 @@ var remoteMediaSchemes = map[string]bool{"http": true, "https": true, "data": tr
 var pathKeys sync.Map // key -> bool, memoised projectPathKey answers
 
 // isPathKey reports whether a field named key holds a file path.
+//
+// The tools decode field names case-insensitively, so the path policy must
+// classify them the same way: "Input", "INPUT" and "input" all name the same
+// file argument, and a spelling the boundary skipped would reach the tool
+// unresolved relative to the process working directory instead of the root.
 func isPathKey(key string) bool {
 	if key == "" {
 		return false
 	}
+	key = strings.ToLower(key)
 	if extraPathKeys[key] {
 		return true
 	}
@@ -204,7 +210,7 @@ func confinePath(tool string, rootOf rootSource, key, at, value string) (string,
 				return refuse("", "is not a usable local file URL ("+err.Error()+"); give a path inside the allowed root")
 			}
 			local = p
-		case remoteMediaKeys[key] && remoteMediaSchemes[scheme]:
+		case remoteMediaKeys[strings.ToLower(key)] && remoteMediaSchemes[scheme]:
 			return value, nil
 		default:
 			return refuse("", "is a URL, but this field takes a local path inside the allowed root")
@@ -254,6 +260,7 @@ var toolOutputKeys = map[string]map[string]bool{
 
 func isOutputKey(tool, key string) bool {
 	k := strings.ToLower(key)
+	tool = strings.ToLower(strings.TrimSpace(tool))
 	return strings.HasPrefix(k, "output") || outputKeys[k] || toolOutputKeys[tool][k]
 }
 
