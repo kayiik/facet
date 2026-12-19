@@ -264,6 +264,29 @@ func BakeContactLock(data []byte, opts ContactBakeOptions) ([]byte, *ContactBake
 		return nil, nil, fmt.Errorf("motion: clip %q channel count changed between parses", opts.Clip)
 	}
 
+	// Refuse aliased outputs before altering any bytes: if a sampler
+	// output accessor this bake will write is shared with another
+	// channel (another take, or another channel in this clip), writing
+	// it would silently mutate the unselected take.
+	written := map[int]int{} // output accessor -> channel index in clip
+	for i, ch := range c.channels {
+		if topmost[ch.node] && ch.path == "translation" {
+			written[anim.Samplers[anim.Channels[i].Sampler].Output] = i
+		}
+	}
+	for ai, other := range g.Animations {
+		for ci, ch := range other.Channels {
+			if ch.Sampler < 0 || ch.Sampler >= len(other.Samplers) {
+				continue
+			}
+			out := other.Samplers[ch.Sampler].Output
+			owner, ok := written[out]
+			if ok && !(ai == animIdx && ci == owner) {
+				return nil, nil, fmt.Errorf("motion: clip %q output accessor %d is shared with clip %q channel %d; refusing to mutate aliased take data", opts.Clip, out, other.Name, ci)
+			}
+		}
+	}
+
 	newBin := append([]byte(nil), bin...)
 	shifted := map[int]bool{}
 	for i, ch := range c.channels {

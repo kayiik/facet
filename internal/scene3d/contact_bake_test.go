@@ -311,3 +311,57 @@ func TestContactBakeHierarchicalRig(t *testing.T) {
 		t.Fatalf("corrected foot at t=1 is %v, want x~0 y~0.05", foot)
 	}
 }
+
+// Shared output accessors: duplicating the animation under another name
+// (valid shared data) must refuse the bake instead of mutating the
+// unselected take. Nonidentity scale / non-LINEAR refuse at parse.
+func TestContactBakeSharedAccessorRefused(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	anims := doc["animations"].([]any)
+	dup, _ := json.Marshal(anims[0])
+	var other map[string]any
+	_ = json.Unmarshal(dup, &other)
+	other["name"] = "other_take"
+	doc["animations"] = append(anims, other)
+	shared, _ := json.Marshal(doc)
+	if _, _, err := BakeContactLock(shared, contactBakeOptions()); err == nil ||
+		!strings.Contains(err.Error(), "shared") {
+		t.Fatalf("shared-accessor bake err = %v, want explicit refusal", err)
+	}
+}
+
+func TestParseMotionRejectsScaleAndStep(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(fn func(map[string]any)) []byte {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		fn(doc)
+		out, _ := json.Marshal(doc)
+		return out
+	}
+	scaled := mutate(func(doc map[string]any) {
+		doc["nodes"].([]any)[0].(map[string]any)["scale"] = []float64{2, 2, 2}
+	})
+	if _, err := ParseMotion(scaled); err == nil || !strings.Contains(err.Error(), "scale") {
+		t.Fatalf("scaled parse err = %v", err)
+	}
+	step := mutate(func(doc map[string]any) {
+		samplers := doc["animations"].([]any)[0].(map[string]any)["samplers"].([]any)
+		samplers[0].(map[string]any)["interpolation"] = "STEP"
+	})
+	if _, err := ParseMotion(step); err == nil || !strings.Contains(err.Error(), "STEP") {
+		t.Fatalf("STEP parse err = %v", err)
+	}
+}

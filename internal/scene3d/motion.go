@@ -88,6 +88,8 @@ type gltfFile struct {
 		Name        string    `json:"name"`
 		Translation []float64 `json:"translation"`
 		Rotation    []float64 `json:"rotation"`
+		Scale       []float64 `json:"scale"`
+		Matrix      []float64 `json:"matrix"`
 		Children    []int     `json:"children"`
 	} `json:"nodes"`
 	Animations []struct {
@@ -159,6 +161,44 @@ func ParseMotion(data []byte) (*Motion, error) {
 	var g gltfFile
 	if err := json.Unmarshal(doc, &g); err != nil {
 		return nil, fmt.Errorf("motion: invalid glTF: %w", err)
+	}
+	// Shared parser validation (single change serving #126 bake and
+	// #168 contact measurement): Sample composes translation/rotation
+	// only, so anything it cannot evaluate must refuse explicitly
+	// rather than silently report unscaled world positions.
+	for _, n := range g.Nodes {
+		for _, s := range n.Scale {
+			if s != 1 {
+				return nil, fmt.Errorf("motion: node %q has nonidentity scale %v; rigid baked inputs only", n.Name, n.Scale)
+			}
+		}
+		if len(n.Matrix) > 0 {
+			identity := len(n.Matrix) == 16
+			for i, v := range n.Matrix {
+				want := 0.0
+				if i%5 == 0 {
+					want = 1
+				}
+				if v != want {
+					identity = false
+				}
+			}
+			if !identity {
+				return nil, fmt.Errorf("motion: node %q has a nonidentity matrix; rigid baked inputs only", n.Name)
+			}
+		}
+	}
+	for _, anim := range g.Animations {
+		for _, s := range anim.Samplers {
+			if s.Interpolation != "" && s.Interpolation != "LINEAR" {
+				return nil, fmt.Errorf("motion: clip %q uses %s interpolation; LINEAR only", anim.Name, s.Interpolation)
+			}
+		}
+		for _, ch := range anim.Channels {
+			if ch.Target.Path == "scale" {
+				return nil, fmt.Errorf("motion: clip %q animates scale; rigid baked inputs only", anim.Name)
+			}
+		}
 	}
 	if bin == nil {
 		if len(g.Buffers) == 0 || g.Buffers[0].URI == "" {
