@@ -31,7 +31,7 @@ From the producer:
 
 ## You write
 
-Write `projects/<name>/artifacts/review-<stage>-<round>.json` before you return, in the `review` shape (stage, round, findings with id, severity, description stating where, what and the fix, and disposition), following its schema in schemas/artifacts. For the final video you also write `projects/<name>/artifacts/final_review.json` (status, the technical, visual, audio, promise and caption checks, issues and the recommended action). Write these records before returning, in the same turn, even when the host runs you as a background task; if writing fails, say so in the return instead of claiming it was written.
+Write `projects/<name>/artifacts/review-<stage>-<round>.json` before you return, in the `review` shape (stage, round, findings with id, severity, description stating where, what and the fix, and disposition), following its schema in schemas/artifacts; set `subject` to the exact path of the record or render you reviewed. For the final video you also write `projects/<name>/artifacts/final_review.json` (status, the technical, visual, audio, promise and caption checks, issues and the recommended action), with `output_path` equal to the reviewed render, `round` set to this round, and `metadata.output_sha256` set to the render's measured `sha256` from `media_probe`. Write these records before returning, in the same turn, even when the host runs you as a background task; if writing fails, say so in the return instead of claiming it was written.
 
 ## You return
 

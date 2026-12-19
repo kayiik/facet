@@ -84,10 +84,13 @@ func TestToolKnowledgePointersExist(t *testing.T) {
 // background completion. Its guidance must require a synchronous or bounded
 // wait, name the record files as the authoritative result, and tell the
 // producer how to recover from a timeout without adding a third round.
+// Recovery must also quarantine stale records, refuse overlapping critics and
+// bind a newly written complete record to the current stage, round and output.
 func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 	for _, tc := range []struct {
-		file     string
-		required []string
+		file      string
+		required  []string
+		forbidden []string
 	}{
 		{
 			file: "skills/facet/SKILL.md",
@@ -103,6 +106,21 @@ func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 				"missing or incomplete",
 				"stop and report",
 				"two-round ceiling",
+				"only one critic active",
+				"can no longer write into the project",
+				"quarantine",
+				"target paths absent",
+				"newly written",
+				"current stage, round and artifact",
+				"`subject` matching the current review",
+				"both the stage record and `final_review.json` are required",
+				"`metadata.output_sha256`",
+				"measured `sha256`",
+				"never accept one as a substitute for the other",
+				"stale or mismatched",
+			},
+			forbidden: []string{
+				"use a complete record if it exists",
 			},
 		},
 		{
@@ -119,6 +137,22 @@ func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 				"stop and report",
 				"third round",
 				"round 1 / round 2 ceiling",
+				"never overlap critic invocations",
+				"can no longer write into the project",
+				"quarantine",
+				"target paths absent",
+				"newly written",
+				"current stage, round and artifact",
+				"`subject` equal to the reviewed record or render path",
+				"both the stage record `review-review-<round>.json` and `final_review.json` are required",
+				"`metadata.output_sha256`",
+				"measured `sha256`",
+				"never accept one record as a substitute for the other",
+				"stale, from another stage, round or artifact",
+				"does not match the current artifact digest",
+			},
+			forbidden: []string{
+				"if the record exists and is complete, use its verdict",
 			},
 		},
 		{
@@ -132,6 +166,9 @@ func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 				"final_review.json",
 				"same turn",
 				"claiming it was written",
+				"`subject` to the exact path of the record or render you reviewed",
+				"`round` set to this round",
+				"`metadata.output_sha256` set to the render's measured `sha256` from `media_probe`",
 			},
 		},
 	} {
@@ -143,6 +180,11 @@ func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 		for _, phrase := range tc.required {
 			if !strings.Contains(lower, strings.ToLower(phrase)) {
 				t.Errorf("%s: bounded critic guidance is missing %q", tc.file, phrase)
+			}
+		}
+		for _, phrase := range tc.forbidden {
+			if strings.Contains(lower, strings.ToLower(phrase)) {
+				t.Errorf("%s: stale-record recovery rule is still present: %q", tc.file, phrase)
 			}
 		}
 	}
