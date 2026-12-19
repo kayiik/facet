@@ -16,9 +16,16 @@ Steps, all deterministic and offline once BoneDry is installed
 3. Retarget onto BoneDry's partner biped with kick.bd, strict lint.
 4. Convert the exported .glb to text .gltf (embedded base64 buffer)
    so the committed bake is reviewable and hashable like hero.gltf.
-5. Render side-by-side.svg: prepared kick vs retargeted kick with
+5. Bake Facet's contact correction into
+   retargeted-kick-contact-locked.gltf: the raw bake's plant foot
+   slides 0.062 m, so every joint's translation keys gain the
+   per-key root offset that pins foot_L and rests it at 0.05 m.
+   This mirrors scene3d.BakeContactLock (the Go test regenerates
+   the file byte-for-byte and measures the delivered action);
+   the raw retargeted-kick.gltf stays as the failing control.
+6. Render side-by-side.svg: prepared kick vs retargeted kick with
    Facet's contact lock applied, sampled at the same times.
-6. Write manifest.json with provenance and SHA-256 per asset.
+7. Write manifest.json with provenance and SHA-256 per asset.
 
 The Go test in internal/scene3d/motion_test.go is the authority on
 the measured values; this script only produces the inputs.
@@ -212,6 +219,60 @@ PREPARED_BONES = [
 ]
 
 
+def contact_locked(gltf, buf):
+    """Bake the contact correction into a copy of the flat bake.
+
+    Every joint is a sibling under the unanimated scene root with
+    world-space translation keys, so adding the per-key offset
+    (anchor - foot_L, resting at 0.05 m) to every translation
+    channel moves the whole skeleton once. Mirrors
+    scene3d.BakeContactLock for this fixture.
+    """
+    buf = bytearray(buf)
+    anim = [a for a in gltf["animations"] if a["name"] == "kick_retargeted"][0]
+
+    def accessor(i):
+        a = gltf["accessors"][i]
+        bv = gltf["bufferViews"][a["bufferView"]]
+        comp = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+        base = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        vals = [
+            struct.unpack_from("<" + "f" * comp, buf, base + k * 4 * comp)
+            for k in range(a["count"])
+        ]
+        return base, vals
+
+    # Offsets from the original bake, computed before any key moves.
+    anchor = sample(gltf, bytes(buf), "kick_retargeted", 0.0)["foot_L"]
+    offsets = {}
+    for ch in anim["channels"]:
+        sampler = anim["samplers"][ch["sampler"]]
+        for (t,) in accessor(sampler["input"])[1]:
+            if t not in offsets:
+                foot = sample(gltf, bytes(buf), "kick_retargeted", t)["foot_L"]
+                offsets[t] = (anchor[0] - foot[0], 0.05 - foot[1],
+                              anchor[2] - foot[2])
+    for ch in anim["channels"]:
+        if ch["target"]["path"] != "translation":
+            continue
+        sampler = anim["samplers"][ch["sampler"]]
+        times = [x[0] for x in accessor(sampler["input"])[1]]
+        base, vals = accessor(sampler["output"])
+        for k, t in enumerate(times):
+            off = offsets[t]
+            struct.pack_into(
+                "<fff", buf, base + k * 12,
+                vals[k][0] + off[0], vals[k][1] + off[1], vals[k][2] + off[2],
+            )
+    out = dict(gltf)
+    out["buffers"] = [{
+        "byteLength": len(buf),
+        "uri": "data:application/octet-stream;base64,"
+        + base64.b64encode(bytes(buf)).decode(),
+    }]
+    return out
+
+
 def side_by_side():
     """Prepared kick (left) vs retargeted kick, contact-locked (right).
 
@@ -298,6 +359,10 @@ def main():
     with open(bake, "w") as f:
         json.dump(gltf, f, indent=1)
         f.write("\n")
+    locked = os.path.join(HERE, "retargeted-kick-contact-locked.gltf")
+    with open(locked, "w") as f:
+        json.dump(contact_locked(gltf, buf), f, indent=1)
+        f.write("\n")
     side_by_side()
     manifest = {
         "fixture": "motion-bake",
@@ -315,7 +380,17 @@ def main():
              "duration_seconds": 1.0, "frames": [0, 30], "fps": 30},
             {"id": "kick_retargeted", "source": "retargeted-kick.gltf",
              "duration_seconds": 1.0, "frames": [0, 30], "fps": 30},
+            {"id": "kick_retargeted_contact_locked",
+             "source": "retargeted-kick-contact-locked.gltf",
+             "duration_seconds": 1.0, "frames": [0, 30], "fps": 30},
         ],
+        "contact_lock": {
+            "joint": "foot_L", "window_seconds": [0, 1.0],
+            "ground_y": 0.05, "tolerance_m": 0.02,
+            "method": "scene3d.BakeContactLock: per-key root offset "
+                      "baked into every joint translation channel; "
+                      "raw bake retained as failing control",
+        },
         "bone_mapping": {
             "hips": "pelvis", "upperArm_L": "upper_arm_L",
             "upperArm_R": "upper_arm_R",
@@ -326,6 +401,10 @@ def main():
             {"id": "retargeted-kick", "path": "retargeted-kick.gltf",
              "kind": "animation",
              "sha256": hashlib.sha256(open(bake, "rb").read()).hexdigest()},
+            {"id": "retargeted-kick-contact-locked",
+             "path": "retargeted-kick-contact-locked.gltf",
+             "kind": "animation",
+             "sha256": hashlib.sha256(open(locked, "rb").read()).hexdigest()},
             {"id": "side-by-side", "path": "side-by-side.svg",
              "kind": "sample",
              "sha256": hashlib.sha256(
@@ -336,7 +415,7 @@ def main():
     with open(os.path.join(HERE, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
-    print("wrote retargeted-kick.gltf, side-by-side.svg, manifest.json")
+    print("wrote retargeted-kick.gltf, retargeted-kick-contact-locked.gltf, side-by-side.svg, manifest.json")
 
 
 if __name__ == "__main__":

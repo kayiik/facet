@@ -100,8 +100,9 @@ type gltfFile struct {
 			} `json:"target"`
 		} `json:"channels"`
 		Samplers []struct {
-			Input  int `json:"input"`
-			Output int `json:"output"`
+			Input         int    `json:"input"`
+			Output        int    `json:"output"`
+			Interpolation string `json:"interpolation"`
 		} `json:"samplers"`
 	} `json:"animations"`
 	Accessors []struct {
@@ -503,10 +504,16 @@ type MotionReport struct {
 	// ~180 degrees), so from-rest angles are not comparable.
 	JointAngleDeg map[string]float64
 	// ContactDrift is the contact joint's largest horizontal move
-	// from its contact-start position; ContactSeparation its largest
-	// height above GroundY, both meters over the contact window.
+	// from its contact-start position, meters over the contact
+	// window. ContactSeparation is the signed height above GroundY
+	// with the largest absolute value over the window, so a foot
+	// pushed below its target reports a negative gap instead of
+	// hiding behind a maximum against zero. ContactSamples is how
+	// many contact times were actually measured; it is zero only
+	// when a flag explains why no measurement was possible.
 	ContactDrift      float64
 	ContactSeparation float64
+	ContactSamples    int
 	Flags             []string
 }
 
@@ -520,6 +527,19 @@ func (m *Motion) rootName() string {
 		}
 	}
 	return ""
+}
+
+// dedupeTimes drops sorted times within a nanosecond of the previous
+// kept time, so declared endpoints that coincide with regular samples
+// are measured once.
+func dedupeTimes(times []float64) []float64 {
+	out := times[:0]
+	for _, t := range times {
+		if len(out) == 0 || t-out[len(out)-1] > 1e-9 {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Inspect checks one clip against opts. Flags name the failure in
@@ -569,10 +589,9 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 	sort.Strings(r.MissingBones)
 	sort.Strings(r.ExtraBones)
 
-	// Sample the clip once; root travel, joint angles and the contact
-	// residual all read the same poses a player would show.
+	// Sample the clip once; root travel and joint angles read the
+	// same poses a player would show.
 	var rootMin, rootMax Vec3
-	var contactStart *Vec3
 	for i := 0; i < opts.Samples; i++ {
 		t := c.duration * float64(i) / float64(opts.Samples-1)
 		poses, err := m.Sample(clip, t)
@@ -588,19 +607,72 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 				rootMax[a] = math.Max(rootMax[a], root.Position[a])
 			}
 		}
-		if opts.ContactJoint != "" && t >= opts.ContactStart-1e-9 && t <= opts.ContactEnd+1e-9 {
-			pose, ok := poses[opts.ContactJoint]
-			if !ok {
-				r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
-				break
+	}
+	// Contact residual. The marker and the declared window are
+	// validated before any sampling, and the declared start and end
+	// times are always measured, so a contact window that falls
+	// between the regular sample times (or a marker that does not
+	// exist) can never pass by being skipped. A window that cannot
+	// be measured flags explicitly instead.
+	if opts.ContactJoint != "" {
+		measurable := true
+		if _, ok := m.byName[opts.ContactJoint]; !ok {
+			r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
+			measurable = false
+		}
+		if math.IsNaN(opts.ContactStart) || math.IsNaN(opts.ContactEnd) ||
+			math.IsInf(opts.ContactStart, 0) || math.IsInf(opts.ContactEnd, 0) ||
+			opts.ContactStart < -1e-9 || opts.ContactEnd < opts.ContactStart-1e-9 ||
+			opts.ContactEnd > c.duration+1e-9 {
+			r.Flags = append(r.Flags, fmt.Sprintf(
+				"contact window [%.3f, %.3f]s outside clip [0, %.3f]s; no contact measurement",
+				opts.ContactStart, opts.ContactEnd, c.duration))
+			measurable = false
+		}
+		if measurable {
+			times := []float64{opts.ContactStart, opts.ContactEnd}
+			for i := 0; i < opts.Samples; i++ {
+				t := c.duration * float64(i) / float64(opts.Samples-1)
+				if t >= opts.ContactStart-1e-9 && t <= opts.ContactEnd+1e-9 {
+					times = append(times, t)
+				}
 			}
-			if contactStart == nil {
-				p := pose.Position
-				contactStart = &p
+			sort.Float64s(times)
+			times = dedupeTimes(times)
+			var anchor *Vec3
+			for _, t := range times {
+				if t < 0 {
+					t = 0
+				}
+				if t > c.duration {
+					t = c.duration
+				}
+				poses, err := m.Sample(clip, t)
+				if err != nil {
+					return nil, err
+				}
+				pose, ok := poses[opts.ContactJoint]
+				if !ok {
+					r.Flags = append(r.Flags, "contact joint "+opts.ContactJoint+" not in skeleton")
+					anchor = nil
+					r.ContactSamples = 0
+					break
+				}
+				if anchor == nil {
+					p := pose.Position
+					anchor = &p
+				}
+				drift := math.Hypot(pose.Position[0]-anchor[0], pose.Position[2]-anchor[2])
+				r.ContactDrift = math.Max(r.ContactDrift, drift)
+				sep := pose.Position[1] - opts.GroundY
+				if r.ContactSamples == 0 || math.Abs(sep) > math.Abs(r.ContactSeparation) {
+					r.ContactSeparation = sep
+				}
+				r.ContactSamples++
 			}
-			drift := math.Hypot(pose.Position[0]-contactStart[0], pose.Position[2]-contactStart[2])
-			r.ContactDrift = math.Max(r.ContactDrift, drift)
-			r.ContactSeparation = math.Max(r.ContactSeparation, pose.Position[1]-opts.GroundY)
+			if r.ContactSamples == 0 && len(r.Flags) == 0 {
+				r.Flags = append(r.Flags, "contact window contains no measurable sample")
+			}
 		}
 	}
 	for a := 0; a < 3; a++ {
@@ -639,8 +711,8 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 		if r.ContactDrift > opts.Tolerance {
 			r.Flags = append(r.Flags, fmt.Sprintf("contact drift %.3fm over %.3fm tolerance", r.ContactDrift, opts.Tolerance))
 		}
-		if r.ContactSeparation > opts.Tolerance {
-			r.Flags = append(r.Flags, fmt.Sprintf("contact separation %.3fm over %.3fm tolerance", r.ContactSeparation, opts.Tolerance))
+		if math.Abs(r.ContactSeparation) > opts.Tolerance {
+			r.Flags = append(r.Flags, fmt.Sprintf("contact separation %+.3fm outside ±%.3fm tolerance", r.ContactSeparation, opts.Tolerance))
 		}
 	}
 	return r, nil

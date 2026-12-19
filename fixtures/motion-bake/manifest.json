@@ -29,8 +29,28 @@
         30
       ],
       "fps": 30
+    },
+    {
+      "id": "kick_retargeted_contact_locked",
+      "source": "retargeted-kick-contact-locked.gltf",
+      "duration_seconds": 1.0,
+      "frames": [
+        0,
+        30
+      ],
+      "fps": 30
     }
   ],
+  "contact_lock": {
+    "joint": "foot_L",
+    "window_seconds": [
+      0,
+      1.0
+    ],
+    "ground_y": 0.05,
+    "tolerance_m": 0.02,
+    "method": "scene3d.BakeContactLock: per-key root offset baked into every joint translation channel; raw bake retained as failing control"
+  },
   "bone_mapping": {
     "hips": "pelvis",
     "upperArm_L": "upper_arm_L",
@@ -53,6 +73,12 @@
       "path": "retargeted-kick.gltf",
       "kind": "animation",
       "sha256": "6fbdc0e6bc31c3b624e787e078f8bc5f29356310abec7bda851f485ca7ad1e92"
+    },
+    {
+      "id": "retargeted-kick-contact-locked",
+      "path": "retargeted-kick-contact-locked.gltf",
+      "kind": "animation",
+      "sha256": "70137b82bdaf44eb9fea3438cc95dfba92d77e45dc3127aa3ec14244c61fe8f8"
     },
     {
       "id": "side-by-side",
