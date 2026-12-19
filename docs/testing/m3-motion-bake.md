@@ -141,6 +141,44 @@ digest is unchanged, and keeps the raw file failing as the
 negative control. GLB input bakes to GLB output, and a synthetic
 hierarchical rig shifts only its root joint.
 
+## Retest corrections (19 Dec 2026)
+
+Two exact-head retest defects were fixed without broadening the importer:
+
+- **Byte-range isolation before baking.** `BakeContactLock` now resolves the
+  actual byte spans of every translation output it will write (accessor
+  component type/type, accessor offset, bufferView offset/length/stride, and
+  strided elements) before altering any byte. It refuses if a written
+  accessor index is shared by another channel or take, if any other accessor
+  descriptor overlaps those bytes (including a distinct-index descriptor over
+  the same range, another take's sampler input, or a strided descriptor), or
+  if another referenced bufferView/image overlaps. The same output index
+  written by two selected channels also refuses. A safe explicit refusal is
+  used rather than cloning; refused calls return no corrected bytes or report
+  and leave the input unchanged. `TestContactBakeRefusesAliasedOutputs` pins
+  the shared-index and distinct-index same-range refusals on the public
+  fixture: the unselected `other_take` `foot_L` at 0.5 s stays
+  `[-0.423056, 0.173489, -0.110000]` (no 0.123508 m shift) and the source
+  bytes are unchanged. `TestContactBakeRefusesOverlappingInputAccessor`,
+  `TestAccessorByteSpansStrideAndIsolation`,
+  `TestContactBakeRefusesMeshReferencedOutput` and the positive
+  `TestContactBakePreservesSeparateOtherTake` control cover the remaining
+  isolation cases and safe preservation.
+- **One shared rigid-bake policy.** `rigidScaleIsIdentity` in `motion.go`
+  (`rigidScaleTolerance = 1e-4`, absent scale or exactly three components
+  each within tolerance) is now called by both `ParseMotion` and
+  `CheckRigidBake`. Any node `matrix` key (including an explicit identity
+  matrix) refuses on both routes, as do animated scale channels and
+  non-LINEAR interpolation; float32 identity noise remains accepted.
+  `TestRigidBakePolicyAgreesAcrossRoutes` pins agreement across unmodified,
+  noise, inside/outside tolerance, 1.01, wrong-shape scale, identity matrix,
+  matrix replacing TRS, animated scale and STEP cases.
+
+Verification on this revision: `go test ./internal/scene3d/ -count=1` and
+`go test ./internal/toolbox/ -count=1` pass; `go vet` is clean on both
+packages. The installed-player recheck and side-by-side evidence remain owed
+before #126 closes; no issue acceptance or release readiness is claimed here.
+
 ## Honest limits
 
 - Replay evidence is Facet's sampler/FK at shuffled times, not the

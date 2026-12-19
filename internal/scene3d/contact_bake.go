@@ -265,26 +265,35 @@ func BakeContactLock(data []byte, opts ContactBakeOptions) ([]byte, *ContactBake
 	}
 
 	// Refuse aliased outputs before altering any bytes: if a sampler
-	// output accessor this bake will write is shared with another
-	// channel (another take, or another channel in this clip), writing
-	// it would silently mutate the unselected take.
-	written := map[int]int{} // output accessor -> channel index in clip
+	// output accessor this bake will write is shared by index, by
+	// actual byte range (including another accessor descriptor over
+	// the same bytes, strided/offset windows, input-time accessors,
+	// or other referenced data), writing it would silently mutate
+	// data this clip does not own.
+	written := map[int]int{}      // output accessor -> channel index in clip
+	ownerSampler := map[int]int{} // output accessor -> sampler index in clip
+	var writtenOrder []int
 	for i, ch := range c.channels {
-		if topmost[ch.node] && ch.path == "translation" {
-			written[anim.Samplers[anim.Channels[i].Sampler].Output] = i
+		if !topmost[ch.node] || ch.path != "translation" {
+			continue
 		}
+		if i >= len(anim.Channels) {
+			return nil, nil, fmt.Errorf("motion: clip %q channel count mismatch", opts.Clip)
+		}
+		samplerIdx := anim.Channels[i].Sampler
+		if samplerIdx < 0 || samplerIdx >= len(anim.Samplers) {
+			return nil, nil, fmt.Errorf("motion: clip %q channel %d sampler %d out of range", opts.Clip, i, samplerIdx)
+		}
+		out := anim.Samplers[samplerIdx].Output
+		if _, dup := written[out]; dup {
+			return nil, nil, fmt.Errorf("motion: clip %q writes output accessor %d from more than one channel; refusing ambiguous aliased data", opts.Clip, out)
+		}
+		written[out] = i
+		ownerSampler[out] = samplerIdx
+		writtenOrder = append(writtenOrder, out)
 	}
-	for ai, other := range g.Animations {
-		for ci, ch := range other.Channels {
-			if ch.Sampler < 0 || ch.Sampler >= len(other.Samplers) {
-				continue
-			}
-			out := other.Samplers[ch.Sampler].Output
-			owner, ok := written[out]
-			if ok && !(ai == animIdx && ci == owner) {
-				return nil, nil, fmt.Errorf("motion: clip %q output accessor %d is shared with clip %q channel %d; refusing to mutate aliased take data", opts.Clip, out, other.Name, ci)
-			}
-		}
+	if err := checkContactBakeIsolation(&g, animIdx, written, ownerSampler, writtenOrder); err != nil {
+		return nil, nil, err
 	}
 
 	newBin := append([]byte(nil), bin...)
@@ -378,6 +387,210 @@ func BakeContactLock(data []byte, opts ContactBakeOptions) ([]byte, *ContactBake
 		return nil, nil, err
 	}
 	return corrected, report, nil
+}
+
+type byteSpan struct{ start, end int }
+
+func spansOverlap(a, b []byteSpan) bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i].end <= b[j].start {
+			i++
+			continue
+		}
+		if b[j].end <= a[i].start {
+			j++
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func accessorByteSpans(g *gltfFile, idx int) ([]byteSpan, error) {
+	if idx < 0 || idx >= len(g.Accessors) {
+		return nil, fmt.Errorf("accessor %d out of range", idx)
+	}
+	a := g.Accessors[idx]
+	if a.BufferView < 0 || a.BufferView >= len(g.BufferViews) {
+		return nil, fmt.Errorf("accessor %d bufferView %d out of range", idx, a.BufferView)
+	}
+	bv := g.BufferViews[a.BufferView]
+	if bv.Buffer != 0 {
+		return nil, fmt.Errorf("accessor %d is not in the embedded buffer", idx)
+	}
+	var compSize int
+	switch a.ComponentType {
+	case 5120, 5121:
+		compSize = 1
+	case 5122, 5123:
+		compSize = 2
+	case 5125, 5126:
+		compSize = 4
+	default:
+		return nil, fmt.Errorf("accessor %d componentType %d unsupported", idx, a.ComponentType)
+	}
+	var rows, cols int
+	switch a.Type {
+	case "SCALAR":
+		rows, cols = 1, 1
+	case "VEC2":
+		rows, cols = 2, 1
+	case "VEC3":
+		rows, cols = 3, 1
+	case "VEC4":
+		rows, cols = 4, 1
+	case "MAT2":
+		rows, cols = 2, 2
+	case "MAT3":
+		rows, cols = 3, 3
+	case "MAT4":
+		rows, cols = 4, 4
+	default:
+		return nil, fmt.Errorf("accessor %d type %q unsupported", idx, a.Type)
+	}
+	// glTF matrix columns are 4-byte aligned even for byte/short
+	// component types; scalar/vector elements are packed.
+	elemSize := rows * compSize
+	if cols > 1 {
+		colBytes := (rows*compSize + 3) &^ 3
+		elemSize = colBytes * cols
+	}
+	if a.Count < 0 || a.ByteOffset < 0 || bv.ByteOffset < 0 || bv.ByteLength < 0 {
+		return nil, fmt.Errorf("accessor %d has a negative count/offset/length", idx)
+	}
+	stride := bv.ByteStride
+	if stride == 0 {
+		stride = elemSize
+	}
+	if stride < elemSize {
+		return nil, fmt.Errorf("accessor %d bufferView stride %d is smaller than element size %d", idx, stride, elemSize)
+	}
+	base := bv.ByteOffset + a.ByteOffset
+	viewEnd := bv.ByteOffset + bv.ByteLength
+	spans := make([]byteSpan, 0, a.Count)
+	for k := 0; k < a.Count; k++ {
+		start := base + k*stride
+		end := start + elemSize
+		if start < bv.ByteOffset || end > viewEnd {
+			return nil, fmt.Errorf("accessor %d element %d range [%d,%d) is outside bufferView [%d,%d)",
+				idx, k, start, end, bv.ByteOffset, viewEnd)
+		}
+		spans = append(spans, byteSpan{start: start, end: end})
+	}
+	return spans, nil
+}
+
+// checkContactBakeIsolation refuses to write any byte that another
+// animation channel/take, input-time accessor, mesh/skin/image, other
+// accessor descriptor (even a distinct index over the same range), or
+// overlapping bufferView also reads. This is deliberately
+// conservative: a false refusal leaves the delivered file untouched,
+// while a false accept silently changes data outside the selected
+// clip.
+func checkContactBakeIsolation(g *gltfFile, animIdx int, written map[int]int, ownerSampler map[int]int, order []int) error {
+	if len(order) == 0 {
+		return nil
+	}
+	allSpans := make([][]byteSpan, len(g.Accessors))
+	for i := range g.Accessors {
+		spans, err := accessorByteSpans(g, i)
+		if err != nil {
+			return fmt.Errorf("motion: cannot prove byte-range isolation for accessor %d: %w", i, err)
+		}
+		allSpans[i] = spans
+	}
+	refuseUse := func(kind, animName string, channel int, acc int) error {
+		return fmt.Errorf("motion: accessor %d is used as %s by clip %q channel %d; refusing to mutate shared animation data", acc, kind, animName, channel)
+	}
+	for ai, anim := range g.Animations {
+		for ci, ch := range anim.Channels {
+			if ch.Sampler < 0 || ch.Sampler >= len(anim.Samplers) {
+				return fmt.Errorf("motion: clip %q channel %d sampler %d out of range", anim.Name, ci, ch.Sampler)
+			}
+			s := anim.Samplers[ch.Sampler]
+			if _, ok := written[s.Input]; ok {
+				return refuseUse("sampler input", anim.Name, ci, s.Input)
+			}
+			if owner, ok := written[s.Output]; ok && !(ai == animIdx && ci == owner) {
+				return fmt.Errorf("motion: output accessor %d is shared with clip %q channel %d; refusing to mutate aliased take data", s.Output, anim.Name, ci)
+			}
+		}
+		for si, s := range anim.Samplers {
+			if _, ok := written[s.Input]; ok {
+				return refuseUse("sampler input", anim.Name, si, s.Input)
+			}
+			if _, ok := written[s.Output]; ok {
+				if !(ai == animIdx && si == ownerSampler[s.Output]) {
+					return fmt.Errorf("motion: output accessor %d is shared with clip %q sampler %d; refusing to mutate aliased take data", s.Output, anim.Name, si)
+				}
+			}
+		}
+	}
+	for _, mesh := range g.Meshes {
+		for _, prim := range mesh.Primitives {
+			for _, acc := range prim.Attributes {
+				if _, ok := written[acc]; ok {
+					return fmt.Errorf("motion: output accessor %d is referenced by mesh attributes; refusing to mutate mesh data", acc)
+				}
+			}
+			if prim.Indices != nil {
+				if _, ok := written[*prim.Indices]; ok {
+					return fmt.Errorf("motion: output accessor %d is referenced by mesh indices; refusing to mutate mesh data", *prim.Indices)
+				}
+			}
+			for _, target := range prim.Targets {
+				for _, acc := range target {
+					if _, ok := written[acc]; ok {
+						return fmt.Errorf("motion: output accessor %d is referenced by mesh morph targets; refusing to mutate mesh data", acc)
+					}
+				}
+			}
+		}
+	}
+	for _, skin := range g.Skins {
+		if skin.InverseBindMatrices != nil {
+			if _, ok := written[*skin.InverseBindMatrices]; ok {
+				return fmt.Errorf("motion: output accessor %d is referenced by skin inverseBindMatrices; refusing to mutate skin data", *skin.InverseBindMatrices)
+			}
+		}
+	}
+	for _, outIdx := range order {
+		if outIdx < 0 || outIdx >= len(g.Accessors) {
+			return fmt.Errorf("motion: output accessor %d out of range", outIdx)
+		}
+		wSpans := allSpans[outIdx]
+		wView := g.Accessors[outIdx].BufferView
+		for a := range g.Accessors {
+			if a == outIdx {
+				continue
+			}
+			if spansOverlap(wSpans, allSpans[a]) {
+				return fmt.Errorf("motion: output accessor %d byte range overlaps accessor %d; refusing to mutate shared buffer bytes", outIdx, a)
+			}
+		}
+		for bi, bv := range g.BufferViews {
+			if bi == wView || bv.Buffer != 0 {
+				continue
+			}
+			if bv.ByteOffset < 0 || bv.ByteLength < 0 {
+				return fmt.Errorf("motion: bufferView %d has a negative offset/length", bi)
+			}
+			viewSpan := []byteSpan{{start: bv.ByteOffset, end: bv.ByteOffset + bv.ByteLength}}
+			if spansOverlap(wSpans, viewSpan) {
+				return fmt.Errorf("motion: output accessor %d byte range overlaps bufferView %d; refusing to mutate shared buffer bytes", outIdx, bi)
+			}
+		}
+		for _, img := range g.Images {
+			if img.BufferView == nil {
+				continue
+			}
+			if *img.BufferView == wView {
+				return fmt.Errorf("motion: output accessor %d bufferView %d is referenced by an image; refusing to mutate shared buffer bytes", outIdx, wView)
+			}
+		}
+	}
+	return nil
 }
 
 // splitMotion separates a glTF/GLB document from its embedded buffer.

@@ -85,12 +85,12 @@ type Motion struct {
 
 type gltfFile struct {
 	Nodes []struct {
-		Name        string    `json:"name"`
-		Translation []float64 `json:"translation"`
-		Rotation    []float64 `json:"rotation"`
-		Scale       []float64 `json:"scale"`
-		Matrix      []float64 `json:"matrix"`
-		Children    []int     `json:"children"`
+		Name        string          `json:"name"`
+		Translation []float64       `json:"translation"`
+		Rotation    []float64       `json:"rotation"`
+		Scale       []float64       `json:"scale"`
+		Matrix      json.RawMessage `json:"matrix"`
+		Children    []int           `json:"children"`
 	} `json:"nodes"`
 	Animations []struct {
 		Name     string `json:"name"`
@@ -107,6 +107,19 @@ type gltfFile struct {
 			Interpolation string `json:"interpolation"`
 		} `json:"samplers"`
 	} `json:"animations"`
+	Meshes []struct {
+		Primitives []struct {
+			Attributes map[string]int   `json:"attributes"`
+			Indices    *int             `json:"indices"`
+			Targets    []map[string]int `json:"targets"`
+		} `json:"primitives"`
+	} `json:"meshes"`
+	Skins []struct {
+		InverseBindMatrices *int `json:"inverseBindMatrices"`
+	} `json:"skins"`
+	Images []struct {
+		BufferView *int `json:"bufferView"`
+	} `json:"images"`
 	Accessors []struct {
 		BufferView    int    `json:"bufferView"`
 		ByteOffset    int    `json:"byteOffset"`
@@ -124,6 +137,40 @@ type gltfFile struct {
 		URI        string `json:"uri"`
 		ByteLength int    `json:"byteLength"`
 	} `json:"buffers"`
+}
+
+// rigidScaleTolerance is the shared identity tolerance for node
+// scale in a rigid bake: components within this distance of 1 are
+// float32 export noise (observed up to ~2e-6), bounding the error
+// ignoring them can cause to ~1e-5 m at shot distances, while any
+// scale that could actually move a measurement refuses.
+const rigidScaleTolerance = 1e-4
+
+// rigidScaleIsIdentity reports whether a node's declared scale is
+// identity under the shared rigid-bake policy. An absent scale is
+// identity in glTF; a present one must have exactly three components,
+// each within rigidScaleTolerance of 1.
+func rigidScaleIsIdentity(scale []float64) bool {
+	if len(scale) == 0 {
+		return true
+	}
+	if len(scale) != 3 {
+		return false
+	}
+	for _, s := range scale {
+		if math.Abs(s-1) > rigidScaleTolerance {
+			return false
+		}
+	}
+	return true
+}
+
+// rigidMatrixRefused reports whether a node declares a matrix transform.
+// Any matrix key refuses, including an explicit identity matrix: the
+// rigid subset composes translation/rotation only, and both ParseMotion
+// and CheckRigidBake must give the same verdict on it.
+func rigidMatrixRefused(matrix json.RawMessage) bool {
+	return len(matrix) > 0
 }
 
 // ParseMotion parses a motion bake: binary GLB (what BoneDry exports)
@@ -162,35 +209,22 @@ func ParseMotion(data []byte) (*Motion, error) {
 	if err := json.Unmarshal(doc, &g); err != nil {
 		return nil, fmt.Errorf("motion: invalid glTF: %w", err)
 	}
-	// Shared parser validation (single change serving #126 bake and
-	// #168 contact measurement): Sample composes translation/rotation
-	// only, so anything it cannot evaluate must refuse explicitly
-	// rather than silently report unscaled world positions.
-	// Scale bound: |s-1| <= 1e-4 is float32 export noise (the private
-	// shot carries ~2e-6) and is treated as identity; anything larger
-	// is meaningful scale Sample cannot evaluate and refuses. Same
-	// bound #168's contact guard uses — one documented tolerance.
-	const scaleNoise = 1e-4
+	// Shared rigid-bake policy (one verdict for the #126 bake, the
+	// #168 contact measurement and scene inspection): Sample composes
+	// translation/rotation only, so anything it cannot evaluate must
+	// refuse explicitly rather than silently report unscaled world
+	// positions. Node scale counts as identity iff every component is
+	// within rigidScaleTolerance of 1 (float32 export noise; the
+	// private #127 bake carries up to ~2e-6); beyond that, matrix
+	// nodes, animated scale and non-LINEAR interpolation all refuse.
+	// CheckRigidBake applies the same helper at measurement entry, so
+	// no two routes give opposite verdicts on the same bake.
 	for _, n := range g.Nodes {
-		for _, s := range n.Scale {
-			if s < 1-scaleNoise || s > 1+scaleNoise {
-				return nil, fmt.Errorf("motion: node %q has nonidentity scale %v (beyond %g export noise); rigid baked inputs only", n.Name, n.Scale, scaleNoise)
-			}
+		if !rigidScaleIsIdentity(n.Scale) {
+			return nil, fmt.Errorf("motion: node %q has nonidentity scale %v; rigid baked inputs only", n.Name, n.Scale)
 		}
-		if len(n.Matrix) > 0 {
-			identity := len(n.Matrix) == 16
-			for i, v := range n.Matrix {
-				want := 0.0
-				if i%5 == 0 {
-					want = 1
-				}
-				if v < want-scaleNoise || v > want+scaleNoise {
-					identity = false
-				}
-			}
-			if !identity {
-				return nil, fmt.Errorf("motion: node %q has a nonidentity matrix; rigid baked inputs only", n.Name)
-			}
+		if rigidMatrixRefused(n.Matrix) {
+			return nil, fmt.Errorf("motion: node %q uses a matrix transform; rigid baked inputs only", n.Name)
 		}
 	}
 	for _, anim := range g.Animations {
