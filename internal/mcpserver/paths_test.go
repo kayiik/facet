@@ -76,7 +76,7 @@ func TestPathFieldsAreExactlyProjectArgumentsFields(t *testing.T) {
 	for key := range keys {
 		projected := toolbox.ProjectArguments(map[string]any{key: "media/a.mp4"}, root)
 		projectSays := projected[key] != "media/a.mp4"
-		confined, refusal := confineArguments(fixedRoot(root), map[string]any{key: "media/a.mp4"})
+		confined, refusal := confineArguments("", fixedRoot(root), map[string]any{key: "media/a.mp4"})
 		if refusal != nil {
 			t.Errorf("%s: a relative path inside the root was refused: %s", key, refusal.message())
 			continue
@@ -129,7 +129,7 @@ func TestConfineArguments(t *testing.T) {
 	}
 	for _, c := range allowed {
 		t.Run(c.name, func(t *testing.T) {
-			got, refusal := confineArguments(fixedRoot(root), decodeArgs(t, c.args))
+			got, refusal := confineArguments("", fixedRoot(root), decodeArgs(t, c.args))
 			if refusal != nil {
 				t.Fatalf("refused: %s", refusal.message())
 			}
@@ -142,7 +142,7 @@ func TestConfineArguments(t *testing.T) {
 	}
 
 	// Nested values are reached through objects and arrays alike.
-	got, refusal := confineArguments(fixedRoot(root), decodeArgs(t, `{"segments":[{"input":"x.mp4","start":0,"end":1}],"audio":{"narration":{"src":"voice.wav"}}}`))
+	got, refusal := confineArguments("", fixedRoot(root), decodeArgs(t, `{"segments":[{"input":"x.mp4","start":0,"end":1}],"audio":{"narration":{"src":"voice.wav"}}}`))
 	if refusal != nil {
 		t.Fatalf("nested paths refused: %s", refusal.message())
 	}
@@ -178,7 +178,7 @@ func TestConfineArguments(t *testing.T) {
 	}
 	for _, c := range refused {
 		t.Run("refuses "+c.name, func(t *testing.T) {
-			_, refusal := confineArguments(fixedRoot(root), decodeArgs(t, c.args))
+			_, refusal := confineArguments("", fixedRoot(root), decodeArgs(t, c.args))
 			if refusal == nil {
 				t.Fatalf("allowed %s", c.args)
 			}
@@ -214,7 +214,7 @@ func TestNetworkPathsAreRefusedUntouched(t *testing.T) {
 	}
 	t.Cleanup(func() { lstat = previous })
 	for _, value := range []string{`\\attacker.invalid\share\x.mp4`, `//attacker.invalid/share/x.mp4`, "file://attacker.invalid/share/x.mp4"} {
-		if _, refusal := confineArguments(fixedRoot(root), map[string]any{"input": value}); refusal == nil {
+		if _, refusal := confineArguments("", fixedRoot(root), map[string]any{"input": value}); refusal == nil {
 			t.Errorf("%s was allowed", value)
 		}
 	}
@@ -298,13 +298,13 @@ func TestLinksOutOfTheRootAreRefused(t *testing.T) {
 	}
 
 	for _, value := range []string{"escape/out.mp4", "escape", "escape/new/deeper.mp4"} {
-		if _, refusal := confineArguments(fixedRoot(root), map[string]any{"output_path": value}); refusal == nil {
+		if _, refusal := confineArguments("", fixedRoot(root), map[string]any{"output_path": value}); refusal == nil {
 			t.Errorf("%s leaves the root through a link and was allowed", value)
 		} else if !strings.Contains(refusal.resolved, filepath.Base(outside)) {
 			t.Errorf("%s: the refusal should show where the link leads, got %q", value, refusal.resolved)
 		}
 	}
-	got, refusal := confineArguments(fixedRoot(root), map[string]any{"output_path": "renders-link/out.mp4"})
+	got, refusal := confineArguments("", fixedRoot(root), map[string]any{"output_path": "renders-link/out.mp4"})
 	if refusal != nil {
 		t.Fatalf("a link that stays inside the root was refused: %s", refusal.message())
 	}
@@ -315,12 +315,12 @@ func TestLinksOutOfTheRootAreRefused(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		// A dangling link is written through: where it points decides.
 		if err := os.Symlink(filepath.Join(outside, "later.mp4"), filepath.Join(root, "dangling-out")); err == nil {
-			if _, refusal := confineArguments(fixedRoot(root), map[string]any{"output_path": "dangling-out"}); refusal == nil {
+			if _, refusal := confineArguments("", fixedRoot(root), map[string]any{"output_path": "dangling-out"}); refusal == nil {
 				t.Error("a dangling link to outside the root was allowed")
 			}
 		}
 		if err := os.Symlink(filepath.Join(insideTarget, "later.mp4"), filepath.Join(root, "dangling-in")); err == nil {
-			if _, refusal := confineArguments(fixedRoot(root), map[string]any{"output_path": "dangling-in"}); refusal != nil {
+			if _, refusal := confineArguments("", fixedRoot(root), map[string]any{"output_path": "dangling-in"}); refusal != nil {
 				t.Errorf("a dangling link inside the root was refused: %s", refusal.message())
 			}
 		}

@@ -384,12 +384,16 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	// the boundary never saw: scene3d_prepare read its draft from a
 	// case-variant key, no canonical out_path existed to normalize or
 	// confine, and the executor overwrote the draft in place wherever
-	// it lived (PR #171 retest, comment 7871754808). Policy: one
-	// canonical spelling per field at this boundary, applied before
-	// any other processing — a key that case-folds to a declared
-	// field is rewritten to the canonical name, and two spellings of
-	// one field in a single request are refused as conflicting,
-	// whatever their values.
+	// it lived (PR #171 retest, comment 7871754808). The same gap
+	// yawned wider for legacy decoder aliases the schema does not
+	// declare at all (edge_tts "output"): not even the exact spelling
+	// was a schema field, so its case variants passed every policy
+	// and wrote outside the root. Policy: one canonical spelling per
+	// accepted field at this boundary, applied before any other
+	// processing — a key that case-folds to a declared field or a
+	// registered alias is rewritten to the canonical name, aliases
+	// resolve to their canonical fields, and two spellings of one
+	// field in a single request are refused as conflicting.
 	if conflict := canonicalizeArgKeys(tool, args); conflict != "" {
 		o := failure(tool, op, "invalid_request", conflict, nil)
 		return nil, &o
@@ -421,7 +425,7 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 			}
 		}
 	}
-	confined, refusal := confineArguments(root, args)
+	confined, refusal := confineArguments(tool, root, args)
 	if refusal != nil {
 		o := failure(tool, op, refusal.code(), refusal.message(), refusal.details())
 		return nil, &o
@@ -435,38 +439,69 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 }
 
 // canonicalizeArgKeys rewrites argument keys that case-insensitively
-// match a declared field of the tool to the field's canonical name,
-// so the boundary's literal-key policies and the tool's
+// match a field the tool's decoder accepts to that field's canonical
+// name, so the boundary's literal-key policies and the tool's
 // case-insensitive decoder can never disagree about which fields
-// were supplied. It returns a refusal message when two supplied
-// keys spell the same field two ways. Keys matching no declared
-// field pass through untouched; the tool's strict decoder refuses
-// them in its own words.
+// were supplied. The accepted names are the declared schema fields
+// plus the legacy decoder aliases (toolbox.FieldAliases): an alias
+// the schema does not declare is still a field the decoder honors,
+// so its case variants are folded too, and the alias itself is then
+// resolved to its canonical field — one name per destination for
+// every downstream policy. It returns a refusal message when two
+// supplied keys spell the same field two ways, or when an alias and
+// its canonical field name the same destination with different
+// values. Keys matching no accepted field pass through untouched;
+// the tool's strict decoder refuses them in its own words.
 func canonicalizeArgKeys(tool string, args map[string]any) string {
 	schema, _ := inputSchema(tool)
 	props, _ := schema["properties"].(map[string]any)
-	if len(props) == 0 {
+	aliases := toolbox.FieldAliases(tool)
+	if len(props) == 0 && len(aliases) == 0 {
 		return ""
 	}
-	for key := range args {
-		if _, canonical := props[key]; canonical {
-			continue
+	fold := func(key string) (string, bool) {
+		if _, ok := props[key]; ok {
+			return key, true
 		}
-		match := ""
+		if _, ok := aliases[key]; ok {
+			return key, true
+		}
 		for name := range props {
 			if strings.EqualFold(key, name) {
-				match = name
-				break
+				return name, true
 			}
 		}
-		if match == "" {
+		for name := range aliases {
+			if strings.EqualFold(key, name) {
+				return name, true
+			}
+		}
+		return "", false
+	}
+	for key := range args {
+		name, known := fold(key)
+		if !known || name == key {
 			continue
 		}
-		if _, present := args[match]; present {
-			return "conflicting spellings of field " + match + ": both " + match + " and " + key + " supplied"
+		if _, present := args[name]; present {
+			return "conflicting spellings of field " + name + ": both " + name + " and " + key + " supplied"
 		}
-		args[match] = args[key]
+		args[name] = args[key]
 		delete(args, key)
+	}
+	for alias, canonical := range aliases {
+		value, present := args[alias]
+		if !present {
+			continue
+		}
+		if existing, clash := args[canonical]; clash {
+			if !reflect.DeepEqual(existing, value) {
+				return "conflicting fields " + alias + " and " + canonical + ": both name a destination with different values"
+			}
+		} else {
+			args[canonical] = value
+		}
+		delete(args, alias)
 	}
 	return ""
 }
