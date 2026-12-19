@@ -42,6 +42,7 @@
       "id": "run-clip",
       "actor_id": "hero",
       "asset_id": "hero-rig",
+      "take": "run",
       "start_frame": 0,
       "end_frame": 24
     },
@@ -49,6 +50,7 @@
       "id": "plant-clip",
       "actor_id": "hero",
       "asset_id": "hero-rig",
+      "take": "plant",
       "start_frame": 24,
       "end_frame": 39
     },
@@ -56,6 +58,7 @@
       "id": "kick-clip",
       "actor_id": "hero",
       "asset_id": "hero-rig",
+      "take": "kick",
       "start_frame": 39,
       "end_frame": 69
     },
@@ -63,8 +66,9 @@
       "id": "partner-idle",
       "actor_id": "partner",
       "asset_id": "partner-rig",
+      "take": "plant",
       "start_frame": 0,
-      "end_frame": 69
+      "end_frame": 15
     }
   ],
   "contacts": [
