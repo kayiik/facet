@@ -50,6 +50,7 @@ test("validateManifest accepts valid manifest and computes totalFrames", () => {
 });
 
 test("validateManifest rejects invalid dimensions, fps, and duration", () => {
+  assert.throws(() => validateManifest({ width: 99999, height: 720, fps: 30, duration: 1 }), /width/);
   assert.throws(() => validateManifest(null), /manifest must be an object/);
   assert.throws(() => validateManifest({ width: 0, height: 720, fps: 30, duration: 1 }), /width/);
   assert.throws(() => validateManifest({ width: 1280, height: -1, fps: 30, duration: 1 }), /height/);
@@ -92,6 +93,7 @@ test("audio args seek a sliced render into the track and cap it at the slice", (
 test("resolveSliceBounds defaults and validates bounds", () => {
   assert.deepEqual(resolveSliceBounds(60, undefined, undefined), { fromFrame: 0, toFrame: 59, count: 60 });
   assert.deepEqual(resolveSliceBounds(60, 10, 20), { fromFrame: 10, toFrame: 20, count: 11 });
+  assert.throws(() => resolveSliceBounds(0), /totalFrames/);
   assert.throws(() => resolveSliceBounds(60, -1, 10), /out of bounds/);
   assert.throws(() => resolveSliceBounds(60, 0, 60), /out of bounds/);
   assert.throws(() => resolveSliceBounds(60, 25, 10), /cannot exceed/);
@@ -215,7 +217,7 @@ test("negative control: recipe attempting external network request fails validat
   }
 });
 
-test("hashSeed and createSeededRng match Go/browser FNV-1a Mulberry32 golden vector", () => {
+test("hashSeed and createSeededRng match the browser FNV-1a Mulberry32 golden vector", () => {
   const h = hashSeed("demo", 12);
   assert.equal(h, 3572042439);
   const rng = createSeededRng(h);

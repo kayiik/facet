@@ -11,7 +11,7 @@ HyperFrames renders video from HTML: a composition is a page whose elements carr
 - A short unnarrated motion graphic: lower third, stat hit, logo sting (`guidance/vendor/motion-graphics/SKILL.md`).
 - A music piece cut on the beat (`guidance/vendor/music-to-video/SKILL.md`).
 
-Stay with Remotion for the stock scenes and charts, the word-caption layer, `TalkingHead` and `CinematicRenderer`; none of them exists here. A scene written as React belongs in Remotion. The vendor router calls HyperFrames the default for every video; in Facet the runtime is chosen at the proposal, with both runtimes presented.
+Stay with Remotion for the stock scenes and charts, the word-caption layer, `TalkingHead` and `CinematicRenderer`; none of them exists here. A scene written as React belongs in Remotion. Choose the runtime that fits the brief.
 
 ## The workspace
 

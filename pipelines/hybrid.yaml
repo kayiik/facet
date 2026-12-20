@@ -114,7 +114,7 @@ stages:
       - Each support layer (subtitles, diagrams, code, numbers, generated inserts, narration, music)
         solves a named problem; none is decoration.
       - Deliverables: hero cut, vertical and square cutdowns, a chaptered version, ad variants.
-      - Engine: both are real options here, so present both when both are installed. Remotion when
+      - Engine: Remotion when
         footage dominates and support is scene components; HyperFrames when the support layer is
         HTML and GSAP native (kinetic callouts, typographic overlays); FFmpeg only when there is no
         support layer at all.
@@ -204,7 +204,7 @@ stages:
       - Source and support layers remain balanced
       - Frame-shape variants preserve readability
       - Audio coherent across footage and generated elements
-      - The runtime used is the runtime locked at intake
+      - The result honors any explicit runtime requirement
     success:
       - render_report with every output
     notes: |

@@ -52,13 +52,13 @@ func (s *server) tools() []toolDef {
 		{"capabilities", "The preflight menu: every capability (voice, stock and generated images and video, music, " +
 			"captions, composition, editing, review, ...) with its tools listed free first, how many are configured " +
 			"on this machine, what each is missing, and the credit note of each paid tool; plus which composition " +
-			"runtimes are available and installed recipe IDs grouped by pack and version. No registry request.",
+			"runtimes are available. Read result.installed_recipes for recipe IDs grouped by pack and version. No registry request.",
 			objectSchema(map[string]any{}), s.capabilities},
 		{"pipelines_list", "List Facet's optional production guides: what each makes, " +
 			"what it starts from, its default producer stance, runtimes, composition modes and styles. Use only the parts relevant to the brief.",
 			objectSchema(map[string]any{}), s.pipelinesList},
-		{"pipeline_describe", "Describe one pipeline: its stages in order (role, records consumed and produced, " +
-			"approval point, capabilities needed, review focus, success criteria, notes), its story structures, " +
+		{"pipeline_describe", "Describe a suggested workflow. Use any relevant stages (role, records consumed and produced, " +
+			"studio checkpoint, tools, review focus, success criteria, notes), its story structures, " +
 			"its producer stance guide, and live availability of the capabilities it needs. Pass a stage to " +
 			"get just that stage and its guidance.",
 			objectSchema(map[string]any{

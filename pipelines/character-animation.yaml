@@ -233,7 +233,7 @@ stages:
     approval: false
     needs: [composition, recipes, audio, captions]
     review_focus:
-      - The runtime used is the runtime locked at the proposal
+      - The result honors any explicit runtime requirement
       - HyperFrames work passes lint and validate before the render
       - No silent downgrade to still-image motion
     success:

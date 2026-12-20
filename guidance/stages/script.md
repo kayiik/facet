@@ -1,7 +1,7 @@
 # Stage: script
 
 **Run by** the writer. Read the script aloud and revise for pace.
-**Records:** `script`; the critic's `review` of the script.
+**Studio record:** `script`.
 
 The script is the backbone: every scene, sound and caption follows from it. A weak script cannot be saved by good visuals.
 
@@ -22,7 +22,7 @@ The selected concept and plan in `proposal_packet` (or the `brief` where the pip
 9. **Guide pronunciation** of technical terms, acronyms and names.
 10. **Keep it true.** Every factual claim traces to the `research_brief`. Verify anything new and add its source; never invent a statistic, date or attribution.
 11. **Check it.** Run `script_check` with the script, the target duration and pace, and the chosen structure (`describe` gives its request). Fix a word count more than 10% off target, a hook that lands late, lines too long to speak or caption, and sections far from their beat's share.
-12. **Storytelling pass and critique.** Does the hook land in the first seconds? Is there a turn? Does every beat earn its place? Does the word count fit? How should it be voiced? Then hand it to the critic (`facet-critic`, or yourself from `guidance/stages/review.md`) and fix critical findings.
+12. **Storytelling pass and critique.** Does the hook land in the first seconds? Is there a turn? Does every beat earn its place? Does the word count fit? How should it be voiced? Read it aloud and revise any awkward lines.
 
 ## Variants
 

@@ -514,25 +514,8 @@ function buildHarnessHTML(entryRelUrl) {
 <script type="module">
   import * as recipe from ${JSON.stringify(entryRelUrl)};
 
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function() {
-      a = (a + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  function hashSeed32(seed, frame) {
-    const str = String(seed ?? 0) + ":" + String(frame);
-    let h = 2166136261 >>> 0;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return h >>> 0;
-  }
+  ${hashSeed.toString()}
+  ${createSeededRng.toString()}
 
   window.__facetState = {
     initialized: false,
@@ -581,7 +564,7 @@ function buildHarnessHTML(entryRelUrl) {
 
     window.__facetSetClockMs(0);
     if (typeof recipe.init === "function") {
-      const initRng = mulberry32(hashSeed32(seed, -1));
+      const initRng = createSeededRng(hashSeed(seed, -1));
       await recipe.init(ctx, {
         width,
         height,
@@ -606,7 +589,7 @@ function buildHarnessHTML(entryRelUrl) {
     const st = window.__facetState;
     const t = frame / st.meta.fps;
     window.__facetSetClockMs(t * 1000);
-    const rng = mulberry32(hashSeed32(st.seed, frame));
+    const rng = createSeededRng(hashSeed(st.seed, frame));
     await recipe.renderFrame(st.ctx, {
       frame,
       t,

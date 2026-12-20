@@ -264,7 +264,7 @@ stages:
     review_focus:
       - Output exists and plays
       - Duration within 5% of the target
-      - The runtime used is the runtime locked at the proposal
+      - The result honors any explicit runtime requirement
       - HyperFrames work passes lint and validate before the render
     success:
       - render_report with the output path, profile and duration

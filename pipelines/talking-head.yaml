@@ -211,7 +211,7 @@ stages:
       - Output plays; duration and frame size as planned
       - Captions visible at the bottom and never over the face
       - Speech clear, levels balanced, loudness normalised
-      - The runtime used is the runtime locked at intake
+      - The result honors any explicit runtime requirement
     success:
       - render_report with every output, its frame size and duration
     notes: |

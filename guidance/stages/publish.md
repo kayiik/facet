@@ -1,15 +1,10 @@
 # Stage: publish
 
-**Run by:** the producer.
-**Record:** `publish_log`.
+Return what was requested. For a simple edit, share the changed file, what you checked and any limitations. Keep source material intact. Delivery does not grant permission to post or upload.
 
-Delivery: the operator gets the finished video, everything needed to post it, and an honest account of how it was made. Facet does not upload anything; posting is the operator's act.
+## Optional publication package
 
-## Inputs
-
-`render_report`, `final_review`, `asset_manifest`, the plan (`proposal_packet` or `brief`), `script`.
-
-## Method
+For an agreed publishing handoff, draw on the render, review notes, source credits and script as available.
 
 1. **Assemble the delivery package** in `renders/`:
    - the final video or videos, named by what they are (platform, ratio, language, clip number);
@@ -24,17 +19,6 @@ Delivery: the operator gets the finished video, everything needed to post it, an
 ## The record
 
 `publish_log` (`artifacts/publish_log.json`): one entry per deliverable and platform with status exported, the export path, the time, and the metadata used (title, description, hashtags, chapters).
-
-## Review checklist
-
-- Every deliverable is in the package with its captions, thumbnail and metadata.
-- Every downloaded item is credited with its licence; every paid call is listed.
-- The final review passed, or its open warnings are stated.
-- Metadata fits each target platform.
-
-## Approval
-
-Always: the operator accepts the delivery or asks for changes. Then stop and end the turn.
 
 ## Tools
 

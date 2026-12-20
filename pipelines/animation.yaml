@@ -277,7 +277,7 @@ stages:
     review_focus:
       - Text and lines stay sharp at the final resolution
       - Motion timing survives the render
-      - The runtime used is the runtime locked at the proposal
+      - The result honors any explicit runtime requirement
       - HyperFrames work passes lint and validate before the render
     success:
       - render_report with the output path, profile and duration

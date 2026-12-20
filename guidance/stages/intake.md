@@ -24,19 +24,14 @@ Use these questions selectively when developing a brief. A specific edit can go 
    - constraints: deadline, must-include, must-avoid, and whether paid steps are welcome.
    Keep the operator's own words where they reveal intent.
 3. **Platform defaults**, when the operator has no preference: TikTok, Reels and Shorts at 1080×1920, 15 to 60 s; YouTube at 1920×1080, 60 to 180 s for an explainer; LinkedIn 60 to 120 s, landscape or square. Say which defaults you assumed.
-4. **Inspect everything supplied before planning.** Never infer content from a file name. For each file run `media_probe` (duration, size, frame rate, audio streams); for video also `scene_detect` and `frame_sample`, and look at the frames. Note what is actually in it, the quality risks (low resolution, mono or noisy audio, shaky or dark footage, burned-in text, framing that will not survive a vertical crop) and what it can be used for.
+4. **Inspect everything supplied before planning.** Never infer content from a file name. Use `media_probe` for stream details, `frame_sample` to inspect pictures and `scene_detect` to find cuts when useful. Note what is actually in it, the quality risks (low resolution, mono or noisy audio, shaky or dark footage, burned-in text, framing that will not survive a vertical crop) and what it can be used for.
    Spoken material needs a transcript for selection, captions and translation. The `transcription` capability may be unavailable: ask for a transcript or subtitle file (SRT or VTT) the operator already has, and say plainly what can and cannot be planned without one.
 5. **Choose an approach.** Use `pipelines_list` and `pipeline_describe` for production methods that fit. Borrow from several if helpful. The stance follows the main job of the video.
-6. **Restate the brief** in two or three sentences: what, for whom, where, how long, how it should feel, what the viewer takes away. Invite correction.
+6. **When alignment matters, summarize** what, for whom, where, how long, how it should feel, what the viewer takes away. Invite correction.
 
-## Autonomy mode
+## Collaboration
 
-Honor requested checkpoints. For a first draft use `fast`. When the operator wants a staged process use `studio`. If writing a formal brief, record the choice in `autonomy_mode` (omitting the field retains the studio default).
-
-- `studio` (default): full staged approvals — brief → proposal → script → scene plan → assets → compose → review. Each approval point stops and ends the turn, as in `skills/facet/SKILL.md`.
-- `fast` prepares a first draft directly, checks the output and presents it for feedback. A recipe is optional.
-
-`fast` never skips paid-tool consent: a paid call is announced and approved first in both modes, and the `facet hook claude` gate and the Facet App paid-tool approval dialog ask in both modes. If the operator has not said paid steps are welcome, `fast` still stops for each paid approval — choosing `fast` is not consent to spend.
+Use `fast` for a direct draft and `studio` for agreed checkpoints. If saving a formal brief, set `autonomy_mode` explicitly. Older records without it default to `studio`. Either way, get explicit consent before each paid tool call.
 
 ## The records
 
@@ -44,16 +39,9 @@ Honor requested checkpoints. For a first draft use `fast`. When the operator wan
 
 `source_media_review` (`artifacts/source_media_review.json`): one entry per file, marked reviewed, with its technical probe, content summary, transcript summary when there is one, representative frames, quality risks and what it is usable for; then an overall summary and the planning implications (what the material supports, what it cannot carry, what is missing).
 
-## When intake is also the approval point
+## When a plan belongs in the brief
 
-Pipelines without research and proposal stages (most footage-led ones, avatar and localization) go from intake straight to the script. Their intake ends with the plan a proposal would otherwise give, recorded in the brief's metadata:
-
-- the treatment, with two or three options when the material can go different ways, and your recommendation;
-- the outputs: how many, frame sizes, durations, platforms;
-- `render_runtime`, `composition_mode`, `renderer_family` and `delivery_promise`, presented as in `guidance/stages/proposal.md`;
-- captions, voice and music; paid steps with their credit notes; what needs a capability that is unavailable, with the alternative.
-
-In studio mode, present the plan and wait at the agreed approval point. Otherwise continue with the draft.
+If you skip a separate proposal, put any agreed treatment, outputs, sources and constraints in the brief. Use `guidance/stages/proposal.md` for choices that need discussion. Wait at agreed checkpoints.
 
 ## Review checklist
 

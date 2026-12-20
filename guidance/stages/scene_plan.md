@@ -7,7 +7,7 @@ Words become pictures here: what is on screen at every moment, why, how it moves
 
 ## Inputs
 
-`script`; the locked plan in `proposal_packet` (style, `render_runtime`, `composition_mode`, `renderer_family`, `delivery_promise`, taste profile); the chosen structure's suggested scenes for each beat; `capabilities` (via `pipeline_describe` for this stage); `source_media_review` for footage.
+`script`; any agreed treatment in the brief or `proposal_packet` (style, `render_runtime`, `composition_mode`, `renderer_family`, `delivery_promise`, taste profile); the chosen structure's suggested scenes for each beat; `capabilities` (via `pipeline_describe` for this stage); `source_media_review` for footage.
 
 ## Method
 
