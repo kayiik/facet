@@ -145,16 +145,47 @@ def run(command, args, *, cwd=None, timeout=120, env=None):
     return proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace")
 
 
+def failure_detail(out, err):
+    """Describe a failed command from its JSON envelope and both streams."""
+    parts = []
+    out = out.strip()
+    err = err.strip()
+    if out:
+        try:
+            envelope = json.loads(out)
+        except ValueError:
+            parts.append(f"stdout: {out[-1500:]}")
+        else:
+            error = envelope.get("error") if isinstance(envelope, dict) else None
+            if isinstance(error, dict):
+                message = f"error {error.get('code', '')}: {error.get('message', '')}".strip()
+                parts.append(message)
+                details = error.get("details")
+                if isinstance(details, dict):
+                    for key in ("stderr", "output", "error"):
+                        value = details.get(key)
+                        if isinstance(value, str) and value.strip():
+                            parts.append(f"{key}: {value.strip()[-1500:]}")
+                if not details:
+                    parts.append(f"envelope: {out[-1500:]}")
+            else:
+                parts.append(f"stdout: {out[-1500:]}")
+    if err:
+        parts.append(f"stderr: {err[-1500:]}")
+    return " | ".join(parts) or "(no output)"
+
+
 def run_checked(label, command, args, **options):
     code, out, err = run(command, args, **options)
     if code != 0:
-        detail = (err.strip() or out.strip())[-2000:]
-        raise SmokeError(f"{label} exited {code}: {detail}")
+        raise SmokeError(f"{label} exited {code}: {failure_detail(out, err)}")
     return out, err
 
 
 def run_envelope(label, facet, args, **options):
-    out, err = run_checked(label, facet, args, **options)
+    code, out, err = run(facet, args, **options)
+    if code != 0:
+        raise SmokeError(f"{label} exited {code}: {failure_detail(out, err)}")
     try:
         envelope = json.loads(out)
     except ValueError:
