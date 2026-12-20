@@ -255,6 +255,60 @@
             <p id="slice-status" class="muted small"></p>
           </div>
         </section>
+
+        <section id="scene3d-review" class="block">
+          <h2>3D player review</h2>
+          <p class="muted small">Inspect the separate bake, shot-frame, overlay and sound caches; preview a shot; compare warm output with a clean render; compose a resumable frame range; and cancel or resume jobs. Every button runs the same <code>scene3d_review</code> tool as the CLI and MCP, with paths relative to this project.</p>
+          <form id="s3d-form" class="panel">
+            <div class="fields">
+              <label>Scene path <input id="s3d-scene" required autocomplete="off" spellcheck="false" placeholder="fixtures/human-motion/scene3d-review.json"></label>
+              <label>Shot ID <input id="s3d-shot" autocomplete="off" spellcheck="false" placeholder="shot-1"></label>
+              <label>Seed <input id="s3d-seed" autocomplete="off" spellcheck="false" placeholder="scene-player-1"></label>
+            </div>
+            <div class="fields">
+              <label>Output path <input id="s3d-output" autocomplete="off" spellcheck="false" placeholder="review/scene3d/preview.mp4"></label>
+              <label>Job ID <input id="s3d-job" autocomplete="off" spellcheck="false" placeholder="job-review-1"></label>
+              <label>From frame <input id="s3d-from" type="number" min="0" step="1"></label>
+              <label>To frame <input id="s3d-to" type="number" min="0" step="1"></label>
+              <label>Chunk size <input id="s3d-chunk" type="number" min="1" step="1" placeholder="30"></label>
+            </div>
+            <div class="fields">
+              <label>Width <input id="s3d-width" type="number" min="2" step="1" placeholder="1920"></label>
+              <label>Height <input id="s3d-height" type="number" min="2" step="1" placeholder="1080"></label>
+              <label>Team colour (hero) <input id="s3d-team-color" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+            </div>
+            <div class="room-controls">
+              <button id="s3d-inspect" type="button" class="secondary">Inspect cache</button>
+              <button id="s3d-preview" type="button">Preview shot</button>
+              <button id="s3d-diff" type="button" class="secondary">Diff warm vs clean</button>
+              <button id="s3d-range" type="button" class="secondary">Render frame range</button>
+              <button id="s3d-cancel" type="button" class="secondary">Cancel job</button>
+              <button id="s3d-resume" type="button" class="secondary">Resume job</button>
+            </div>
+            <p id="s3d-status" class="muted small" role="status"></p>
+            <p id="s3d-error" class="error" role="alert"></p>
+          </form>
+          <figure id="s3d-output-wrap" class="player" hidden>
+            <video id="s3d-video" controls preload="metadata"></video>
+            <figcaption id="s3d-caption" class="muted small"></figcaption>
+          </figure>
+          <div id="s3d-result" class="report"></div>
+          <div id="s3d-components-wrap" hidden>
+            <h3>Components</h3>
+            <table id="s3d-components">
+              <thead><tr><th>Component</th><th>Kind</th><th>Hit</th><th>Stale</th><th>Invalidated by</th><th>Key / pose hash</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="s3d-jobs-wrap" hidden>
+            <h3>Jobs</h3>
+            <ul id="s3d-jobs" class="rows"></ul>
+          </div>
+          <details id="s3d-json-details" hidden>
+            <summary>Result JSON</summary>
+            <pre id="s3d-json" class="doc"></pre>
+          </details>
+        </section>
       </div>
     </div>
 

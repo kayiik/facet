@@ -511,6 +511,7 @@ async function loadProject(slug, keepScroll) {
     setArmed(false);
     room.pending = null;
     $("pin-form").hidden = true;
+    resetScene3DReview();
   }
   $("p-crumb").textContent = slug;
   $("p-error").textContent = "";
@@ -1356,6 +1357,265 @@ function renderReviewRoom(data) {
   renderPins(data.pins || []);
   renderTakes(data);
   buildKnobs(data);
+}
+
+// --- 3D player review --------------------------------------------------------
+
+const scene3d = { jobs: new Map(), busy: false };
+const s3dActionButtons = ["s3d-inspect", "s3d-preview", "s3d-diff", "s3d-range", "s3d-resume"];
+
+function resetScene3DReview() {
+  scene3d.jobs.clear();
+  scene3d.busy = false;
+  for (const id of s3dActionButtons) $(id).disabled = false;
+  $("s3d-status").textContent = "";
+  $("s3d-error").textContent = "";
+  $("s3d-result").replaceChildren();
+  $("s3d-components-wrap").hidden = true;
+  $("s3d-components").tBodies[0].replaceChildren();
+  $("s3d-jobs-wrap").hidden = true;
+  $("s3d-jobs").replaceChildren();
+  $("s3d-json-details").hidden = true;
+  $("s3d-json").textContent = "";
+  $("s3d-output-wrap").hidden = true;
+  $("s3d-caption").textContent = "";
+  $("s3d-video").removeAttribute("src");
+}
+
+function setScene3DBusy(busy) {
+  scene3d.busy = busy;
+  for (const id of s3dActionButtons) $(id).disabled = busy;
+}
+
+function s3dInteger(id, label, min) {
+  const raw = $(id).value.trim();
+  if (raw === "") return undefined;
+  if (!/^-?\d+$/.test(raw)) throw new Error(label + " must be a whole number.");
+  const value = Number(raw);
+  if (value < min) throw new Error(label + " must be at least " + min + ".");
+  return value;
+}
+
+function scene3dRequest(operation) {
+  const body = { operation };
+  if (operation !== "cancel" && operation !== "resume") {
+    const scene = $("s3d-scene").value.trim();
+    if (!scene) throw new Error("Enter the scene path inside this project.");
+    body.scene_path = scene;
+    const shot = $("s3d-shot").value.trim();
+    if (shot) body.shot_id = shot;
+    const seed = $("s3d-seed").value.trim();
+    if (seed) body.seed = seed;
+    const width = s3dInteger("s3d-width", "Width", 2);
+    const height = s3dInteger("s3d-height", "Height", 2);
+    const settings = {};
+    if (width !== undefined) settings.width = width;
+    if (height !== undefined) settings.height = height;
+    if (Object.keys(settings).length) body.settings = settings;
+    const color = $("s3d-team-color").value.trim();
+    if (color) {
+      if (!/^#[0-9a-fA-F]{6}$/.test(color)) throw new Error("Team colour must be #rrggbb.");
+      body.team_colors = { hero: color };
+    }
+    if (operation === "preview" || operation === "frame_range") {
+      const output = $("s3d-output").value.trim();
+      if (output) body.output_path = output;
+    }
+    if (operation === "frame_range") {
+      const from = s3dInteger("s3d-from", "From frame", 0);
+      const to = s3dInteger("s3d-to", "To frame", 0);
+      const chunk = s3dInteger("s3d-chunk", "Chunk size", 1);
+      if (from !== undefined) body.from_frame = from;
+      if (to !== undefined) body.to_frame = to;
+      if (chunk !== undefined) body.chunk_size = chunk;
+      if (from !== undefined && to !== undefined && from > to) throw new Error("From frame must not be after To frame.");
+    }
+  }
+  const job = $("s3d-job").value.trim();
+  if ((operation === "cancel" || operation === "resume") && !job) {
+    throw new Error("Enter the job ID to " + operation + ".");
+  }
+  if (job) body.job_id = job;
+  return body;
+}
+
+function s3dFactsTable(rows) {
+  const visible = rows.filter(([, value]) => value !== undefined && value !== null && value !== "");
+  if (visible.length === 0) return null;
+  return el("table", { class: "facts" }, el("tbody", {},
+    ...visible.map(([label, value]) => el("tr", {},
+      el("th", { text: label }),
+      el("td", { text: String(value) })))));
+}
+
+function s3dJoinChunks(chunks) {
+  if (!Array.isArray(chunks)) return "";
+  return chunks.length ? chunks.join(", ") : "none";
+}
+
+function renderScene3DJobs() {
+  const jobs = [...scene3d.jobs.values()];
+  $("s3d-jobs-wrap").hidden = jobs.length === 0;
+  $("s3d-jobs").replaceChildren(...jobs.map((job) => {
+    const parts = [job.operation || "", job.status || ""];
+    if (job.total_frames !== undefined) parts.push(job.total_frames + " frames");
+    if (job.chunk_count !== undefined) parts.push(job.chunk_count + " chunks");
+    if (job.completed_chunks) parts.push("completed [" + s3dJoinChunks(job.completed_chunks) + "]");
+    if (job.output) parts.push(job.output);
+    if (job.cancelled) parts.push("cancelled");
+    if (job.output_preserved) parts.push("last good output preserved");
+    if (job.already_completed) parts.push("already completed");
+    return el("li", { class: "row" },
+      el("span", { class: "grow" },
+        el("strong", { text: job.job_id }),
+        el("span", { class: "muted small", text: " — " + parts.filter(Boolean).join(" · ") })),
+      el("button", { type: "button", class: "small secondary", text: "Use job ID", onclick: () => {
+        $("s3d-job").value = job.job_id;
+      } }));
+  }));
+}
+
+function renderScene3DResponse(data, label) {
+  const envelope = data.envelope || {};
+  if (!envelope.ok) {
+    const error = envelope.error || {};
+    const code = error.code ? " (" + error.code + ")" : "";
+    $("s3d-error").textContent = (error.message || "scene3d_review failed") + code;
+    $("s3d-status").textContent = label + " did not complete.";
+    $("s3d-json-details").hidden = false;
+    $("s3d-json").textContent = JSON.stringify(data, null, 2);
+    return;
+  }
+  $("s3d-error").textContent = "";
+  const result = envelope.result || {};
+  const output = data.output || {};
+  const operation = output.operation || result.operation || "";
+  const status = output.status || result.status || "";
+
+  const rows = [
+    ["Operation", operation],
+    ["Status", status],
+    ["Engine", result.engine_version],
+    ["Seed", result.seed],
+    ["Scene", result.scene_id],
+    ["Shot", result.shot_id],
+    ["Job", output.job_id || result.job_id],
+    ["Cache", result.cache_hits !== undefined
+      ? result.cache_hits + " hits, " + result.cache_misses + " misses"
+      : (result.warm_cache_hits !== undefined
+        ? "warm " + result.warm_cache_hits + " hits / " + result.warm_cache_misses + " misses · clean " + result.clean_cache_hits + " hits / " + result.clean_cache_misses + " misses"
+        : "")],
+    ["All hit", result.all_hit === undefined ? "" : result.all_hit ? "yes" : "no"],
+    ["Stale components", result.stale_components],
+    ["Picture identical", result.identical === undefined ? "" : result.identical ? "yes" : "no"],
+    ["Frame hashes match", result.frame_hashes_match === undefined ? "" : result.frame_hashes_match ? "yes" : "no"],
+    ["Differing frames", result.differing_frames],
+    ["Audio identical", result.audio_identical === undefined ? "" : result.audio_identical ? "yes" : "no"],
+    ["Audio MD5", result.audio_md5],
+    ["Output", output.file || result.output_path || result.output],
+    ["Output SHA-256", output.sha256 || result.output_sha256],
+    ["Frames", result.output_frames !== undefined
+      ? result.output_frames + (result.width && result.height ? " at " + result.width + "×" + result.height + " @ " + result.fps + " fps" : "")
+      : ""],
+    ["Total frames", result.total_frames],
+    ["Chunk size", result.chunk_size],
+    ["Chunk count", result.chunk_count],
+    ["Completed chunks", result.completed_chunks ? s3dJoinChunks(result.completed_chunks) : ""],
+    ["Cancelled", result.cancelled || output.cancelled ? "yes" : ""],
+    ["Last good output preserved", result.output_preserved || output.output_preserved ? "yes" : ""],
+    ["Already completed", result.already_completed || output.already_completed ? "yes" : ""],
+    ["Target output", result.target_output],
+    ["Last good output", result.last_good_output],
+  ];
+  const table = s3dFactsTable(rows);
+  const warnings = Array.isArray(envelope.warnings) && envelope.warnings.length
+    ? el("p", { class: "muted small", text: "Warnings: " + envelope.warnings.join("; ") })
+    : null;
+  fill($("s3d-result"), table, warnings);
+
+  const components = Array.isArray(result.components) ? result.components : [];
+  $("s3d-components-wrap").hidden = components.length === 0;
+  $("s3d-components").tBodies[0].replaceChildren(...components.map((component) => {
+    const key = component.key || "";
+    return el("tr", {},
+      el("td", {}, el("code", { text: component.component_id || "" })),
+      el("td", { text: component.kind || "" }),
+      el("td", { text: component.hit ? "hit" : "miss" }),
+      el("td", { text: component.stale ? "stale" : "" }),
+      el("td", { text: Array.isArray(component.invalidated_by) ? component.invalidated_by.join(", ") : "" }),
+      el("td", { class: "path", title: key + (component.pose_hash ? " pose " + component.pose_hash : ""),
+        text: (key.length > 16 ? key.slice(0, 16) + "…" : key) + (component.pose_hash ? " · pose " + String(component.pose_hash).slice(0, 12) : "") }));
+  }));
+
+  const jobId = output.job_id || result.job_id;
+  if (jobId) {
+    const previous = scene3d.jobs.get(jobId) || {};
+    scene3d.jobs.set(jobId, {
+      ...previous,
+      job_id: jobId,
+      operation: operation || previous.operation,
+      status: status || previous.status,
+      completed_chunks: Array.isArray(result.completed_chunks) ? result.completed_chunks : previous.completed_chunks,
+      total_frames: result.total_frames !== undefined ? result.total_frames : previous.total_frames,
+      chunk_count: result.chunk_count !== undefined ? result.chunk_count : previous.chunk_count,
+      output: output.file || result.output_path || previous.output,
+      cancelled: result.cancelled || output.cancelled || previous.cancelled,
+      output_preserved: result.output_preserved || output.output_preserved || previous.output_preserved,
+      already_completed: result.already_completed || output.already_completed || previous.already_completed,
+    });
+    renderScene3DJobs();
+  }
+
+  if (output.url) {
+    $("s3d-video").setAttribute("src", mediaSrc(output.url));
+    $("s3d-output-wrap").hidden = false;
+    $("s3d-caption").textContent = (output.operation || "output") + ": " + (output.file || "") +
+      (output.sha256 ? " · sha256 " + output.sha256.slice(0, 16) + "…" : "");
+  }
+
+  const summary = [operation, status].filter(Boolean).join(": ");
+  $("s3d-status").textContent = label + " finished — " + summary + ".";
+  $("s3d-json-details").hidden = false;
+  $("s3d-json").textContent = JSON.stringify(data, null, 2);
+}
+
+async function runScene3DAction(operation, label) {
+  if (!shown || !shown.slug) {
+    $("s3d-error").textContent = "Open a project first.";
+    return;
+  }
+  $("s3d-error").textContent = "";
+  let body;
+  try {
+    body = scene3dRequest(operation);
+  } catch (err) {
+    $("s3d-status").textContent = "";
+    $("s3d-error").textContent = err.message;
+    return;
+  }
+  $("s3d-status").textContent = "Running " + label + "…";
+  if (operation !== "cancel") setScene3DBusy(true);
+  try {
+    const data = await api("/api/projects/" + encodeURIComponent(shown.slug) + "/scene3d-review", body);
+    renderScene3DResponse(data, label);
+  } catch (err) {
+    $("s3d-status").textContent = label + " did not complete.";
+    $("s3d-error").textContent = err.message;
+  } finally {
+    if (operation !== "cancel") setScene3DBusy(false);
+  }
+}
+
+$("s3d-form").addEventListener("submit", (e) => e.preventDefault());
+for (const [id, operation, label] of [
+  ["s3d-inspect", "inspect", "Inspect cache"],
+  ["s3d-preview", "preview", "Preview shot"],
+  ["s3d-diff", "diff", "Diff warm vs clean"],
+  ["s3d-range", "frame_range", "Render frame range"],
+  ["s3d-cancel", "cancel", "Cancel job"],
+  ["s3d-resume", "resume", "Resume job"],
+]) {
+  $(id).addEventListener("click", () => runScene3DAction(operation, label));
 }
 
 // --- Readiness --------------------------------------------------------------

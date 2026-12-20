@@ -27,6 +27,75 @@ func scene3dReviewFixtureProject(t *testing.T) string {
 	return root
 }
 
+// cameraFreeReviewSceneInProject copies the review fixture with the legacy
+// camera-only record (no explicit framing) so job/cancel behavior can be
+// exercised over MCP regardless of whether released 0.2.0 or candidate 0.3.0
+// is installed.
+func cameraFreeReviewSceneInProject(t *testing.T, root string) string {
+	t.Helper()
+	src := filepath.Join("..", "..", "fixtures", "human-motion", "scene3d-review.json")
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["cameras"] = []any{map[string]any{"id": "cam-a"}}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "fixtures", "human-motion", "scene3d-review-camera-free.json")
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// #132: MCP surfaces the same named camera-framing refusal as CLI and App:
+// a camera-framed shot on released scene-player@0.2.0 fails dependency_missing
+// naming the installed and required engines instead of rendering unchanged.
+func TestScene3DReviewOverMCPRefusesCameraFramingOnReleasedRecipe(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FACET_HOME", home)
+	recipeDir := filepath.Join(home, "recipes", "scene-player@0.2.0", "scene-player")
+	if err := os.MkdirAll(recipeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"scene-player","version":"0.2.0","props_schema":{"type":"object","properties":{"model":{"type":"string"},"clip":{"type":"string"}}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(recipeDir, "recipe.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recipeDir, "recipe.mjs"), []byte("export function renderFrame() { return 0; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := scene3dReviewFixtureProject(t)
+	scene := filepath.Join(root, "fixtures", "human-motion", "scene3d-review.json")
+	cs := connect(t, Options{Root: root}, nil)
+	_, env := call(t, cs, "scene3d_review", map[string]any{
+		"operation": "preview", "scene_path": scene, "project_dir": root,
+		"cache_dir": filepath.Join(root, "review", "cache"),
+		"output_path": filepath.Join(root, "review", "refused.mp4"),
+	})
+	if env.OK || env.Error == nil {
+		t.Fatalf("camera framing over MCP on 0.2.0: %+v", env)
+	}
+	if env.Error.Code != "dependency_missing" ||
+		env.Error.Details["installed_engine"] != "scene-player@0.2.0" ||
+		env.Error.Details["required_engine"] != "scene-player@0.3.0" ||
+		env.Error.Details["feature"] != "camera_framing" {
+		t.Fatalf("MCP refusal = code %q details %#v", env.Error.Code, env.Error.Details)
+	}
+	if !strings.Contains(env.Error.Message, "scene-player@0.2.0") || !strings.Contains(env.Error.Message, "scene-player@0.3.0") {
+		t.Fatalf("MCP refusal message = %q", env.Error.Message)
+	}
+	if _, err := os.Stat(filepath.Join(root, "review", "refused.mp4")); !os.IsNotExist(err) {
+		t.Fatal("MCP refusal left an output file")
+	}
+}
+
 // #132: the MCP route exposes the same review executor as CLI and App and
 // confines every path it writes: the component/job cache_dir and the
 // composed output_path. Inputs stay readable under the ordinary policy.
@@ -120,8 +189,9 @@ func TestScene3DReviewOverMCPInspectAndConfinement(t *testing.T) {
 	if err := cache.RequestCancel("job-mcp"); err != nil {
 		t.Fatal(err)
 	}
+	jobScene := cameraFreeReviewSceneInProject(t, root)
 	_, env = call(t, cs, "scene3d_review", map[string]any{
-		"operation": "frame_range", "scene_path": scene, "project_dir": root,
+		"operation": "frame_range", "scene_path": jobScene, "project_dir": root,
 		"cache_dir": "review/cache", "output_path": "review/out.mp4",
 		"job_id": "job-mcp", "from_frame": 0, "to_frame": 2, "chunk_size": 2,
 		"settings": map[string]any{"width": 160, "height": 90},

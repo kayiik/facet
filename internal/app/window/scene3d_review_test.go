@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kayiik/facet/internal/app/toolkit"
 )
 
 // reviewList is the tools list with scene3d_review, the direct local tool
@@ -161,6 +163,92 @@ func TestScene3DReviewRouteForwardsOperationsAndReportsOutput(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "out.mp4")); !os.IsNotExist(err) {
 		t.Fatal("refused output was written outside the project")
+	}
+}
+
+// #132 App parity: the project page ships real in-window controls for all six
+// scene3d_review operations, and app.js sends each to the shared App route
+// and replays a returned output URL through mediaSrc.
+func TestScene3DReviewWindowExposesControlsAndWiresOperations(t *testing.T) {
+	f := startProjects(t, reviewList)
+	code, _, html := do(t, "GET", f.base+"/", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /: %d", code)
+	}
+	page := string(html)
+	for _, want := range []string{
+		`id="scene3d-review"`, `id="s3d-form"`, `id="s3d-scene"`, `id="s3d-shot"`,
+		`id="s3d-seed"`, `id="s3d-output"`, `id="s3d-job"`, `id="s3d-from"`, `id="s3d-to"`,
+		`id="s3d-chunk"`, `id="s3d-width"`, `id="s3d-height"`, `id="s3d-team-color"`,
+		`id="s3d-inspect"`, `id="s3d-preview"`, `id="s3d-diff"`, `id="s3d-range"`,
+		`id="s3d-cancel"`, `id="s3d-resume"`, `id="s3d-video"`, `id="s3d-components"`,
+		`id="s3d-jobs"`, `id="s3d-result"`, `id="s3d-error"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html missing %s", want)
+		}
+	}
+	if strings.Contains(page, "onclick=") {
+		t.Error("index.html has an inline handler; the App CSP allows only script-src 'self'")
+	}
+	code, _, js := do(t, "GET", f.base+"/app.js", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /app.js: %d", code)
+	}
+	script := string(js)
+	for _, want := range []string{
+		`/scene3d-review`, `"inspect"`, `"preview"`, `"diff"`, `"frame_range"`, `"cancel"`, `"resume"`,
+		`s3d-json`, `mediaSrc(output.url)`, `renderScene3DResponse`, `runScene3DAction`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}
+
+// #132 App parity: a named tool refusal (for example camera framing on
+// released scene-player@0.2.0) reaches the window as the shared error
+// envelope with HTTP 200 so the page can show it, not as a transport error.
+func TestScene3DReviewRouteSurfacesNamedRefusalEnvelope(t *testing.T) {
+	f := startProjects(t, reviewList)
+	writeFile(t, filepath.Join(f.demo, "fixtures", "scene.json"), `{"schema_version":1}`)
+	f.facet.mu.Lock()
+	f.facet.forcedError = map[string]*toolkit.ToolError{
+		"scene3d_review": {
+			Code: "dependency_missing",
+			Message: "shot \"shot-1\" asks camera \"cam-a\" for explicit framing, but the installed " +
+				"scene-player@0.2.0 recipe lacks the cuts/lens director props needed to honor it; " +
+				"camera framing requires scene-player@0.3.0 (candidate recipes PR #18)",
+			Details: map[string]any{
+				"feature": "camera_framing", "refusal": "camera_framing_requires_scene_player_0.3.0",
+				"installed_engine": "scene-player@0.2.0", "required_engine": "scene-player@0.3.0",
+			},
+		},
+	}
+	f.facet.mu.Unlock()
+	code, out := jsonCall(t, "POST", f.base+"/api/projects/demo/scene3d-review", map[string]any{
+		"operation": "preview", "scene_path": "fixtures/scene.json", "output_path": "review/refused.mp4",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("refusal status = %d, want 200 envelope: %v", code, out)
+	}
+	envelope, _ := out["envelope"].(map[string]any)
+	if envelope["ok"] != false {
+		t.Fatalf("refusal envelope ok = %v, want false", envelope["ok"])
+	}
+	errObj, _ := envelope["error"].(map[string]any)
+	if errObj["code"] != "dependency_missing" {
+		t.Fatalf("refusal code = %v", errObj["code"])
+	}
+	if msg, _ := errObj["message"].(string); !strings.Contains(msg, "scene-player@0.2.0") || !strings.Contains(msg, "scene-player@0.3.0") {
+		t.Fatalf("refusal message = %q", msg)
+	}
+	_, hasOutput := out["output"]
+	if hasOutput {
+		t.Fatalf("refusal unexpectedly reported output: %v", out["output"])
+	}
+	if _, err := os.Stat(filepath.Join(f.demo, "review", "refused.mp4")); !os.IsNotExist(err) {
+		t.Fatal("refused App preview wrote an output")
 	}
 }
 

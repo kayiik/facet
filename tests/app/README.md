@@ -55,6 +55,34 @@ Failures retain a Playwright trace, screenshot, and App/kernel logs under
 `test-results/`; the HTML report is in `playwright-report/`. Both are ignored.
 There are no retries or fixed sleeps.
 
+## 3D player review UI (#132)
+
+`scene3d-review.spec.mjs` drives the project page's **3D player review**
+controls in the real window. It is opt-in because it needs one staged
+`scene-player` recipe pack in the disposable profile; without the variable both
+checks skip explicitly:
+
+```sh
+# released 0.2.0: explicit camera framing is refused by name in the UI
+FACET_APP_SCENE_PLAYER=/path/to/recipes/scene-player@0.2.0 \
+npx playwright test tests/app/scene3d-review.spec.mjs -g "released scene-player"
+
+# candidate 0.3.0 from kayiik/facet-recipes PR #18 (commit
+# a4543c267fe9632ee3056a70718bcff321d7cfc9, still under independent review):
+# inspect, warm preview, team-colour overlay, clean diff, cancel and resume
+FACET_APP_SCENE_PLAYER=/path/to/recipes/scene-player@0.3.0 \
+npx playwright test tests/app/scene3d-review.spec.mjs -g "candidate scene-player"
+```
+
+The pack directory must be named `scene-player@<version>` and contain
+`scene-player/recipe.json`; `fixture.mjs` copies it into the isolated profile
+only. The candidate 0.3.0 check is a compatibility test for the candidate pack,
+not a claim that 0.3.0 is released or that production 0.2.0 supports camera
+framing. The checked-in InstaBox harness (`compose.scene3d-review.yml`,
+`instabox.Dockerfile`, `instabox-run.sh`) builds the candidate and released
+images at the pinned recipe commits, verifies the archives' SHA-256 digests and
+runs both checks.
+
 ## CI and scope
 
 The existing **CI** workflow runs the suite on Linux/Chromium only when

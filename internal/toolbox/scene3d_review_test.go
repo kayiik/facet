@@ -22,6 +22,33 @@ func reviewTestScene(t *testing.T) (scenePath, projectDir string) {
 	return scene, root
 }
 
+// cameraFreeReviewScene copies the tracked review fixture but replaces its
+// camera with the legacy/default camera record (id only, no explicit
+// position, focal length or look-at actor). Released scene-player@0.2.0
+// renders this scene unchanged; candidate 0.3.0 does too.
+func cameraFreeReviewScene(t *testing.T) (scenePath, projectDir string) {
+	t.Helper()
+	scene, root := reviewTestScene(t)
+	data, err := os.ReadFile(scene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["cameras"] = []any{map[string]any{"id": "cam-a"}}
+	out, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "scene3d-review-camera-free.json")
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path, root
+}
+
 func runReviewRequest(t *testing.T, req map[string]any, timeout time.Duration) Envelope {
 	t.Helper()
 	data, err := json.Marshal(req)
@@ -234,7 +261,11 @@ func TestScene3DReviewEngineIdentityIncludesImplementationDigest(t *testing.T) {
 
 func TestScene3DReviewRuntimeCacheReusePreviewDiffAndJobs(t *testing.T) {
 	requireReviewRenderRuntime(t)
-	scene, root := reviewTestScene(t)
+	// Camera-free scene: released scene-player@0.2.0 renders it without the
+	// 0.3.0 director props, while candidate 0.3.0 renders the same default
+	// camera. Camera-framed shots are covered by the 0.3.0 candidate test and
+	// the 0.2.0 refusal test below.
+	scene, root := cameraFreeReviewScene(t)
 	dir := t.TempDir()
 	cacheDir := filepath.Join(dir, "cache")
 	baseReq := func(op string) map[string]any {
@@ -524,40 +555,156 @@ func findReviewComponent(result map[string]any, id string) map[string]any {
 }
 
 func containsAnyString(value any, want string) bool {
-	list, _ := value.([]any)
-	for _, raw := range list {
-		if s, ok := raw.(string); ok && s == want {
-			return true
+	switch list := value.(type) {
+	case []string:
+		for _, s := range list {
+			if s == want {
+				return true
+			}
+		}
+	case []any:
+		for _, raw := range list {
+			if s, ok := raw.(string); ok && s == want {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// requireReviewDirectorRuntime stages the candidate scene-player@0.3.0
+// director recipe (recipes PR #18) for tests that need cuts/cameraTrack/
+// lookTrack/lens props. When only released 0.2.0 is installed the candidate
+// test skips with a message naming the candidate stage; it does not silently
+// pass against 0.2.0.
 func requireReviewDirectorRuntime(t *testing.T) *reviewRuntime {
 	t.Helper()
 	rt, err := requireReviewRuntime()
 	if err != nil {
 		t.Skipf("3D player render runtime unavailable: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(rt.recipeDir, "recipe.json"))
+	version, props, err := readScenePlayerManifest(rt.recipeDir)
 	if err != nil {
 		t.Fatalf("read installed recipe manifest: %v", err)
 	}
-	var manifest struct {
-		PropsSchema struct {
-			Properties map[string]any `json:"properties"`
-		} `json:"props_schema"`
-	}
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := manifest.PropsSchema.Properties["cuts"]; !ok {
-		t.Skip("installed scene-player recipe lacks the 0.3.0 director cuts/lens props; stage candidate 0.3.0 to run this test")
+	_, hasCuts := props["cuts"]
+	_, hasLens := props["lens"]
+	if version != "scene-player@0.3.0" || !hasCuts || !hasLens {
+		t.Skipf("candidate scene-player@0.3.0 director recipe (recipes PR #18) is not installed; found %s (cuts=%v lens=%v) — stage the candidate FACET_HOME to run this candidate test", version, hasCuts, hasLens)
 	}
 	return rt
 }
 
-func TestScene3DReviewRuntimeCameraChangeRerendersOnlyItsShot(t *testing.T) {
+// TestScene3DReviewRefusesExplicitCameraFramingOnReleasedRecipe proves that
+// released scene-player@0.2.0 cannot silently ignore a camera edit: every
+// render operation returns a named dependency_missing refusal naming the
+// installed 0.2.0 and required 0.3.0, while inspect still reports keys.
+func TestScene3DReviewRefusesExplicitCameraFramingOnReleasedRecipe(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FACET_HOME", home)
+	recipeDir := filepath.Join(home, "recipes", "scene-player@0.2.0", "scene-player")
+	if err := os.MkdirAll(recipeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"scene-player","version":"0.2.0","props_schema":{"type":"object","properties":{"model":{"type":"string"},"clip":{"type":"string"},"look":{"type":"string"},"scale":{"type":"string"}}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(recipeDir, "recipe.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recipeDir, "recipe.mjs"), []byte("export function renderFrame() { return 0; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scene, root := reviewTestScene(t)
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	// Inspect does not render, so it still reports the 0.2.0 engine identity.
+	inspect := runReviewRequest(t, map[string]any{
+		"operation": "inspect", "scene_path": scene, "project_dir": root, "cache_dir": cacheDir,
+		"settings": map[string]any{"width": 160, "height": 90},
+	}, 30*time.Second)
+	if !inspect.OK {
+		t.Fatalf("inspect on 0.2.0: %+v", inspect.Error)
+	}
+	if got := reviewResultMap(t, inspect)["engine_version"].(string); !strings.HasPrefix(got, "scene-player@0.2.0+sha256:") {
+		t.Fatalf("inspect engine_version = %q, want scene-player@0.2.0+sha256:<digest>", got)
+	}
+	// Preview, diff and frame_range all refuse explicit camera framing.
+	for _, tc := range []struct {
+		op     string
+		extra  map[string]any
+		output string
+	}{
+		{"preview", map[string]any{"output_path": filepath.Join(dir, "refused-preview.mp4")}, filepath.Join(dir, "refused-preview.mp4")},
+		{"diff", map[string]any{"shot_id": "shot-1"}, ""},
+		{"frame_range", map[string]any{"output_path": filepath.Join(dir, "refused-range.mp4"), "job_id": "job-refused", "from_frame": 0, "to_frame": 3}, filepath.Join(dir, "refused-range.mp4")},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			req := map[string]any{
+				"operation": tc.op, "scene_path": scene, "project_dir": root, "cache_dir": cacheDir,
+				"settings": map[string]any{"width": 160, "height": 90},
+			}
+			for k, v := range tc.extra {
+				req[k] = v
+			}
+			env := runReviewRequest(t, req, 30*time.Second)
+			if env.OK || env.Error == nil {
+				t.Fatalf("%s unexpectedly rendered: %+v", tc.op, env)
+			}
+			if env.Error.Code != "dependency_missing" {
+				t.Fatalf("%s error code = %q, want dependency_missing", tc.op, env.Error.Code)
+			}
+			for _, want := range []string{"scene-player@0.2.0", "scene-player@0.3.0", "camera framing"} {
+				if !strings.Contains(env.Error.Message, want) {
+					t.Errorf("%s refusal message %q does not name %q", tc.op, env.Error.Message, want)
+				}
+			}
+			if env.Error.Details["installed_engine"] != "scene-player@0.2.0" ||
+				env.Error.Details["required_engine"] != "scene-player@0.3.0" ||
+				env.Error.Details["feature"] != "camera_framing" ||
+				env.Error.Details["refusal"] != "camera_framing_requires_scene_player_0.3.0" {
+				t.Errorf("%s refusal details = %#v", tc.op, env.Error.Details)
+			}
+			if !containsAnyString(env.Error.Details["missing_props"], "cuts") || !containsAnyString(env.Error.Details["missing_props"], "lens") {
+				t.Errorf("%s missing_props = %v, want cuts and lens", tc.op, env.Error.Details["missing_props"])
+			}
+			if tc.output != "" {
+				if _, err := os.Stat(tc.output); !os.IsNotExist(err) {
+					t.Errorf("%s wrote output despite refusal: %v", tc.op, err)
+				}
+			}
+		})
+	}
+	if entries, err := os.ReadDir(filepath.Join(cacheDir, "jobs")); err == nil && len(entries) != 0 {
+		t.Errorf("refused frame_range wrote job state: %v", entries)
+	}
+
+	// A legacy/default camera with no explicit framing is not refused by the
+	// 0.2.0 director compatibility check; it proceeds to the normal runtime.
+	camera := &scene3d.Camera{ID: "cam-a"}
+	shot := &scene3d.ReviewShot{Shot: scene3d.Shot{ID: "shot-1", CameraID: "cam-a"}, Camera: camera}
+	if reviewShotNeedsCameraFraming(shot) {
+		t.Fatal("camera-only shot was treated as explicit framing")
+	}
+	if err := checkReviewShotDirectorSupport(shot); err != nil {
+		t.Fatalf("camera-only shot refused on 0.2.0: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		cam  scene3d.Camera
+	}{
+		{"position", scene3d.Camera{ID: "cam-a", Position: &[3]float64{1, 2, 3}}},
+		{"focal", scene3d.Camera{ID: "cam-a", FocalLengthMM: 35}},
+		{"look-at", scene3d.Camera{ID: "cam-a", LookAtActorID: "hero"}},
+	} {
+		c := tc.cam
+		if err := checkReviewShotDirectorSupport(&scene3d.ReviewShot{Shot: scene3d.Shot{ID: "shot-1", CameraID: "cam-a"}, Camera: &c}); err == nil {
+			t.Errorf("%s framing was not refused on 0.2.0", tc.name)
+		}
+	}
+}
+
+// Candidate 0.3.0 (recipes PR #18): explicit camera edits re-render only the
+// affected shot and change its decoded picture while pose hashes hold.
+func TestScene3DReviewCandidate030CameraChangeRerendersOnlyItsShot(t *testing.T) {
 	rt := requireReviewDirectorRuntime(t)
 	root := filepath.Join("..", "..")
 	sceneData, err := os.ReadFile(filepath.Join(root, "fixtures", "human-motion", "scene3d-review.json"))
@@ -688,7 +835,9 @@ func TestScene3DReviewRuntimeCameraChangeRerendersOnlyItsShot(t *testing.T) {
 
 func TestScene3DReviewRuntimeInFlightCancelResumePreservesLastGoodOutput(t *testing.T) {
 	requireReviewRenderRuntime(t)
-	scene, root := reviewTestScene(t)
+	// Camera-free scene so the in-flight job test exercises the released
+	// 0.2.0 runtime as well as candidate 0.3.0.
+	scene, root := cameraFreeReviewScene(t)
 	dir := t.TempDir()
 	cacheDir := filepath.Join(dir, "cache")
 	baseReq := func(op string) map[string]any {

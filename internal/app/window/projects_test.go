@@ -52,9 +52,10 @@ var paidToolsList = strings.NewReplacer(
 type fakeFacet struct {
 	list string
 
-	mu      sync.Mutex
-	version string
-	calls   []facetCall
+	mu          sync.Mutex
+	version     string
+	calls       []facetCall
+	forcedError map[string]*toolkit.ToolError
 }
 
 type facetCall struct {
@@ -72,6 +73,10 @@ func (f *fakeFacet) exec(_ context.Context, dir string, args ...string) ([]byte,
 	f.mu.Lock()
 	f.calls = append(f.calls, facetCall{dir, args})
 	version := f.version
+	var forced *toolkit.ToolError
+	if len(args) >= 3 {
+		forced = f.forcedError[args[2]]
+	}
 	f.mu.Unlock()
 	switch {
 	case len(args) == 1 && args[0] == "version":
@@ -79,6 +84,9 @@ func (f *fakeFacet) exec(_ context.Context, dir string, args ...string) ([]byte,
 	case len(args) == 2 && args[0] == "tools" && args[1] == "list":
 		return []byte(f.list), nil
 	case len(args) == 5 && args[0] == "tools" && args[1] == "run" && args[3] == "--input":
+		if forced != nil {
+			return json.Marshal(map[string]any{"ok": false, "tool": args[2], "operation": "run", "error": forced, "warnings": []string{}})
+		}
 		var req map[string]any
 		if err := json.Unmarshal([]byte(args[4]), &req); err != nil {
 			return nil, err

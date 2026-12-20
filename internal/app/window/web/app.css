@@ -150,3 +150,10 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 #knobs-pane .tp-rotv { border-radius: .5rem; }
 #slice-video { display: block; width: 100%; max-width: 28rem; margin-top: .5rem; background: var(--ink); border-radius: .5rem; }
 .pin-crop { width: 6rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .3rem; background: #f1f5f9; }
+
+/* 3D player review */
+#s3d-form .room-controls { margin-bottom: 0; }
+#s3d-video { display: block; width: 100%; max-width: 28rem; background: var(--ink); border-radius: .5rem; }
+#s3d-components-wrap, #s3d-jobs-wrap { margin-top: 1rem; }
+#s3d-components { margin-top: .4rem; }
+#s3d-components td, #s3d-components th { font-size: .85rem; }

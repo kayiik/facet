@@ -1,0 +1,13 @@
+services:
+  scene3d-review-ui:
+    build:
+      context: .
+      dockerfile: tests/app/instabox.Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      FACET_APP_BINARY: /opt/facet/bin/facet-app
+      FACET_APP_FACET: /opt/facet/bin/facet
+      FACET_APP_KERNEL: /opt/facet/kernel/compa-kernel
+    command: ["sh", "tests/app/instabox-run.sh"]

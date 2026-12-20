@@ -291,6 +291,93 @@ func reviewShot(plan *scene3d.ReviewPlan, shotID string) (*scene3d.ReviewShot, e
 	return nil, failure("invalid_request", fmt.Sprintf("shot_id %q is not in the scene", shotID), nil)
 }
 
+// readScenePlayerManifest reads the installed recipe's declared base version
+// and props schema. The version is reported as the pack-qualified name
+// (scene-player@<version>) so refusals name the recipe the person actually has.
+func readScenePlayerManifest(recipeDir string) (version string, props map[string]any, err error) {
+	data, err := os.ReadFile(filepath.Join(recipeDir, "recipe.json"))
+	if err != nil {
+		return "", nil, err
+	}
+	var manifest struct {
+		Version     string `json:"version"`
+		PropsSchema struct {
+			Properties map[string]any `json:"properties"`
+		} `json:"props_schema"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return "", nil, err
+	}
+	version = strings.TrimSpace(manifest.Version)
+	if version == "" {
+		version = "0.2.0"
+	}
+	return "scene-player@" + version, manifest.PropsSchema.Properties, nil
+}
+
+// reviewShotNeedsCameraFraming reports whether the shot's camera states an
+// explicit position, focal length or look-at actor. A camera record with none
+// of them is the legacy/default camera and renders unchanged on 0.2.0.
+func reviewShotNeedsCameraFraming(shot *scene3d.ReviewShot) bool {
+	if shot == nil || shot.Camera == nil {
+		return false
+	}
+	cam := shot.Camera
+	return cam.Position != nil || cam.FocalLengthMM > 0 || cam.LookAtActorID != ""
+}
+
+// checkReviewShotDirectorSupport refuses explicit camera framing when the
+// installed scene-player recipe has no director props to carry it. Released
+// scene-player@0.2.0 ignores cuts/cameraTrack/lookTrack/lens; rendering the
+// shot anyway would silently produce an unchanged picture for every camera
+// edit. The refusal is named so CLI, MCP and App all report which engine is
+// installed and which one is required.
+func checkReviewShotDirectorSupport(shot *scene3d.ReviewShot) error {
+	if !reviewShotNeedsCameraFraming(shot) {
+		return nil
+	}
+	dir, _, err := installedScenePlayer()
+	if err != nil {
+		return failure("dependency_missing", err.Error(), map[string]any{
+			"feature": "camera_framing", "refusal": "camera_framing_requires_scene_player_0.3.0",
+			"required_engine": "scene-player@0.3.0",
+		})
+	}
+	installed, props, err := readScenePlayerManifest(dir)
+	if err != nil {
+		return failure("dependency_missing", "installed scene-player recipe manifest cannot be read: "+err.Error(), map[string]any{
+			"feature": "camera_framing", "refusal": "camera_framing_requires_scene_player_0.3.0",
+			"required_engine": "scene-player@0.3.0",
+		})
+	}
+	var missing []string
+	if _, ok := props["cuts"]; !ok {
+		missing = append(missing, "cuts")
+	}
+	if _, ok := props["lens"]; !ok {
+		missing = append(missing, "lens")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	camID := ""
+	if shot.Camera != nil {
+		camID = shot.Camera.ID
+	}
+	return failure("dependency_missing",
+		fmt.Sprintf("shot %q asks camera %q for explicit framing (position, focal_length_mm or look_at_actor_id), but the installed %s recipe lacks the cuts/lens director props needed to honor it; camera framing requires scene-player@0.3.0 (candidate recipes PR #18)", shot.Shot.ID, camID, installed),
+		map[string]any{
+			"feature":          "camera_framing",
+			"refusal":          "camera_framing_requires_scene_player_0.3.0",
+			"shot_id":          shot.Shot.ID,
+			"camera_id":        camID,
+			"installed_engine": installed,
+			"required_engine":  "scene-player@0.3.0",
+			"missing_props":    missing,
+			"remedy":           "install scene-player@0.3.0 with cuts/lens director props, or remove explicit camera position, focal_length_mm and look_at_actor_id from the shot camera",
+		})
+}
+
 func reviewComponents(plan *scene3d.ReviewPlan) []scene3d.ReviewComponent {
 	out := make([]scene3d.ReviewComponent, 0, len(plan.Clips)+len(plan.Shots)*2+1)
 	for _, c := range plan.Clips {
@@ -573,6 +660,9 @@ func reviewDirectorProps(cam *scene3d.Camera, take string, sourceDuration float6
 // focal length; the older 0.2.0 recipe ignores the extra props and still
 // plays the declared take.
 func ensureShotFrames(ctx context.Context, plan *scene3d.ReviewPlan, shot *scene3d.ReviewShot, cache *scene3d.ReviewCache, rt *reviewRuntime, timeout time.Duration) (string, bool, error) {
+	if err := checkReviewShotDirectorSupport(shot); err != nil {
+		return "", false, err
+	}
 	entry, hit, _, lookupErr := cache.Lookup(shot.ShotFrames)
 	if lookupErr != nil {
 		return "", false, failure("command_failed", "cannot read shot frames cache entry: "+lookupErr.Error(), nil)
@@ -1094,6 +1184,9 @@ func reviewPreview(ctx context.Context, r scene3dReviewRequest) (any, []string, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkReviewShotDirectorSupport(shot); err != nil {
+		return nil, nil, err
+	}
 	rt, err := requireReviewRuntime()
 	if err != nil {
 		return nil, nil, err
@@ -1159,6 +1252,9 @@ func reviewDiff(ctx context.Context, r scene3dReviewRequest) (any, []string, err
 	}
 	shot, err := reviewShot(plan, r.ShotID)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkReviewShotDirectorSupport(shot); err != nil {
 		return nil, nil, err
 	}
 	rt, err := requireReviewRuntime()
@@ -1409,6 +1505,9 @@ func runReviewJob(ctx context.Context, r scene3dReviewRequest, resume bool) (any
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := checkReviewShotDirectorSupport(shot); err != nil {
+			return nil, nil, err
+		}
 		if err := verifyJobKeys(job, plan, shot); err != nil {
 			return nil, nil, err
 		}
@@ -1434,6 +1533,9 @@ func runReviewJob(ctx context.Context, r scene3dReviewRequest, resume bool) (any
 		}
 		shot, err = reviewShot(plan, r.ShotID)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkReviewShotDirectorSupport(shot); err != nil {
 			return nil, nil, err
 		}
 		jobID := r.JobID

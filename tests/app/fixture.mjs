@@ -4,9 +4,9 @@ import { test as base, expect } from "playwright/test";
 import { createServer } from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 export { expect };
 
@@ -23,7 +23,7 @@ function isolatedEnv(home) {
     // Proxy settings pass through: on a machine whose egress needs a proxy
     // (this VM included), the App inherits them like any user session, and
     // the network-reaching tools (Edge TTS included) need them to dial out.
-    if (/^(path|systemroot|windir|comspec|pathext|lang|lc_all|https?_proxy|all_proxy|no_proxy)$/i.test(key)) env[key] = value;
+    if (/^(path|systemroot|windir|comspec|pathext|lang|lc_all|https?_proxy|all_proxy|no_proxy|chrome_path|ld_library_path|fontconfig_path|fontconfig_file)$/i.test(key)) env[key] = value;
   }
   return {
     ...env,
@@ -89,6 +89,21 @@ export const test = base.extend({
     const data = join(home, "app");
     for (const dir of Object.values(env).filter((value) => value.startsWith(home))) {
       await mkdir(dir, { recursive: true });
+    }
+    // A scene3d browser test may stage one scene-player recipe pack for the
+    // disposable profile (for example released 0.2.0 or candidate 0.3.0).
+    // It is copied into both Facet homes the App uses: the window's own
+    // Toolkit reads ~/.facet, and the kernel gets <data>/facet.
+    const recipe = process.env.FACET_APP_SCENE_PLAYER;
+    if (recipe) {
+      const pack = basename(recipe);
+      if (!/^scene-player@[0-9A-Za-z.+-]+$/.test(pack)) {
+        throw new Error(`FACET_APP_SCENE_PLAYER must name a scene-player@<version> pack directory, got ${recipe}`);
+      }
+      for (const base of [join(home, ".facet", "recipes"), join(data, "facet", "recipes")]) {
+        await mkdir(base, { recursive: true });
+        await cp(recipe, join(base, pack), { recursive: true });
+      }
     }
     const errors = [];
     const pageErrors = [];
@@ -206,5 +221,5 @@ export const test = base.extend({
         await rm(home, { recursive: true, force: true, maxRetries: 3 });
       }
     }
-  }, { timeout: 120_000 }],
+  }, { timeout: 180_000 }],
 });
