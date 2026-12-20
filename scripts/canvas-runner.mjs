@@ -1515,27 +1515,59 @@ function parseArgs(argv) {
   return opts;
 }
 
+// Write one JSON line to stdout synchronously. Async process.stdout.write
+// plus process.exit(0) can exit before the pipe has drained on macOS; the Go
+// caller then reads an empty stdout and reports "invalid JSON" (facet#133).
+function writeFdSync(fd, text) {
+  const buf = Buffer.from(text, "utf8");
+  let offset = 0;
+  while (offset < buf.length) {
+    try {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+    } catch (err) {
+      if (err && (err.code === "EAGAIN" || err.code === "EINTR")) continue;
+      throw err;
+    }
+  }
+}
+
+function writeStderrSync(text) {
+  try { writeFdSync(2, text); } catch { /* stderr is best effort */ }
+}
+
 const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 if (isMain) {
+  let finished = false;
+  // If every handle drains while a promise is still pending, Node exits 0
+  // with no result. Turn that silent success into a named failure.
+  process.on("beforeExit", () => {
+    if (finished) return;
+    writeStderrSync("canvas runner event loop drained before the run finished (pending operation with no active handle)\n");
+    process.exitCode = 1;
+  });
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (!opts.browserPath) throw new Error("--browser is required");
     if (opts.probeOnly) {
       const renderer = await probeWebGLRenderer(opts.browserPath, opts.scratchDir || undefined);
-      process.stdout.write(JSON.stringify({ ok: true, operation: "probe", renderer }) + "\n");
+      finished = true;
+      writeFdSync(1, JSON.stringify({ ok: true, operation: "probe", renderer }) + "\n");
       process.exit(0);
     }
     if (!opts.recipeDir) throw new Error("--recipe-dir is required");
     if (!opts.validateOnly && !opts.outputPath) throw new Error("--output is required");
     opts.onProgress = (progress) => {
-      process.stderr.write(formatProgressLine(progress) + "\n");
+      writeStderrSync(formatProgressLine(progress) + "\n");
     };
     const result = await runCanvasComposition(opts);
-    // Exit once flushed: lingering Chromium-child pipe/socket handles
-    // must not keep the runner (and its Go caller) waiting (facet#119).
-    process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
+    finished = true;
+    writeFdSync(1, JSON.stringify(result) + "\n");
+    // Exit now: lingering Chromium-child pipe/socket handles must not keep
+    // the runner (and its Go caller) waiting (facet#119).
+    process.exit(0);
   } catch (err) {
-    process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
+    finished = true;
+    writeStderrSync((err && err.message ? err.message : String(err)) + "\n");
     process.exit(1);
   }
 }

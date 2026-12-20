@@ -317,13 +317,23 @@ func rename(from, to string) error {
 }
 
 func removeTree(dir string) {
+	_ = removeTreeErr(dir)
+}
+
+func removeTreeErr(dir string) error {
+	var err error
 	for attempt := 0; attempt < 10; attempt++ {
-		if err := os.RemoveAll(dir); err == nil || runtime.GOOS != "windows" {
-			return
+		if err = os.RemoveAll(dir); err == nil || runtime.GOOS != "windows" {
+			return err
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	return err
 }
+
+// renameComponentDir is os.Rename; tests replace it to simulate a filesystem
+// that refuses the rename (overlayfs lower layers return EXDEV).
+var renameComponentDir = rename
 
 func writeComposer(tree string) error {
 	return fs.WalkDir(facet.Composer, "remotion-composer", func(name string, entry fs.DirEntry, err error) error {
@@ -340,6 +350,26 @@ func writeComposer(tree string) error {
 		}
 		return os.WriteFile(dest, data, 0o644)
 	})
+}
+
+// removeComponentDir moves an installed component out of the way before
+// deleting it, so an interrupted deletion leaves a .removing folder rather
+// than a half-installed one. Overlayfs refuses to rename a directory that
+// still lives in an image's lower layer (EXDEV); there the folder cannot
+// have been changed by this run, so delete it in place instead.
+func removeComponentDir(dir string) error {
+	trash := dir + ".removing"
+	err := renameComponentDir(dir, trash)
+	if err == nil {
+		return removeTreeErr(trash)
+	}
+	if !isCrossDevice(err) {
+		return fmt.Errorf("cannot remove %s (is a program using it?): %w", dir, err)
+	}
+	if err := removeTreeErr(dir); err != nil {
+		return fmt.Errorf("cannot remove %s: %w", dir, err)
+	}
+	return nil
 }
 
 // Remove removes components Facet installed; one already on the computer,
@@ -376,11 +406,9 @@ func Remove(ids []string, opts Options) error {
 				}
 			}
 		}
-		trash := dir + ".removing"
-		if err := rename(dir, trash); err != nil {
-			return fmt.Errorf("cannot remove %s (is a program using it?): %w", dir, err)
+		if err := removeComponentDir(dir); err != nil {
+			return err
 		}
-		removeTree(trash)
 		for _, also := range r.Also {
 			if path, err := within(filepath.Dir(dir), also); err == nil {
 				os.Remove(path)

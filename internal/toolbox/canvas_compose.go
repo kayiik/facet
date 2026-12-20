@@ -841,7 +841,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 
 		var parsed map[string]any
 		if err := json.Unmarshal(stdout, &parsed); err != nil {
-			return nil, nil, failure("output_validation_failed", "canvas_compose runner returned invalid JSON", map[string]any{"output": bounded(string(stdout))})
+			return nil, nil, failure("output_validation_failed", "canvas_compose runner returned invalid JSON", map[string]any{"output": bounded(string(stdout)), "stderr": bounded(string(stderr))})
 		}
 		if len(propWarnings) > 0 {
 			merged := append([]string{}, propWarnings...)
