@@ -34,6 +34,15 @@ import (
 // reported as warnings. The tool reads only its request: no media is
 // opened, written or modified, so the original clip is unchanged by
 // construction. Pure, deterministic, local, no charge.
+//
+// The compiled plan is consumed natively by video_compose's event_plan
+// input (see expandEventPlan in compose_props.go): sfx cues, the music
+// entry with its duck, overlay windows and caption cues map onto the
+// composer's own shapes there, and anything this plan can express that
+// the composer cannot honor is refused at that boundary rather than
+// silently dropped. A sound's duration_seconds is the compiler's
+// coverage window (it drives the silence and peak checks); the
+// composer plays each source in full from its onset.
 
 type eventDecl struct {
 	ID            string   `json:"id"`
@@ -57,6 +66,7 @@ type eventOverlay struct {
 	Event           string  `json:"event"`
 	Path            string  `json:"path,omitempty"`
 	Text            string  `json:"text,omitempty"`
+	Type            string  `json:"type,omitempty"`
 	OffsetSeconds   float64 `json:"offset_seconds,omitempty"`
 	DurationSeconds float64 `json:"duration_seconds"`
 	X               float64 `json:"x,omitempty"`
@@ -89,6 +99,14 @@ type eventCompileRequest struct {
 	Overlays          []eventOverlay `json:"overlays,omitempty"`
 	Captions          []eventCaption `json:"captions,omitempty"`
 	Ducking           []eventDuck    `json:"ducking,omitempty"`
+}
+
+// composerOverlayTypes are the overlay types the native composer's
+// Explainer contract accepts. An overlay declaration may name one so
+// the compiled plan carries it into video_compose's event_plan
+// ingestion; the compiler validates the value but never invents one.
+var composerOverlayTypes = map[string]bool{
+	"section_title": true, "stat_reveal": true, "hero_title": true, "provider_chip": true,
 }
 
 var eventRoles = map[string]bool{"movement": true, "kick": true, "crowd": true, "music": true, "sfx": true}
@@ -327,12 +345,18 @@ func doEventCompileContext(ctx context.Context, op string, data []byte) (any, []
 		if start < 0 || end > r.DurationSeconds {
 			return nil, nil, failure("invalid_request", fmt.Sprintf("overlay %q window %g..%g s clips outside the project duration %g s", o.ID, start, end, r.DurationSeconds), nil)
 		}
+		if o.Type != "" && !composerOverlayTypes[o.Type] {
+			return nil, nil, failure("invalid_request", fmt.Sprintf("overlay %q type must be one of section_title, stat_reveal, hero_title, provider_chip (the native composer's overlay types)", o.ID), nil)
+		}
 		entry := map[string]any{"id": o.ID, "start_seconds": start, "end_seconds": end}
 		if o.Path != "" {
 			entry["path"] = o.Path
 		}
 		if o.Text != "" {
 			entry["text"] = o.Text
+		}
+		if o.Type != "" {
+			entry["type"] = o.Type
 		}
 		if o.X != 0 {
 			entry["x"] = o.X

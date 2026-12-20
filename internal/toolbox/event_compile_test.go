@@ -29,7 +29,7 @@ func eventFixture(chipAt float64) eventCompileRequest {
 			{ID: "music", Event: "move", Src: "music.wav", Role: "music", DurationSeconds: 12, GainDB: -14},
 		},
 		Ducking:  []eventDuck{{Event: "goal", DurationSeconds: 2.0, Level: 0.2}},
-		Overlays: []eventOverlay{{ID: "scoreboard", Event: "goal", OffsetSeconds: 0.1, DurationSeconds: 3.0, Text: "GOAL"}},
+		Overlays: []eventOverlay{{ID: "scoreboard", Event: "goal", OffsetSeconds: 0.1, DurationSeconds: 3.0, Text: "GOAL", Type: "stat_reveal"}},
 		Captions: []eventCaption{
 			{ID: "cap-chip", Event: "chip", Text: "He chips it...", DurationSeconds: 1.0},
 			{ID: "cap-goal", Event: "goal", Text: "GOAL!", DurationSeconds: 1.8},
@@ -130,6 +130,9 @@ func TestEventCompileFootballFixture(t *testing.T) {
 	overlays := byID(t, entries(t, plan, "overlays"))
 	nearSec(t, overlays["scoreboard"]["start_seconds"].(float64), 5.3, "scoreboard follows the goal")
 	nearSec(t, overlays["scoreboard"]["end_seconds"].(float64), 8.3, "scoreboard end")
+	if got := overlays["scoreboard"]["type"]; got != "stat_reveal" {
+		t.Fatalf("scoreboard type = %v, want the declared composer type carried through", got)
+	}
 
 	captions := byID(t, entries(t, plan, "captions"))
 	nearSec(t, captions["cap-chip"]["start_seconds"].(float64), 4.0, "chip caption onset")
@@ -257,6 +260,18 @@ func TestEventCompileMusicOnlyMode(t *testing.T) {
 	}
 	if err := compileErr(t, r2); err == nil {
 		t.Fatal("unreachable")
+	}
+}
+
+func TestEventCompileOverlayTypeValidation(t *testing.T) {
+	r := eventFixture(4.0)
+	r.Overlays[0].Type = "lower_third"
+	compileErr(t, r) // an overlay type outside the composer's union is refused
+	r.Overlays[0].Type = ""
+	plan := compile(t, r)
+	overlays := entries(t, plan, "overlays")
+	if _, has := overlays[0]["type"]; has {
+		t.Fatal("an undeclared overlay type must stay absent — the compiler never invents one")
 	}
 }
 

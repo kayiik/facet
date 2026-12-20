@@ -3,6 +3,7 @@ package toolbox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math"
 	"os"
@@ -282,9 +283,21 @@ func copyTree(src, dst string) error {
 	})
 }
 
+// peakCeilingDBFS is the delivered true-peak ceiling: the loudnorm
+// stage's TP setting, enforced on the decoded bytes (see below).
+const peakCeilingDBFS = -1.5
+
 // normalizeLoudness brings a rendered video's audio to target LUFS (true peak
 // -1.5 dB), copying the picture untouched. A video without audio is left as
 // it is.
+//
+// The ceiling is enforced, not assumed: single-pass loudnorm aims at
+// TP=-1.5 but does not guarantee it — amplifying a quiet mix to
+// -14 LUFS left a decoded true peak of +1.5 dBFS on a delivery whose
+// plan reported no clipping risk (facet#175). The decoded peak of the
+// normalised file is measured, pulled under the ceiling by the
+// measured excess when needed, and re-measured; a file that still
+// measures over the ceiling is a failure, never a delivery.
 func normalizeLoudness(ctx context.Context, path string, target float64) error {
 	if target == 0 || !hasAudioStream(ctx, path) {
 		return nil
@@ -299,7 +312,51 @@ func normalizeLoudness(ctx context.Context, path string, target float64) error {
 		"-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filter, "-ar", "48000", "-c:a", "aac", "-b:a", "192k", temp); err != nil {
 		return failure("command_failed", "loudness normalisation failed: "+bounded(string(out)+err.Error()), nil)
 	}
+	for attempt := 0; ; attempt++ {
+		peak, err := decodedTruePeakDB(ctx, temp)
+		if err != nil {
+			return err
+		}
+		if peak <= peakCeilingDBFS {
+			break
+		}
+		if attempt >= 3 {
+			return failure("command_failed", fmt.Sprintf("loudness normalisation could not bring the decoded true peak (%.2f dBFS) under the %.1f dBFS ceiling", peak, peakCeilingDBFS), nil)
+		}
+		next, cleanupNext, err := temporaryOutput(path)
+		if err != nil {
+			return err
+		}
+		defer cleanupNext()
+		vol := "volume=" + strconv.FormatFloat(peakCeilingDBFS-peak, 'f', 2, 64) + "dB"
+		if out, err := runCommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", temp,
+			"-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", vol, "-ar", "48000", "-c:a", "aac", "-b:a", "192k", next); err != nil {
+			return failure("command_failed", "loudness peak guard failed: "+bounded(string(out)+err.Error()), nil)
+		}
+		if err := os.Rename(next, temp); err != nil {
+			return failure("command_failed", "loudness peak guard could not stage its output", nil)
+		}
+	}
 	return os.Rename(temp, path)
+}
+
+// decodedTruePeakDB measures the decoded true peak of a file's first
+// audio stream, in dBFS — the ebur128 peak measure output_review
+// already uses. Silence measures very low; it is never an error.
+func decodedTruePeakDB(ctx context.Context, path string) (float64, error) {
+	out, err := runCommandContext(ctx, "ffmpeg", "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true", "-vn", "-f", "null", "-")
+	if err != nil {
+		return 0, failure("command_failed", "decoded peak measurement failed: "+bounded(string(out)+err.Error()), nil)
+	}
+	m := truePeakRE.FindStringSubmatch(string(out))
+	if len(m) == 0 {
+		return 0, failure("command_failed", "decoded peak measurement produced no peak reading", nil)
+	}
+	peak, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0, failure("command_failed", "decoded peak measurement was not a number", nil)
+	}
+	return peak, nil
 }
 
 func hasAudioStream(ctx context.Context, path string) bool {

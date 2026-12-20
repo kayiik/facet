@@ -30,7 +30,7 @@ var composerCompositions = map[string]bool{
 var facetOnlyKeys = []string{
 	"operation", "output", "output_path", "timeout_seconds", "timing_path", "cues_path", "renderer_family", "render_runtime",
 	"composition_mode", "composition", "composition_id", "loudness_target", "audio_path", "bespoke",
-	"delivery_promise", "version", "metadata",
+	"delivery_promise", "version", "metadata", "event_plan",
 }
 
 type narrationTiming struct {
@@ -104,6 +104,14 @@ func prepareComposerProps(raw map[string]any) (composerPlan, error) {
 	}
 	for _, k := range facetOnlyKeys {
 		delete(props, k)
+	}
+	// An event_compile plan is expanded into native props here, so the
+	// expanded audio/captions flow through the same tracked conversions
+	// (composerAudio, composerCaptions) as direct inputs.
+	if planRaw, given := raw["event_plan"]; given && planRaw != nil {
+		if err := expandEventPlan(planRaw, props); err != nil {
+			return plan, err
+		}
 	}
 	var timing *narrationTiming
 	if p := str("timing_path"); p != "" {
@@ -336,6 +344,190 @@ func composerAudio(a map[string]any, timing *narrationTiming) (map[string]any, e
 		out["sfx"] = sfx
 	}
 	return out, nil
+}
+
+// expandEventPlan is the tracked, supported mapping from an
+// event_compile result (facet#129) to native composer props
+// (facet#175): the plan's sfx cues, music entry, overlay windows and
+// caption cues are rewritten into the input shapes composerAudio,
+// the overlay contract and composerCaptions already accept, so a
+// compiled plan feeds video_compose directly — no hand adapter.
+//
+// Coverage is explicit. Consumed: sfx src/at_seconds/gain_db (volume
+// conversion happens in composerAudio), the music entry's src/gain_db
+// (converted to volume here — the music branch has no gain_db
+// conversion) and duck, overlay type/text/start/end, caption
+// text/start/end (split into evenly timed words, one page per cue),
+// and the plan duration. A sound's duration_seconds is the compiler's
+// coverage window, not a trim: the composer plays each source in
+// full, so it is not mapped. Everything else the plan can express
+// that the composer would get wrong is a refusal, never a silent
+// drop: a second music entry (the composer takes one music track),
+// music starting after 0 (its offset is a source trim, not a delay)
+// or ending before the plan (it has no stop), an overlay path, x, y
+// or opacity (the overlay types have no such fields), an overlay
+// with no declared type (facet does not invent one), a provider_chip
+// (it needs a providers list), a caption on a non-main track (the
+// composer renders one caption stream), a plan combined with direct
+// audio/overlays/captions inputs, or a duration that disagrees with
+// the request's.
+func expandEventPlan(raw any, props map[string]any) error {
+	plan, ok := raw.(map[string]any)
+	if !ok {
+		return failure("invalid_request", "event_plan must be an event_compile result object", nil)
+	}
+	for _, key := range []string{"audio", "overlays", "captions"} {
+		if _, given := props[key]; given {
+			return failure("invalid_request", "event_plan cannot be combined with a direct "+key+" input; the plan supplies it", nil)
+		}
+	}
+	num := func(m map[string]any, key string) (float64, bool) {
+		v, ok := m[key].(float64)
+		return v, ok
+	}
+	duration, ok := num(plan, "duration_seconds")
+	if !ok || duration <= 0 {
+		return failure("invalid_request", "event_plan.duration_seconds must be a positive number", nil)
+	}
+	if given, ok := num(props, "duration_seconds"); ok && math.Abs(given-duration) > 1e-9 {
+		return failure("invalid_request", fmt.Sprintf("event_plan duration_seconds %g disagrees with the request's duration_seconds %g", duration, given), nil)
+	}
+	props["duration_seconds"] = duration
+
+	audio := map[string]any{}
+	if list, ok := plan["sfx"].([]any); ok && len(list) > 0 {
+		sfx := make([]any, 0, len(list))
+		for i, item := range list {
+			e, ok := item.(map[string]any)
+			if !ok {
+				return failure("invalid_request", fmt.Sprintf("event_plan.sfx[%d] must be an object", i), nil)
+			}
+			src, _ := e["src"].(string)
+			if src == "" {
+				return failure("invalid_request", fmt.Sprintf("event_plan.sfx[%d] needs a src", i), nil)
+			}
+			cue := map[string]any{"src": src}
+			if v, ok := num(e, "at_seconds"); ok {
+				cue["at_seconds"] = v
+			}
+			if v, ok := num(e, "gain_db"); ok {
+				cue["gain_db"] = v
+			} else if v, ok := num(e, "volume"); ok {
+				cue["volume"] = v
+			}
+			sfx = append(sfx, cue)
+		}
+		audio["sfx"] = sfx
+	}
+	if list, ok := plan["music"].([]any); ok && len(list) > 0 {
+		if len(list) > 1 {
+			return failure("invalid_request", fmt.Sprintf("event_plan carries %d music entries; the composer takes a single music track — compile a plan with one music sound", len(list)), nil)
+		}
+		e, ok := list[0].(map[string]any)
+		if !ok {
+			return failure("invalid_request", "event_plan.music[0] must be an object", nil)
+		}
+		id, _ := e["id"].(string)
+		src, _ := e["src"].(string)
+		if src == "" {
+			return failure("invalid_request", "event_plan.music[0] needs a src", nil)
+		}
+		at, _ := num(e, "at_seconds")
+		if at > 1e-9 {
+			return failure("invalid_request", fmt.Sprintf("event_plan music %q starts at %g s; the composer's music starts with the picture (its offset is a source trim, not a delay) — start the music at 0 or supply it directly", id, at), nil)
+		}
+		if d, ok := num(e, "duration_seconds"); ok && at+d < duration-1e-9 {
+			return failure("invalid_request", fmt.Sprintf("event_plan music %q ends at %g s, before the plan's %g s; the composer has no music stop, so the track would play past its window — cover the whole plan or supply the music directly", id, at+d, duration), nil)
+		}
+		music := map[string]any{"src": src}
+		if v, ok := num(e, "gain_db"); ok {
+			music["volume"] = math.Min(1, math.Pow(10, v/20))
+		} else if v, ok := num(e, "volume"); ok {
+			music["volume"] = v
+		}
+		if duck, ok := e["duck"].(map[string]any); ok {
+			music["duck"] = duck
+		}
+		audio["music"] = music
+	}
+	if len(audio) > 0 {
+		props["audio"] = audio
+	}
+
+	if list, ok := plan["overlays"].([]any); ok && len(list) > 0 {
+		overlays := make([]any, 0, len(list))
+		for i, item := range list {
+			e, ok := item.(map[string]any)
+			if !ok {
+				return failure("invalid_request", fmt.Sprintf("event_plan.overlays[%d] must be an object", i), nil)
+			}
+			id, _ := e["id"].(string)
+			if _, has := e["path"]; has {
+				return failure("invalid_request", fmt.Sprintf("event_plan overlay %q names a path; the composer's overlay types are text overlays — supply image overlays directly", id), nil)
+			}
+			for _, f := range []string{"x", "y", "opacity"} {
+				if _, has := e[f]; has {
+					return failure("invalid_request", fmt.Sprintf("event_plan overlay %q sets %s; the composer's overlay types have no %s field — remove it from the plan or supply the overlay directly", id, f, f), nil)
+				}
+			}
+			typ, _ := e["type"].(string)
+			if typ == "" {
+				return failure("invalid_request", fmt.Sprintf("event_plan overlay %q declares no type; name one of section_title, stat_reveal, hero_title, provider_chip in the event_compile overlays so the composer mapping does not invent one", id), nil)
+			}
+			if !composerOverlayTypes[typ] {
+				return failure("invalid_request", fmt.Sprintf("event_plan overlay %q type %q is not one of section_title, stat_reveal, hero_title, provider_chip", id, typ), nil)
+			}
+			if typ == "provider_chip" {
+				return failure("invalid_request", fmt.Sprintf("event_plan overlay %q is a provider_chip, which needs a providers list the plan does not carry — supply it directly", id), nil)
+			}
+			start, ok1 := num(e, "start_seconds")
+			end, ok2 := num(e, "end_seconds")
+			if !ok1 || !ok2 {
+				return failure("invalid_request", fmt.Sprintf("event_plan overlay %q needs start_seconds and end_seconds", id), nil)
+			}
+			o := map[string]any{"type": typ, "in_seconds": start, "out_seconds": end}
+			if t, ok := e["text"].(string); ok {
+				o["text"] = t
+			}
+			overlays = append(overlays, o)
+		}
+		props["overlays"] = overlays
+	}
+
+	if list, ok := plan["captions"].([]any); ok && len(list) > 0 {
+		words := make([]any, 0, len(list))
+		for i, item := range list {
+			e, ok := item.(map[string]any)
+			if !ok {
+				return failure("invalid_request", fmt.Sprintf("event_plan.captions[%d] must be an object", i), nil)
+			}
+			id, _ := e["id"].(string)
+			if track, _ := e["track"].(string); track != "" && track != "main" {
+				return failure("invalid_request", fmt.Sprintf("event_plan caption %q is on track %q; the composer renders a single caption stream (track main)", id, track), nil)
+			}
+			text, _ := e["text"].(string)
+			start, ok1 := num(e, "start_seconds")
+			end, ok2 := num(e, "end_seconds")
+			parts := strings.Fields(text)
+			if !ok1 || !ok2 || end <= start || len(parts) == 0 {
+				return failure("invalid_request", fmt.Sprintf("event_plan caption %q needs text and a positive start_seconds..end_seconds window", id), nil)
+			}
+			span := (end - start) / float64(len(parts))
+			for j, w := range parts {
+				word := map[string]any{
+					"word":    w,
+					"startMs": math.Round((start + float64(j)*span) * 1000),
+					"endMs":   math.Round((start + float64(j+1)*span) * 1000),
+				}
+				if j == len(parts)-1 {
+					word["pageBreakAfter"] = true
+				}
+				words = append(words, word)
+			}
+		}
+		props["captions"] = map[string]any{"words": words}
+	}
+	return nil
 }
 
 // speakingRanges merges the narration's lines into spans of speech; pauses
