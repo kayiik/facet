@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { inspectMedia, decodedMedia } from './uat-media.mjs';
 import { sanitizer } from './uat-sanitize.mjs';
@@ -19,13 +20,25 @@ import { facetMcpServers, mcpListTools, opencodeUserConfigFiles, parseJsonc } fr
 // The only files the journey writes to its evidence folder.
 export const evidenceFiles = [
   'progress.json', 'checks.json', 'install.log', 'verify.log', 'components.json', 'browser-libraries.log',
-  'wire.log', 'opencode-config.json', 'mcp-tools.json', 'opencode.log', 'doctor.log', 'render-props.json',
-  'render.log', 'final.mp4', 'review-input.json', 'review.log', 'review-negative.log',
-  'hyperframes-scaffold.log', 'hyperframes-render.log', 'broken-runtime.log',
+  'wire.log', 'opencode-config.json', 'mcp-tools.json', 'opencode.log', 'doctor.log',
+  'recipe-install.log', 'recipe-verify.log', 'replay.log', 'skinned-render.log', 'skinned.mp4',
+  'render-props.json', 'render.log', 'final.mp4', 'review-input.json', 'review.log', 'review-negative.log',
+  'hyperframes-scaffold.log', 'hyperframes-render.log', 'broken-runtime.log', 'uninstall.log',
 ];
 
 // The components install.sh --components defaults installs.
 export const defaultComponents = ['ffmpeg', 'node', 'browser', 'remotion', 'hyperframes'];
+
+// The pinned Scene Player recipe pack and its bytes, embedded in the UAT image.
+export const pinnedRecipe = {
+  registry: '/opt/uat/registry/index.json',
+  archive: '/opt/uat/registry/scene-player-0.2.0.zip',
+  archiveName: 'scene-player-0.2.0.zip',
+  indexSha256: '9a8c130406a076b8542365201a53739ad3ab91170e01014662918c25cc61be22',
+  archiveSha256: '8f057616d610975e314003eb836c4a44ed8c78609a5de3821a3f4b04f3d4cba3',
+  pack: 'scene-player',
+  version: '0.2.0',
+};
 
 export const reviewRequest = {
   input: 'renders/final.mp4',
@@ -64,7 +77,7 @@ const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest
 
 // release is the folder install.sh installed from; its build-manifest.json
 // names the version.
-export async function journey(evidence, { home = os.homedir(), release = '/release' } = {}) {
+export async function journey(evidence, { home = os.homedir(), release = '/release', fixture = '/opt/uat/fixture' } = {}) {
   fs.mkdirSync(evidence, { recursive: true });
   const { redact } = sanitizer();
   const started = Date.now();
@@ -83,10 +96,15 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
   });
   // Every program sees this home and nothing of another: OpenCode reads its
   // configuration from the XDG folders.
-  const homeEnv = () => ({
-    ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'),
-    XDG_STATE_HOME: path.join(home, '.local', 'state'), XDG_CACHE_HOME: path.join(home, '.cache'),
-  });
+  const homeEnv = () => {
+    const noProxy = [...new Set([process.env.NO_PROXY || process.env.no_proxy || '', '127.0.0.1', 'localhost']
+      .flatMap(value => value.split(',')).map(value => value.trim()).filter(Boolean))].join(',');
+    return {
+      ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'),
+      XDG_STATE_HOME: path.join(home, '.local', 'state'), XDG_CACHE_HOME: path.join(home, '.cache'),
+      NO_PROXY: noProxy, no_proxy: noProxy,
+    };
+  };
   // No shell; every argument is fixed by this script.
   const run = (command, args, { cwd = home, timeout = 120000, allowFailure = false, env = homeEnv() } = {}) => {
     const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -94,6 +112,27 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     if (!allowFailure && result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${result.status ?? result.signal}: ${(result.stderr || result.stdout).trim().slice(-2000)}`);
     return result;
   };
+  // Async sibling for a child that must talk to an HTTP server in this process.
+  const runAsync = (command, args, { cwd = home, timeout = 120000, env = homeEnv() } = {}) => new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '', settled = false, timedOut = false;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout);
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(value);
+    };
+    child.on('error', error => finish(new Error(`${command} could not run: ${error.message}`)));
+    child.on('close', (status, signal) => {
+      if (timedOut) return finish(new Error(`${command} ${args.join(' ')} timed out after ${timeout}ms`));
+      finish(null, { status, signal, stdout, stderr });
+    });
+  });
   const transcript = (label, result) => `$ ${label}\n${result.stdout}${result.stderr ? `\n--- stderr ---\n${result.stderr}` : ''}`;
   const tool = (args, { command = facet, ...options } = {}) => {
     const result = run(command, args, { ...options, allowFailure: true });
@@ -122,8 +161,10 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     assert.equal(run('sh', ['-c', 'command -v facet']).stdout.trim(), link, 'facet on PATH is not the installer\'s link');
     const receipt = fs.readFileSync(path.join(root, 'install-receipt.tsv'), 'utf8').trim().split('\n').map(line => line.split('\t'));
     const field = name => receipt.find(row => row[0] === name)?.[1];
+    const hostTarget = `linux/${{ x64: 'amd64', arm64: 'arm64' }[process.arch]}`;
     assert.equal(field('format'), 'facet-install-v1');
     assert.equal(field('version'), version);
+    assert.match(field('commit') ?? '', /^[0-9a-f]{40}$/, 'the receipt records no source commit');
     assert.equal(field('target'), target);
     assert.deepEqual(receipt.filter(row => row[0] === 'product').map(row => row[1]), ['core'], 'bundle mode installs facet alone');
     const verified = run('sh', [path.join(release, 'install.sh'), '--verify'], { allowFailure: true });
@@ -138,7 +179,7 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
       assert.equal(fs.readFileSync(path.join(home, profile), 'utf8'), fs.readFileSync(path.join('/etc/skel', profile), 'utf8'), `${profile} changed`);
     }
     for (const profile of ['.bash_profile', '.bash_login', '.zshrc', '.zprofile']) assert.equal(fs.existsSync(path.join(home, profile)), false, `${profile} was created`);
-    return { version, target, root, facet_sha256: sha256(facet) };
+    return { version, target, host_target: hostTarget, commit: field('commit'), root, facet_sha256: sha256(facet) };
   });
 
   await check('components', () => {
@@ -288,9 +329,176 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
   });
 
   const project = fs.mkdtempSync(path.join(home, 'uat-project-'));
+  await check('pinned-recipe-offline-install', async () => {
+    assert.equal(sha256(pinnedRecipe.registry), pinnedRecipe.indexSha256, 'pinned recipe index digest');
+    assert.equal(sha256(pinnedRecipe.archive), pinnedRecipe.archiveSha256, 'pinned recipe archive digest');
+    const index = JSON.parse(fs.readFileSync(pinnedRecipe.registry, 'utf8'));
+    const pack = index.packs?.find(item => item.id === pinnedRecipe.pack);
+    assert.ok(pack, `pinned registry index lacks ${pinnedRecipe.pack}`);
+    assert.equal(pack.version, pinnedRecipe.version, 'pinned recipe version');
+    assert.equal(String(pack.sha256).toLowerCase(), pinnedRecipe.archiveSha256, 'pinned recipe archive digest in index');
+    const archive = fs.readFileSync(pinnedRecipe.archive);
+    let indexBody = Buffer.alloc(0);
+    const server = http.createServer((request, response) => {
+      if (request.method === 'GET' && request.url === '/index.json') {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': indexBody.length });
+        response.end(indexBody);
+      } else if (request.method === 'GET' && request.url === `/${pinnedRecipe.archiveName}`) {
+        response.writeHead(200, { 'content-type': 'application/zip', 'content-length': archive.length });
+        response.end(archive);
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const port = server.address().port;
+      const rewritten = {
+        ...index,
+        packs: index.packs.map(item => item.id === pinnedRecipe.pack
+          ? { ...item, archive_url: `http://127.0.0.1:${port}/${pinnedRecipe.archiveName}` } : item),
+      };
+      indexBody = Buffer.from(JSON.stringify(rewritten));
+      const args = ['recipes', 'install', '--registry', `http://127.0.0.1:${port}/index.json`,
+        '--version', pinnedRecipe.version, pinnedRecipe.pack];
+      const installed = await runAsync(facet, args, { cwd: project, timeout: 120000 });
+      save('recipe-install.log', transcript(`facet ${args.join(' ')}`, installed));
+      assert.equal(installed.status, 0, `recipes install exited ${installed.status ?? installed.signal}: ${(installed.stderr || installed.stdout).trim().slice(-2000)}`);
+      assert.match(installed.stdout, new RegExp(`Installed ${pinnedRecipe.pack} ${pinnedRecipe.version}`),
+        'recipes install did not report the pinned pack');
+    } finally {
+      await new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+        server.closeAllConnections?.();
+      });
+    }
+    assert.equal(server.listening, false, 'loopback recipe server is still listening');
+    const verified = tool(['recipes', 'verify', pinnedRecipe.pack, '--json']);
+    save('recipe-verify.log', verified.log);
+    assert.equal(verified.status, 0, `recipes verify exited ${verified.status ?? verified.signal}`);
+    assert.equal(verified.envelope?.ok, true, 'recipes verify did not return a successful envelope');
+    const result = verified.envelope.result;
+    assert.equal(result?.ok, true, 'recipes verify did not verify the installed pack');
+    assert.equal(result.pack, pinnedRecipe.pack);
+    assert.equal(result.version, pinnedRecipe.version);
+    assert.deepEqual(result.problems ?? [], [], 'recipes verify reported problems');
+    for (const name of ['receipt present', 'archive SHA-256 matches the pin', `recipe ${pinnedRecipe.pack} parses`]) {
+      assert.ok(result.checks?.includes(name), `recipes verify lacked check ${name}`);
+    }
+    const recipeDir = path.join(home, '.facet', 'recipes', `${pinnedRecipe.pack}@${pinnedRecipe.version}`, pinnedRecipe.pack);
+    const manifest = JSON.parse(fs.readFileSync(path.join(recipeDir, 'recipe.json'), 'utf8'));
+    assert.equal(manifest.id, pinnedRecipe.pack);
+    assert.equal(manifest.version, pinnedRecipe.version);
+    assert.equal(manifest.contract, 'canvas-frame');
+    state.recipe = { dir: recipeDir, packDir: path.dirname(recipeDir) };
+    return {
+      pack: pinnedRecipe.pack, version: pinnedRecipe.version,
+      index_sha256: pinnedRecipe.indexSha256, archive_sha256: pinnedRecipe.archiveSha256,
+      recipe_dir: recipeDir, checks: result.checks, loopback_server_closed_before_verify: true,
+    };
+  });
+
+  await check('skinned-replay-offline-render', () => {
+    assert.ok(state.recipe, 'the pinned scene-player recipe is not installed');
+    const artifacts = path.join(project, 'artifacts');
+    const narration = path.join(project, 'narration');
+    const renders = path.join(project, 'renders');
+    for (const directory of [artifacts, narration, renders]) fs.mkdirSync(directory, { recursive: true });
+    const stageDir = path.join(project, 'stage-replay');
+    assert.equal(fs.existsSync(stageDir), false, 'fresh project already has a replay stage');
+    fs.writeFileSync(path.join(artifacts, 'replay.json'), JSON.stringify({
+      package_path: path.join(fixture, 'package.json'),
+      recipe_dir: state.recipe.dir,
+      stage_dir: stageDir,
+    }, null, 2));
+    const replay = tool(['tools', 'run', 'scene3d_replay', '--input', 'artifacts/replay.json'], { cwd: project, timeout: 180000 });
+    save('replay.log', replay.log);
+    assert.equal(replay.status, 0, `scene3d_replay exited ${replay.status ?? replay.signal}`);
+    assert.equal(replay.envelope?.ok, true, 'scene3d_replay did not return a successful envelope');
+    assert.equal(replay.envelope.execution?.network, false, 'scene3d_replay did not run locally without network');
+    const replayResult = replay.envelope.result;
+    assert.equal(replayResult?.verified, true);
+    assert.equal(replayResult.staged, true);
+    assert.equal(replayResult.playback_ready, true);
+    assert.equal(replayResult.replay_deterministic, true);
+    assert.equal(replayResult.contact?.clean, true);
+    assert.equal(replayResult.contact?.deterministic, true);
+    assert.ok((replayResult.clips ?? []).some(clip => clip.playback_ready === true), 'no playback-ready skinned clip');
+    const clipSpec = (replayResult.renders ?? []).find(item => item.kind === 'clip' && item.asset_id === 'motion');
+    assert.ok(clipSpec, 'scene3d_replay returned no skinned clip render specification');
+
+    const tone = path.join(narration, 'tone.wav');
+    run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=523:sample_rate=48000:duration=1', '-ac', '2', tone], { cwd: project, timeout: 60000 });
+    const width = 1080, height = 1920, fps = 30, duration = 1, totalFrames = 30;
+    const output = path.join(renders, 'skinned.mp4');
+    const request = {
+      operation: 'render',
+      recipe_dir: stageDir,
+      width, height, fps, duration,
+      props: clipSpec.props ?? { model: 'assets/motion.glb', clip: 'kick', scale: 'preserve', look: 'cyan-grid' },
+      audio_mode: 'replace',
+      audio_path: tone,
+      determinism_check: true,
+      timeout_seconds: 180,
+      output_path: output,
+    };
+    fs.writeFileSync(path.join(artifacts, 'skinned-render.json'), JSON.stringify(request, null, 2));
+    const rendered = tool(['tools', 'run', 'canvas_compose', '--input', 'artifacts/skinned-render.json'], { cwd: project, timeout: 330000 });
+    save('skinned-render.log', rendered.log);
+    assert.equal(rendered.status, 0, `canvas_compose exited ${rendered.status ?? rendered.signal}`);
+    assert.equal(rendered.envelope?.ok, true, 'canvas_compose did not return a successful envelope');
+    assert.equal(rendered.envelope.execution?.network, false, 'canvas_compose did not run locally without network');
+    const result = rendered.envelope.result;
+    assert.equal(result?.ok, true, 'canvas_compose did not report ok');
+    assert.equal(result.contract, 'canvas-frame');
+    assert.equal(result.recipe, pinnedRecipe.pack);
+    assert.equal(result.audio_mode, 'replace');
+    assert.equal(result.width, width);
+    assert.equal(result.height, height);
+    assert.equal(result.fps, fps);
+    assert.equal(result.duration, duration);
+    assert.equal(result.total_frames, totalFrames);
+    assert.equal(result.rendered_frames, totalFrames);
+    assert.equal(path.resolve(project, result.output ?? ''), output, 'canvas_compose reported another output');
+    const determinism = result.determinism_check ?? {};
+    assert.equal(determinism.passed, true, 'canvas_compose determinism check did not pass');
+    assert.ok((determinism.frames ?? []).length > 0 && determinism.frames.every(frame => frame.match === true),
+      'canvas_compose determinism frames did not match');
+    const frameHashes = result.frame_hashes ?? [];
+    assert.equal(frameHashes.length, totalFrames, `canvas_compose reported ${frameHashes.length} frame hashes`);
+    const distinct = new Set(frameHashes.map(frame => frame.sha256)).size;
+    assert.ok(distinct >= 10, `the skinned clip has only ${distinct} distinct frames`);
+    assert.equal(result.poster_check?.settled, true, 'the skinned clip poster is unsettled');
+    assert.ok((result.poster_check?.distinct_colors ?? 0) > 1, 'the skinned clip poster is blank');
+
+    const facts = inspectMedia(output, { minDuration: 0.9, maxDuration: 1.2 });
+    const video = facts.streams.find(stream => stream.codec_type === 'video');
+    const audio = facts.streams.find(stream => stream.codec_type === 'audio');
+    assert.equal(video?.codec_name, 'h264');
+    assert.equal(video.width, width);
+    assert.equal(video.height, height);
+    assert.equal(video.avg_frame_rate, '30/1');
+    assert.equal(audio?.codec_name, 'aac');
+    const first = decodedMedia(output, { sampleSeconds: 0.1 });
+    const later = decodedMedia(output, { sampleSeconds: 0.6 });
+    assert.notEqual(first.decoded_frame_sha256, later.decoded_frame_sha256, 'decoded skinned frames did not move');
+    fs.copyFileSync(output, path.join(evidence, 'skinned.mp4'));
+    state.skinned = { path: output, sha256: facts.sha256 };
+    return {
+      sha256: facts.sha256, width, height, fps, duration: Number(facts.format.duration),
+      distinct_frame_hashes: distinct, determinism_frames: determinism.frames.length,
+      replay: { verified: true, staged: true, playback_ready: true, replay_deterministic: true, contact_clean: true },
+      decoded: { first, later }, poster_check: result.poster_check,
+    };
+  });
+
   await check('deterministic-render', () => {
-    fs.mkdirSync(path.join(project, 'narration'));
-    fs.mkdirSync(path.join(project, 'artifacts'));
+    fs.mkdirSync(path.join(project, 'narration'), { recursive: true });
+    fs.mkdirSync(path.join(project, 'artifacts'), { recursive: true });
     run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=523:sample_rate=48000:duration=2', '-ac', '2', path.join(project, 'narration', 'tone.wav')]);
     const input = path.join(project, 'artifacts', 'props.json');
     fs.writeFileSync(input, JSON.stringify(renderRequest, null, 2));
@@ -400,6 +608,55 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     assert.equal(result.envelope.error?.code, 'dependency_missing');
     assert.equal(fs.existsSync(output), false, 'a failed render published output');
     return { exit_code: result.status, error_code: result.envelope.error.code };
+  });
+
+  await check('uninstall-preserves-project-data', () => {
+    assert.ok(state.skinned, 'no skinned render to preserve');
+    assert.ok(state.recipe, 'no installed recipe state to preserve');
+    const markerText = 'facet uat project data\n';
+    const marker = path.join(project, 'project-marker.txt');
+    fs.writeFileSync(marker, markerText);
+    const snapshot = directory => {
+      const files = {};
+      const walk = current => {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          const full = path.join(current, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.isFile()) files[path.relative(directory, full)] = sha256(full);
+          else files[path.relative(directory, full)] = 'special';
+        }
+      };
+      walk(directory);
+      return files;
+    };
+    const projectBefore = snapshot(project);
+    const recipeBefore = snapshot(state.recipe.packDir);
+    assert.ok(Object.keys(projectBefore).length > 0, 'project holds no files before uninstall');
+    assert.ok(Object.keys(recipeBefore).length > 0, 'recipe pack holds no files before uninstall');
+    const present = entry => {
+      try { fs.lstatSync(entry); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    };
+    const uninstalled = run('sh', [path.join(release, 'install.sh'), '--uninstall'], {
+      cwd: home, timeout: 120000, allowFailure: true,
+    });
+    save('uninstall.log', transcript('install.sh --uninstall', uninstalled));
+    assert.equal(uninstalled.status, 0, `install.sh --uninstall exited ${uninstalled.status ?? uninstalled.signal}: ${(uninstalled.stderr || uninstalled.stdout).trim().slice(-2000)}`);
+    assert.equal(present(root), false, `uninstall left ${root}`);
+    assert.equal(present(link), false, `uninstall left ${link}`);
+    assert.equal(fs.readFileSync(marker, 'utf8'), markerText, 'uninstall changed the project marker');
+    const projectAfter = snapshot(project);
+    assert.deepEqual(projectAfter, projectBefore, 'uninstall changed project data');
+    const recipeAfter = snapshot(state.recipe.packDir);
+    assert.deepEqual(recipeAfter, recipeBefore, 'uninstall changed ~/.facet recipe data');
+    assert.ok(fs.existsSync(path.join(home, '.facet')), 'uninstall removed ~/.facet');
+    assert.equal(sha256(state.skinned.path), state.skinned.sha256, 'uninstall changed the rendered skinned media');
+    return {
+      uninstalled: true, root_removed: true, link_removed: true,
+      project_files_preserved: Object.keys(projectAfter).length,
+      recipe_files_preserved: Object.keys(recipeAfter).length,
+      skinned_sha256: sha256(state.skinned.path),
+      recipe_manifest_sha256: sha256(path.join(state.recipe.dir, 'recipe.json')),
+    };
   });
 
   const passed = report.checks.length > 0 && report.checks.every(entry => entry.passed);

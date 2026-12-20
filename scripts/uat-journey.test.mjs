@@ -7,8 +7,10 @@ import { atomicJSON, evidenceFiles, journey, renderRequest, reviewRequest } from
 
 const checks = [
   'installed-layout', 'components', 'sanitizer-negative-control', 'strict-media-probe-negative-controls',
-  'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review', 'hyperframes-offline-render',
-  'broken-runtime-pin-rejected',
+  'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor',
+  'pinned-recipe-offline-install', 'skinned-replay-offline-render',
+  'deterministic-render', 'output-review', 'hyperframes-offline-render',
+  'broken-runtime-pin-rejected', 'uninstall-preserves-project-data',
 ];
 
 test('render and review requests state every expectation the review verifies', () => {
@@ -21,7 +23,7 @@ test('render and review requests state every expectation the review verifies', (
 });
 
 test('evidence allowlist names only plain journey files', () => {
-  assert.ok(evidenceFiles.includes('progress.json') && evidenceFiles.includes('checks.json') && evidenceFiles.includes('final.mp4'));
+  assert.ok(evidenceFiles.includes('progress.json') && evidenceFiles.includes('checks.json') && evidenceFiles.includes('final.mp4') && evidenceFiles.includes('skinned.mp4'));
   assert.equal(new Set(evidenceFiles).size, evidenceFiles.length);
   assert.ok(evidenceFiles.every(name => !/private|writing|copying|[/\\]/.test(name)));
 });
@@ -48,7 +50,7 @@ test('without an installation the journey fails closed and still publishes final
   assert.equal(passed, false);
   assert.deepEqual(report.checks.map(check => check.name), checks);
   const result = Object.fromEntries(report.checks.map(check => [check.name, check.passed]));
-  for (const name of ['installed-layout', 'components', 'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'deterministic-render', 'output-review', 'hyperframes-offline-render', 'broken-runtime-pin-rejected']) {
+  for (const name of ['installed-layout', 'components', 'wire-opencode-user-scope', 'opencode-loads-facet', 'facet-doctor', 'pinned-recipe-offline-install', 'skinned-replay-offline-render', 'deterministic-render', 'output-review', 'hyperframes-offline-render', 'broken-runtime-pin-rejected', 'uninstall-preserves-project-data']) {
     assert.equal(result[name], false, name);
   }
   assert.equal(result['sanitizer-negative-control'], true);

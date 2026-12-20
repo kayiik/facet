@@ -26,9 +26,19 @@ RUN set -eu; \
     tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode; \
     rm /tmp/opencode.tar.gz
 
+# The pinned Scene Player recipe pack (facet#133), fetched and verified at
+# build time so the offline journey installs it from a loopback server.
+RUN set -eu; \
+    mkdir -p /opt/uat/registry; \
+    curl -fsSL -o /opt/uat/registry/index.json "https://raw.githubusercontent.com/kayiik/facet-recipes/201c5054c13f4c16eeaf689b4f894dd2b84d0a5e/index.json"; \
+    echo "9a8c130406a076b8542365201a53739ad3ab91170e01014662918c25cc61be22  /opt/uat/registry/index.json" | sha256sum -c -; \
+    curl -fsSL -o /opt/uat/registry/scene-player-0.2.0.zip "https://raw.githubusercontent.com/kayiik/facet-recipes/201c5054c13f4c16eeaf689b4f894dd2b84d0a5e/dist/scene-player-0.2.0.zip"; \
+    echo "8f057616d610975e314003eb836c4a44ed8c78609a5de3821a3f4b04f3d4cba3  /opt/uat/registry/scene-player-0.2.0.zip" | sha256sum -c -
+
 RUN useradd --create-home --uid 10001 facet
 COPY release/ /release/
 COPY uat/ /opt/uat/
+COPY fixture/ /opt/uat/fixture/
 USER facet
 WORKDIR /home/facet
 ENV PATH=/home/facet/.local/bin:$PATH \

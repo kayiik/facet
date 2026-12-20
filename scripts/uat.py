@@ -70,6 +70,15 @@ def main():
         (context / "uat").mkdir()
         for name in JOURNEY:
             shutil.copyfile(ROOT / "scripts" / name, context / "uat" / name)
+        fixture = ROOT / "fixtures" / "portable-replay"
+        if not fixture.is_dir():
+            raise SystemExit(f"uat: {fixture} is missing")
+        (context / "fixture").mkdir()
+        for path in fixture.rglob("*"):
+            if path.is_file():
+                destination = context / "fixture" / path.relative_to(fixture)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, destination)
         docker("build", "--pull", "--progress=plain", "--tag", image, str(context))
     try:
         # No network: the image holds everything. The browser wants more
