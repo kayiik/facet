@@ -52,7 +52,7 @@ func TestEffectsForAgreesWithEveryPublishedSurface(t *testing.T) {
 // visual_qa's probe writes nothing, but its review writes frames: read-only
 // is a property of every request a tool accepts, so visual_qa is not.
 func TestReadOnlyHoldsForEveryOperation(t *testing.T) {
-	for _, tool := range []string{"visual_qa", "video_stitch", "hyperframes_compose", "scene_detect", "silence_cutter"} {
+	for _, tool := range []string{"visual_qa", "video_stitch", "hyperframes_compose", "scene_detect", "silence_cutter", "scene3d_replay"} {
 		if EffectsFor(tool).ReadOnly {
 			t.Errorf("%s has an operation that writes files but is declared read-only", tool)
 		}

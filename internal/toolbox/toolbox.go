@@ -61,6 +61,7 @@ var names = []string{
 	"scene3d_contact",
 	"scene3d_inspect",
 	"scene3d_prepare",
+	"scene3d_replay",
 	"scene_detect",
 	"script_check",
 	"sfx_generate",
@@ -308,6 +309,7 @@ var deterministicTools = map[string]bool{
 	"scene3d_contact": true,
 	"scene3d_inspect": true,
 	"scene3d_prepare": true,
+	"scene3d_replay":  true,
 	"frame_sample":    true,
 	"script_check":    true,
 }
@@ -899,6 +901,7 @@ var capabilities = map[string]string{
 	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
 	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record (out_path, or the draft in place), proven by the inspection report (verified, playback_ready); never overwrites a referenced asset or any existing file other than the draft itself",
 	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
+	"scene3d_replay":      "portable offline 3D package replay: verify embedded manifest, asset digests, attribution, tool receipts and reusable references; replay deterministic poses, contact timing and prop inspection; optionally stage the installed native player recipe plus verified assets only after all checks pass; corrupt assets refuse at their named field path before staging or rendering",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
 	"source_edit":         "supplied-footage editing",
@@ -967,6 +970,12 @@ var schemas = map[string]any{
 	}},
 	"scene3d_prepare": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"draft_path"}, "properties": map[string]any{
 		"draft_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"), "out_path": describedSchema(stringSchema(), "where the prepared scene record is written; defaults to draft_path (in-place preparation)"),
+	}},
+	"scene3d_replay": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"package_path"}, "properties": map[string]any{
+		"package_path": nonBlankStringSchema(),
+		"project_dir":  describedSchema(stringSchema(), "directory package-relative scene and asset paths are resolved against; defaults to the package manifest's directory"),
+		"recipe_dir":   describedSchema(stringSchema(), "installed native player recipe directory to copy when stage_dir is given; must match the package's player reference id/version"),
+		"stage_dir":    describedSchema(stringSchema(), "fresh directory to receive the staged player recipe and verified assets; created only after every verification and replay check passes"),
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
@@ -1357,6 +1366,72 @@ var resultSchemas = map[string]any{
 		"verified": booleanSchema(), "playback_ready": booleanSchema(),
 		"scene_path": stringSchema(), "prepared": booleanSchema(),
 	}),
+	"scene3d_replay": objectSchema([]string{
+		"package_id", "version", "manifest_path", "scene_path", "scene_sha256",
+		"scene_id", "scene_version", "scene_units", "scene_axes", "verified", "playback_ready", "replay_deterministic",
+		"assets", "attribution", "tool_receipts", "references", "clips", "delivery", "poses", "contact", "props",
+		"staged", "stage_dir", "recipe_dir", "renders",
+	}, map[string]any{
+		"package_id": stringSchema(), "version": stringSchema(), "manifest_path": stringSchema(), "scene_path": stringSchema(), "scene_sha256": stringSchema(),
+		"scene_id": stringSchema(), "scene_version": stringSchema(), "scene_units": stringSchema(), "scene_axes": stringSchema(),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(), "replay_deterministic": booleanSchema(),
+		"assets": objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "license", "attribution"}, map[string]any{
+			"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(),
+			"size_bytes": integerSchema(), "license": stringSchema(), "attribution": stringSchema(),
+		}),
+		"attribution": objectSchema([]string{"license", "creator", "sources"}, map[string]any{
+			"license": stringSchema(), "creator": stringSchema(),
+			"sources": objectArraySchema([]string{"asset_id", "work", "origin", "license"}, map[string]any{
+				"asset_id": stringSchema(), "work": stringSchema(), "origin": stringSchema(), "license": stringSchema(),
+			}),
+		}),
+		"tool_receipts": objectArraySchema([]string{"tool", "version", "operation", "inputs", "outputs"}, map[string]any{
+			"tool": stringSchema(), "version": stringSchema(), "operation": stringSchema(),
+			"inputs":  objectArraySchema([]string{"path", "sha256"}, map[string]any{"path": stringSchema(), "sha256": stringSchema()}),
+			"outputs": objectArraySchema([]string{"path", "sha256"}, map[string]any{"path": stringSchema(), "sha256": stringSchema()}),
+		}),
+		"references": objectArraySchema([]string{"id", "kind", "ref", "version", "sha256"}, map[string]any{
+			"id": stringSchema(), "kind": stringSchema(), "ref": stringSchema(), "version": stringSchema(), "sha256": stringSchema(),
+		}),
+		"clips": objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{
+			"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(),
+			"start_frame": integerSchema(), "end_frame": integerSchema(),
+			"motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(),
+			"motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema(),
+		}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{
+			"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(),
+		}),
+		"poses": objectArraySchema([]string{"asset_id", "take", "fps", "frame", "joint", "position", "expected_position", "error_m", "deterministic"}, map[string]any{
+			"asset_id": stringSchema(), "take": stringSchema(), "fps": numberSchema(), "frame": integerSchema(), "joint": stringSchema(),
+			"position": numberArraySchema(), "expected_position": numberArraySchema(), "error_m": numberSchema(), "deterministic": booleanSchema(),
+		}),
+		"contact": objectSchema([]string{
+			"asset_id", "deterministic", "take", "fps", "support_joint", "support_start_frame", "support_end_frame", "support_samples",
+			"support_max_drift_m", "foot_joint", "ball_joint", "foot_radius_m", "ball_radius_m", "impact_frame",
+			"centre_distance_m", "surface_gap_m", "tolerance_m", "clean", "problems",
+		}, map[string]any{
+			"asset_id": stringSchema(), "deterministic": booleanSchema(), "take": stringSchema(), "fps": numberSchema(),
+			"support_joint": stringSchema(), "support_start_frame": integerSchema(), "support_end_frame": integerSchema(),
+			"support_samples": integerSchema(), "support_max_drift_m": numberSchema(),
+			"foot_joint": stringSchema(), "ball_joint": stringSchema(), "foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(),
+			"impact_frame": integerSchema(), "centre_distance_m": numberSchema(), "surface_gap_m": numberSchema(),
+			"tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
+		}),
+		"props": objectArraySchema([]string{"asset_id", "deterministic", "name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{
+			"asset_id": stringSchema(), "deterministic": booleanSchema(), "name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(),
+			"vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(),
+			"triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema(),
+		}),
+		"staged": booleanSchema(), "stage_dir": stringSchema(), "recipe_dir": stringSchema(),
+		"renders": objectArraySchema([]string{"reference_id", "kind", "asset_id", "model", "props", "width", "height", "fps", "duration"}, map[string]any{
+			"reference_id": stringSchema(), "kind": stringSchema(), "asset_id": stringSchema(), "model": stringSchema(),
+			"props": objectSchema([]string{"model", "scale", "look"}, map[string]any{
+				"model": stringSchema(), "clip": stringSchema(), "scale": stringSchema(), "look": stringSchema(),
+			}),
+			"width": integerSchema(), "height": integerSchema(), "fps": numberSchema(), "duration": numberSchema(),
+		}),
+	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
 		"scenes": objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds", "start_frame", "end_frame", "keyframe", "accent_colours", "annotations"}, map[string]any{
@@ -1698,6 +1773,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScene3DInspectContext(ctx, op, data)
 	case "scene3d_prepare":
 		return doScene3DPrepareContext(ctx, op, data)
+	case "scene3d_replay":
+		return doScene3DReplayContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":

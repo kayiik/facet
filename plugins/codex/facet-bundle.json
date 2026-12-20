@@ -49,6 +49,7 @@
     "scene3d_contact",
     "scene3d_inspect",
     "scene3d_prepare",
+    "scene3d_replay",
     "scene_detect",
     "script_check",
     "sfx_generate",

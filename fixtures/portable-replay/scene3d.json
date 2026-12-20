@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "id": "portable-replay-fixture",
+  "units": "meters",
+  "axes": "right_handed_y_up",
+  "assets": [
+    {
+      "id": "motion",
+      "kind": "animation",
+      "path": "assets/motion.glb",
+      "sha256": "e876fcd06ccc48aa8d207ece853c2579dc867181b60fab7e43551b07f18dd0d6"
+    },
+    {
+      "id": "prop",
+      "kind": "mesh",
+      "path": "assets/prop.glb",
+      "sha256": "bb67dd0450777143ab355a4a91c29ef0b58d10b52c6440fe64b4109c4465b739"
+    }
+  ],
+  "actors": [
+    {
+      "id": "hero",
+      "asset_id": "motion"
+    },
+    {
+      "id": "known-box",
+      "asset_id": "prop"
+    }
+  ],
+  "clips": [
+    {
+      "id": "kick-clip",
+      "actor_id": "hero",
+      "asset_id": "motion",
+      "take": "kick",
+      "start_frame": 0,
+      "end_frame": 30
+    }
+  ],
+  "cameras": [
+    {
+      "id": "cam-a",
+      "focal_length_mm": 35,
+      "look_at_actor_id": "hero"
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-1",
+      "camera_id": "cam-a",
+      "clip_ids": [
+        "kick-clip"
+      ],
+      "start_frame": 0,
+      "end_frame": 30
+    }
+  ],
+  "delivery": {
+    "fps": 30,
+    "width": 1080,
+    "height": 1920,
+    "start_frame": 0,
+    "end_frame": 30
+  }
+}
