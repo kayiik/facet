@@ -255,7 +255,8 @@ var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "
 // for subtitle_gen (PR #171), or a refused legitimate read for the
 // composers.
 var toolOutputKeys = map[string]map[string]bool{
-	"subtitle_gen": {"cues_path": true},
+	"subtitle_gen":   {"cues_path": true},
+	"scene3d_replay": {"stage_dir": true},
 }
 
 func isOutputKey(tool, key string) bool {

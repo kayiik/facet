@@ -1,0 +1,186 @@
+{
+  "version": "1.0",
+  "id": "portable-replay-fixture",
+  "scene_path": "scene3d.json",
+  "scene_sha256": "16339b8bcb095e1efe82bb482262bfeb8ecb2d67cf2ea0d9b1bf33d5d825bb40",
+  "assets": [
+    {
+      "id": "motion",
+      "kind": "animation",
+      "path": "assets/motion.glb",
+      "sha256": "e876fcd06ccc48aa8d207ece853c2579dc867181b60fab7e43551b07f18dd0d6",
+      "size_bytes": 18208,
+      "license": "AGPL-3.0-only",
+      "attribution": "kayiik/facet human-motion procedural fixture (hero.gltf, kick take), redistributed under AGPL-3.0-only."
+    },
+    {
+      "id": "prop",
+      "kind": "mesh",
+      "path": "assets/prop.glb",
+      "sha256": "bb67dd0450777143ab355a4a91c29ef0b58d10b52c6440fe64b4109c4465b739",
+      "size_bytes": 1724,
+      "license": "AGPL-3.0-only",
+      "attribution": "kayiik/facet static-props known-box procedural fixture, redistributed under AGPL-3.0-only."
+    }
+  ],
+  "attribution": {
+    "license": "AGPL-3.0-only",
+    "creator": "kayiik/facet synthetic fixtures",
+    "sources": [
+      {
+        "asset_id": "motion",
+        "work": "human-motion hero fixture (run/plant/kick)",
+        "origin": "kayiik/facet fixtures/human-motion/generate.py",
+        "license": "AGPL-3.0-only"
+      },
+      {
+        "asset_id": "prop",
+        "work": "static-props known-box fixture",
+        "origin": "kayiik/facet fixtures/static-props/known-box.json",
+        "license": "AGPL-3.0-only"
+      }
+    ]
+  },
+  "tool_receipts": [
+    {
+      "tool": "scene3d_prepare",
+      "version": "0.1.0",
+      "operation": "run",
+      "inputs": [
+        {
+          "path": "assets/motion.glb",
+          "sha256": "e876fcd06ccc48aa8d207ece853c2579dc867181b60fab7e43551b07f18dd0d6"
+        },
+        {
+          "path": "assets/prop.glb",
+          "sha256": "bb67dd0450777143ab355a4a91c29ef0b58d10b52c6440fe64b4109c4465b739"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "scene3d.json",
+          "sha256": "16339b8bcb095e1efe82bb482262bfeb8ecb2d67cf2ea0d9b1bf33d5d825bb40"
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "id": "player",
+      "kind": "player",
+      "ref": "scene-player",
+      "version": "0.2.0",
+      "sha256": "8f057616d610975e314003eb836c4a44ed8c78609a5de3821a3f4b04f3d4cba3"
+    },
+    {
+      "id": "kick-clip",
+      "kind": "clip",
+      "ref": "kick-clip"
+    },
+    {
+      "id": "known-box",
+      "kind": "prop",
+      "ref": "prop"
+    }
+  ],
+  "expectations": {
+    "poses": [
+      {
+        "asset_id": "motion",
+        "take": "kick",
+        "fps": 30,
+        "frame": 0,
+        "joint": "foot_R",
+        "position": [
+          -0.1,
+          0.3129258215748941,
+          -0.20089021426479867
+        ],
+        "tolerance_m": 1e-06
+      },
+      {
+        "asset_id": "motion",
+        "take": "kick",
+        "fps": 30,
+        "frame": 10,
+        "joint": "foot_R",
+        "position": [
+          -0.1,
+          0.6217559885400293,
+          -0.8234035447230692
+        ],
+        "tolerance_m": 1e-06
+      },
+      {
+        "asset_id": "motion",
+        "take": "kick",
+        "fps": 30,
+        "frame": 20,
+        "joint": "foot_R",
+        "position": [
+          -0.1,
+          0.7282961681078766,
+          -0.8538926520757643
+        ],
+        "tolerance_m": 1e-06
+      },
+      {
+        "asset_id": "motion",
+        "take": "kick",
+        "fps": 30,
+        "frame": 20,
+        "joint": "toe_R",
+        "position": [
+          -0.1,
+          0.5633753740999993,
+          -0.8549564677606153
+        ],
+        "tolerance_m": 1e-06
+      },
+      {
+        "asset_id": "motion",
+        "take": "kick",
+        "fps": 30,
+        "frame": 30,
+        "joint": "foot_R",
+        "position": [
+          -0.1,
+          0.28550589526104925,
+          -0.5905724901504128
+        ],
+        "tolerance_m": 1e-06
+      }
+    ],
+    "contact": {
+      "asset_id": "motion",
+      "take": "kick",
+      "fps": 30,
+      "support_joint": "foot_L",
+      "support_start_frame": 0,
+      "support_end_frame": 20,
+      "foot_joint": "foot_R",
+      "ball_joint": "toe_R",
+      "foot_radius": 0.055,
+      "ball_radius": 0.11,
+      "impact_frame": 20,
+      "tolerance": 0.013
+    },
+    "props": [
+      {
+        "asset_id": "prop",
+        "name": "known-box",
+        "skinned": false,
+        "deforming": false,
+        "vertices": 24,
+        "topology_vertices": 24,
+        "render_vertices": 24,
+        "corners": 36,
+        "triangles": 12,
+        "boundary_edges": 24,
+        "seam_corners": 0,
+        "volume": 0.9999999999999999,
+        "volume_tolerance": 1e-06
+      }
+    ]
+  }
+}
