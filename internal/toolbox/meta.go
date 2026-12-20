@@ -59,6 +59,7 @@ var toolMeta = map[string]Meta{
 	"scene3d_inspect":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"scene3d_prepare":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"scene3d_replay":    {Capabilities: []string{"analysis", "recipes"}, Knowledge: []string{kScenePlan}},
+	"scene3d_review":    {Capabilities: []string{"review", "analysis"}, Knowledge: []string{kReview, kScenePlan}},
 	"visual_qa":         {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
 	"output_review":     {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
 	"script_check":      {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScript}},

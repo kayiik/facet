@@ -50,6 +50,7 @@
     "scene3d_inspect",
     "scene3d_prepare",
     "scene3d_replay",
+    "scene3d_review",
     "scene_detect",
     "script_check",
     "sfx_generate",

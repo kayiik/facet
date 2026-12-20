@@ -109,6 +109,44 @@ func (f *fakeFacet) exec(_ context.Context, dir string, args ...string) ([]byte,
 			}
 			result = map[string]any{"operation": "cut", "input": req["input_path"], "output": req["output_path"],
 				"start_seconds": req["start_seconds"], "end_seconds": req["end_seconds"]}
+		case "scene3d_review":
+			// scene3d_review publishes the file a preview, frame_range or
+			// resume names and reports completion.
+			operation, _ := req["operation"].(string)
+			out, _ := req["output_path"].(string)
+			if operation == "resume" {
+				if cacheDir, ok := req["cache_dir"].(string); ok {
+					if jobID, ok := req["job_id"].(string); ok {
+						if raw, err := os.ReadFile(filepath.Join(cacheDir, "jobs", jobID+".json")); err == nil {
+							var job struct {
+								OutputPath string `json:"output_path"`
+							}
+							if json.Unmarshal(raw, &job) == nil {
+								out = job.OutputPath
+							}
+						}
+					}
+				}
+			}
+			if out != "" && operation != "inspect" && operation != "diff" && operation != "cancel" {
+				if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+					return nil, err
+				}
+				if err := os.WriteFile(out, []byte("review bytes"), 0o644); err != nil {
+					return nil, err
+				}
+			}
+			result = map[string]any{"operation": operation, "status": "completed", "output": out, "output_sha256": "abc123"}
+			if operation == "cancel" {
+				result = map[string]any{"operation": operation, "status": "cancelled", "job_id": req["job_id"], "cancel_requested": true, "cancelled": true}
+			}
+			if operation == "resume" {
+				result["job_id"] = req["job_id"]
+				result["resumed"] = true
+			}
+			if operation == "frame_range" {
+				result["job_id"] = req["job_id"]
+			}
 		default:
 			return nil, fmt.Errorf("unexpected tool %s", args[2])
 		}

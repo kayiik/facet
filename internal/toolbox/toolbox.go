@@ -62,6 +62,7 @@ var names = []string{
 	"scene3d_inspect",
 	"scene3d_prepare",
 	"scene3d_replay",
+	"scene3d_review",
 	"scene_detect",
 	"script_check",
 	"sfx_generate",
@@ -751,6 +752,8 @@ func summary(name string) map[string]any {
 		deps = append(deps, dependency("ffmpeg"), dependency("ffprobe"))
 	case "canvas_compose":
 		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
+	case "scene3d_review":
+		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"), dependency("ffprobe"))
 	case "hyperframes_compose":
 		// HyperFrames runs from the pinned install under the runtime's
 		// dependencies with node; there is no unpinned npx fallback.
@@ -899,6 +902,7 @@ var capabilities = map[string]string{
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
 	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
+	"scene3d_review":      "cached 3D player review: inspect component cache keys and stale reasons, preview a shot, diff warm output against a clean render, compose a resumable frame range, and cancel or resume jobs while preserving the last good output",
 	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record (out_path, or the draft in place), proven by the inspection report (verified, playback_ready); never overwrites a referenced asset or any existing file other than the draft itself",
 	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"scene3d_replay":      "portable offline 3D package replay: verify embedded manifest, asset digests, attribution, tool receipts and reusable references; replay deterministic poses, contact timing and prop inspection; optionally stage the installed native player recipe plus verified assets only after all checks pass; corrupt assets refuse at their named field path before staging or rendering",
@@ -976,6 +980,24 @@ var schemas = map[string]any{
 		"project_dir":  describedSchema(stringSchema(), "directory package-relative scene and asset paths are resolved against; defaults to the package manifest's directory"),
 		"recipe_dir":   describedSchema(stringSchema(), "installed native player recipe directory to copy when stage_dir is given; must match the package's player reference id/version"),
 		"stage_dir":    describedSchema(stringSchema(), "fresh directory to receive the staged player recipe and verified assets; created only after every verification and replay check passes"),
+	}},
+	"scene3d_review": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
+		"operation":       enumSchema("inspect", "preview", "diff", "frame_range", "cancel", "resume"),
+		"scene_path":      describedSchema(stringSchema(), "scene record to review; required except for cancel and resume"),
+		"project_dir":     describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
+		"cache_dir":       describedSchema(stringSchema(), "component cache and job state directory; defaults to .facet/scene3d-review in the working directory"),
+		"engine_version":  describedSchema(stringSchema(), "engine revision key; defaults to the installed scene-player version"),
+		"seed":            stringSchema(),
+		"settings":        describedSchema(map[string]any{"type": "object"}, "picture render settings (fps, width, height, look, scale)"),
+		"team_colors":     describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "team colour assignments; affect only the overlay cache, never pose hashes or picture bakes"),
+		"sound_settings":  describedSchema(map[string]any{"type": "object"}, "sound mix settings; affect only the sound cache"),
+		"shot_id":         describedSchema(stringSchema(), "shot to preview, diff or compose; defaults to the first shot"),
+		"output_path":     stringSchema(),
+		"from_frame":      describedSchema(integerSchema(), "inclusive first frame of frame_range within the shot"),
+		"to_frame":        describedSchema(integerSchema(), "inclusive last frame of frame_range within the shot"),
+		"job_id":          describedSchema(stringSchema(), "resume: the frame_range job to continue; frame_range: optional id for the new job"),
+		"chunk_size":      describedSchema(map[string]any{"type": "integer", "minimum": 1}, "frames per resumable chunk; defaults to 30"),
+		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1},
 	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
@@ -1432,6 +1454,37 @@ var resultSchemas = map[string]any{
 			"width": integerSchema(), "height": integerSchema(), "fps": numberSchema(), "duration": numberSchema(),
 		}),
 	}),
+	"scene3d_review": objectSchema([]string{"operation", "status"}, map[string]any{
+		"operation": enumSchema("inspect", "preview", "diff", "frame_range", "cancel", "resume"), "status": stringSchema(),
+		"scene_id": stringSchema(), "engine_version": stringSchema(), "seed": stringSchema(),
+		"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(),
+		"keys": map[string]any{"type": "object"}, "pose_hashes": map[string]any{"type": "object"},
+		"team_colors": map[string]any{"type": "object"}, "delivery": map[string]any{"type": "object"},
+		"components": objectArraySchema([]string{"component_id", "kind", "key", "hit", "stale", "invalidated_by", "inputs"}, map[string]any{
+			"component_id": stringSchema(), "kind": stringSchema(), "key": stringSchema(),
+			"hit": booleanSchema(), "stale": booleanSchema(), "invalidated_by": stringArraySchema(),
+			"inputs":       map[string]any{"type": "object"},
+			"previous_key": stringSchema(), "artifact": stringSchema(), "sha256": stringSchema(),
+			"size_bytes": integerSchema(), "pose_hash": stringSchema(),
+		}),
+		"shots": objectArraySchema([]string{"id", "camera_id", "start_frame", "end_frame", "frames", "pose_hash", "shot_frames_key", "overlay_key", "camera"}, map[string]any{
+			"id": stringSchema(), "camera_id": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(),
+			"frames": integerSchema(), "pose_hash": stringSchema(), "shot_frames_key": stringSchema(), "overlay_key": stringSchema(),
+			"camera": map[string]any{},
+		}),
+		"all_hit": booleanSchema(), "cache_hits": integerSchema(), "cache_misses": integerSchema(), "stale_components": integerSchema(),
+		"output": stringSchema(), "output_path": stringSchema(), "output_sha256": stringSchema(), "output_size_bytes": integerSchema(),
+		"output_frames": integerSchema(), "shot_frames_key": stringSchema(), "overlay_key": stringSchema(), "sound_key": stringSchema(),
+		"warm_cache_hits": integerSchema(), "warm_cache_misses": integerSchema(), "clean_cache_hits": integerSchema(), "clean_cache_misses": integerSchema(),
+		"identical": booleanSchema(), "video_frames": integerSchema(), "clean_video_frames": integerSchema(), "differing_frames": integerSchema(),
+		"frame_hashes_match": booleanSchema(), "audio_identical": booleanSchema(), "audio_md5": stringSchema(), "clean_audio_md5": stringSchema(),
+		"warm_output_sha256": stringSchema(), "clean_output_sha256": stringSchema(), "output_sha256_match": booleanSchema(), "first_differing_frame": integerSchema(),
+		"shot_id": stringSchema(), "job_id": stringSchema(), "cancel_requested": booleanSchema(), "completed_chunks": map[string]any{"type": "array", "items": integerSchema()},
+		"target_output": stringSchema(), "last_good_output": stringSchema(), "from_frame": integerSchema(), "to_frame": integerSchema(),
+		"total_frames": integerSchema(), "chunk_size": integerSchema(), "chunk_count": integerSchema(), "resumed": booleanSchema(),
+		"cancelled": booleanSchema(), "output_preserved": booleanSchema(), "already_completed": booleanSchema(),
+		"error": stringSchema(),
+	}),
 	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
 		"scenes": objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds", "start_frame", "end_frame", "keyframe", "accent_colours", "annotations"}, map[string]any{
@@ -1775,6 +1828,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScene3DPrepareContext(ctx, op, data)
 	case "scene3d_replay":
 		return doScene3DReplayContext(ctx, op, data)
+	case "scene3d_review":
+		return doScene3DReviewContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":

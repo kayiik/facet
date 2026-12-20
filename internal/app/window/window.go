@@ -166,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/projects/{slug}/knobs", s.api(s.getKnobs))
 	mux.HandleFunc("POST /api/projects/{slug}/knobs", s.api(s.saveKnobs))
 	mux.HandleFunc("POST /api/projects/{slug}/preview-slice", s.api(s.previewSlice))
+	mux.HandleFunc("POST /api/projects/{slug}/scene3d-review", s.api(s.scene3dReview))
 	mux.HandleFunc("GET /api/readiness", s.api(s.readiness))
 	return s.guard(mux)
 }

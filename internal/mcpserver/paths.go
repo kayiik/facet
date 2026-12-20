@@ -257,6 +257,7 @@ var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "
 var toolOutputKeys = map[string]map[string]bool{
 	"subtitle_gen":   {"cues_path": true},
 	"scene3d_replay": {"stage_dir": true},
+	"scene3d_review": {"cache_dir": true},
 }
 
 func isOutputKey(tool, key string) bool {
