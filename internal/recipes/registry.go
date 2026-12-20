@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,11 +15,7 @@ import (
 	"github.com/kayiik/facet/internal/facethome"
 )
 
-// DefaultRegistryURL is the registry index the client reads when neither
-// --registry nor FACET_RECIPES_REGISTRY_URL names another one. The
-// kayiik/facet-recipes repository publishes index.json at its root; until it
-// does, the client only works against a registry URL the caller supplies
-// (see kayiik/facet-recipes: the index is still to be published there).
+// DefaultRegistryURL is the recipe index used unless the caller selects a mirror.
 const DefaultRegistryURL = "https://raw.githubusercontent.com/kayiik/facet-recipes/main/index.json"
 
 // EnvRegistryURL names the environment variable that moves the registry.
@@ -204,12 +201,25 @@ type Detail struct {
 	Recipes    []Summary `json:"recipes,omitempty"`
 }
 
-// Describe resolves id to a recipe or a pack. A pack id describes the pack;
-// a recipe id describes the recipe and the pack that carries it.
+// Describe prefers the manifest that will actually render, even offline.
+// Use Search for catalogue versions and FindPack for installation.
 func (c *Client) Describe(ctx context.Context, id string) (*Detail, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, fmt.Errorf("a recipe or pack id is required")
+	}
+	local, err := installedRecipe(id)
+	if err != nil {
+		return nil, err
+	}
+	if local != nil {
+		r, err := ReadInstalledRecipe(local.Dir, id)
+		if err != nil {
+			return nil, err
+		}
+		p := Pack{ID: local.Pack, Version: local.Version, License: r.License,
+			SizeBytes: local.SizeBytes, SHA256: local.SHA256, ArchiveURL: local.ArchiveURL}
+		return &Detail{Kind: "recipe", Recipe: r, Pack: p, Installed: true, InstallDir: local.Dir}, nil
 	}
 	ix, err := c.FetchIndex(ctx)
 	if err != nil {
@@ -231,15 +241,6 @@ func (c *Client) Describe(ctx context.Context, id string) (*Detail, error) {
 					Entry: r.Entry,
 					Tags:  r.Tags, Shapes: r.Shapes, DefaultFPS: r.DefaultFPS,
 					License: r.License, Preview: r.Preview,
-				}
-				// The index carries no deps or props_schema: those live in
-				// the installed recipe.json, when installed. Entry comes
-				// from the index when it carries one, else from the
-				// installed manifest, which always names it.
-				if d.Installed {
-					if full, err := ReadInstalledRecipe(d.InstallDir, r.ID); err == nil {
-						d.Recipe = full
-					}
 				}
 				return d, nil
 			}
@@ -338,6 +339,41 @@ func ListInstalled() ([]InstalledPack, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].InstalledAt > out[j].InstalledAt })
 	return out, nil
+}
+
+// installedRecipe shares lookup between discovery and rendering. If several
+// versions are installed the caller must choose the folder explicitly.
+func installedRecipe(id string) (*InstalledPack, error) {
+	if !plainName(id) || !filepath.IsLocal(id) || id == "." {
+		return nil, fmt.Errorf("expected a recipe ID, not a path")
+	}
+	packs, err := ListInstalled()
+	if err != nil {
+		return nil, err
+	}
+	var match *InstalledPack
+	for i := range packs {
+		if !slices.Contains(packs[i].Recipes, id) {
+			continue
+		}
+		if match != nil {
+			return nil, fmt.Errorf("multiple installations of %q: choose a recipe_dir from facet recipes list --json", id)
+		}
+		match = &packs[i]
+	}
+	return match, nil
+}
+
+// InstalledDir resolves an installed recipe without a network request.
+func InstalledDir(id string) (string, error) {
+	pack, err := installedRecipe(id)
+	if err != nil {
+		return "", err
+	}
+	if pack == nil {
+		return "", fmt.Errorf("recipe %q is not installed: use facet recipes install first", id)
+	}
+	return filepath.Join(pack.Dir, id), nil
 }
 
 // installed reports whether pack@version is installed, and where.

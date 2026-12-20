@@ -94,7 +94,7 @@ var toolMeta = map[string]Meta{
 
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},
 	"hyperframes_compose": {Capabilities: []string{"composition"}, Knowledge: []string{kHyperRT, vHyper}},
-	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{kModes}},
+	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{"guidance/stages/compose.md"}},
 
 	"prop_create":     {Capabilities: []string{"props"}},
 	"prop_inspect":    {Capabilities: []string{"props"}},

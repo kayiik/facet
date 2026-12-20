@@ -142,6 +142,7 @@ test("offline render + determinism regression produces byte-identical frame hash
     const r2 = await runCanvasComposition({
       recipeDir: dir,
       outputPath: out2,
+      determinismCheck: true,
       browserPath,
       ffmpegPath,
       props: { accent: "#00d4ff" },
@@ -152,6 +153,7 @@ test("offline render + determinism regression produces byte-identical frame hash
     assert.equal(r1.determinism_check.passed, true);
     assert.ok(fs.existsSync(out1) && fs.statSync(out1).size > 0);
     assert.ok(fs.existsSync(out2) && fs.statSync(out2).size > 0);
+    assert.equal(r1.frame_hashes.length, 4);
     assert.deepEqual(r1.frame_hashes, r2.frame_hashes);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

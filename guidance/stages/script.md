@@ -1,6 +1,6 @@
 # Stage: script
 
-**Run by:** the writer. The critic reviews it; the operator approves it.
+**Run by** the writer. Read the script aloud and revise for pace.
 **Records:** `script`; the critic's `review` of the script.
 
 The script is the backbone: every scene, sound and caption follows from it. A weak script cannot be saved by good visuals.
@@ -44,7 +44,7 @@ The selected concept and plan in `proposal_packet` (or the `brief` where the pip
 
 ## Approval
 
-Always. Present the script with the `script_check` summary and the critic's findings, then stop and end the turn.
+At a requested script checkpoint, present the script and any timing concerns for approval.
 
 ## Tools
 

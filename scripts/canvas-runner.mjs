@@ -1035,6 +1035,7 @@ async function captureFramesPass({
   config,
   onReady,
   onFrameBuffer,
+  hashFrames = true,
   stage = "render",
   onProgress,
 }) {
@@ -1168,9 +1169,11 @@ async function captureFramesPass({
         // are receipts that must stay comparable across versions.
       }, `${stage} frame ${frame} Page.captureScreenshot`);
       const pngBuf = Buffer.from(shot.data, "base64");
-      const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
-      const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
-      hashes.push({ frame, sha256, md5 });
+      if (hashFrames) {
+        const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
+        const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
+        hashes.push({ frame, sha256, md5 });
+      }
       if (frame === 0) {
         posterStats = await evalChecked(cdp, "window.__facetFrameStats()", `${stage} frame 0 stats`);
       }
@@ -1190,7 +1193,7 @@ async function captureFramesPass({
       throw new Error(`Recipe runtime error: ${consoleErrors[0]}`);
     }
 
-    return { meta: validated, hashes, posterStats };
+    return { meta: validated, hashes, posterStats, doneFrames };
   } finally {
     cdp?.close();
     chrome.cleanup();
@@ -1397,6 +1400,7 @@ export async function runCanvasComposition(opts) {
         origin,
         config,
         stage: "render",
+        hashFrames: !!opts.determinismCheck,
         onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
@@ -1421,7 +1425,7 @@ export async function runCanvasComposition(opts) {
         onFrameBuffer: (buf) => enc.writeFrame(buf),
       });
       if (opts.onProgress) {
-        opts.onProgress({ stage: "encode", done: pass.hashes.length, total: pass.hashes.length });
+        opts.onProgress({ stage: "encode", done: pass.doneFrames, total: pass.doneFrames });
       }
       await enc.finish();
     } catch (err) {
@@ -1440,10 +1444,10 @@ export async function runCanvasComposition(opts) {
       total_frames: effectiveMeta.totalFrames,
       from_frame: slice.fromFrame,
       to_frame: slice.toFrame,
-      rendered_frames: pass.hashes.length,
-      frame_hashes: pass.hashes,
+      rendered_frames: pass.doneFrames,
     };
     if (determinismResult) {
+      result.frame_hashes = pass.hashes;
       result.determinism_check = determinismResult;
     }
     collectPoster(pass.posterStats);

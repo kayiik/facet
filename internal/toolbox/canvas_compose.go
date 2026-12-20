@@ -104,6 +104,7 @@ func NewCanvasSeededRNG(seed string, frame int) func() float64 {
 
 type canvasComposeRequest struct {
 	Operation        string         `json:"operation"`
+	Recipe           string         `json:"recipe,omitempty"`
 	RecipeDir        string         `json:"recipe_dir,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	OutputPath       string         `json:"output_path,omitempty"`
@@ -644,6 +645,15 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 	if err != nil {
 		return nil, nil, err
 	}
+	if r.Recipe != "" {
+		if r.RecipeDir != "" || r.Entry != "" {
+			return nil, nil, failure("invalid_request", "use recipe for an installed ID or recipe_dir for a local project, not both or an entry override", nil)
+		}
+		r.RecipeDir, err = recipes.InstalledDir(r.Recipe)
+		if err != nil {
+			return nil, nil, failure("invalid_request", err.Error(), nil)
+		}
+	}
 	if op == "estimate" {
 		return estimateResult([]string{"canvas_" + operation}), nil, nil
 	}
@@ -677,7 +687,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 
 	case "validate", "render":
 		if strings.TrimSpace(r.RecipeDir) == "" {
-			return nil, nil, failure("invalid_request", "recipe_dir is required for canvas_compose "+operation, nil)
+			return nil, nil, failure("invalid_request", "recipe or recipe_dir is required for canvas_compose "+operation, nil)
 		}
 		if r.FromFrame != nil && *r.FromFrame < 0 {
 			return nil, nil, failure("invalid_request", "from_frame must be >= 0", nil)

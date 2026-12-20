@@ -18,7 +18,7 @@ Plans become files here. Every asset must exist on disk, match the plan, look li
    Supplied speech has no synthesis timing: write the transcript's timing as a `narration_timing` record yourself (one line per transcript segment, words spread over each line when the transcript has no word times) so cuts and captions can follow it.
 5. **Images.** Stock first when it serves (`wikimedia` returns real licences); generate when the look must be specific (`image_selector` routes by the operator's preference, then configured providers, free before paid). Write each prompt in three passes: a draft; a critique against the five aspects (subject, subject motion, scene, framing, camera) with confusable terms resolved and adjectives replaced by their visual causes ("generous white space, one accent colour", not "clean"); the rewrite you send. Keep consistency anchors word for word for recurring characters and worlds, but do not paste one style prefix into every prompt. Check what real places, people and objects look like before generating them. Never generate exact text.
 6. **Video.** Stock from `pexels_video`, `pixabay_video`, `wikimedia` or `direct_clip_search`; generated clips from `video_selector` or a named provider. Prefer one longer clip to several short ones when the action is continuous. Motion beats get real motion; a still never silently replaces a planned clip.
-7. **Music and effects.** The track agreed at the proposal: `music_library` for the operator's tracks; trimming, looping and lowering under the voice happen at the mix. The `sfx` capability may be unavailable: use effects the operator supplies, or none, and say so. If no music source exists, record that in the manifest; do not discover it at the render.
+7. **Music and effects.** Use `music_library` for supplied tracks and `sfx_generate` for local effects. Check `capabilities` for other sources. A prepared soundtrack can go straight to `canvas_compose` via `audio_path`.
 8. **Record provenance.** For every downloaded item: licence, creator and source page. For every generated item: tool, provider, model, prompt and seed. For narration: the section, the cues applied, the settings, and whether the sample was approved.
 9. **Verify.** Every path exists (`media_probe`); narration covers every section; images look like one video; clip durations cover their scenes.
 
@@ -40,7 +40,7 @@ Plans become files here. Every asset must exist on disk, match the plan, look li
 
 ## Approval
 
-As the pipeline sets (usually yes). Present the assets scene by scene (a frame or thumbnail per scene, the voice sample, the music), then stop and end the turn.
+At an agreed asset checkpoint, show representative frames and sound samples. Paid work always needs consent.
 
 ## Tools
 

@@ -36,7 +36,7 @@ Assets become a timeline: what plays when, how it moves, how layers stack, where
 
 ## Approval
 
-As the pipeline sets (usually none): the cut goes to compose once `plan_check` and the critic pass.
+Resolve meaningful problems in the cut before composing. Honor requested edit checkpoints.
 
 ## Tools
 

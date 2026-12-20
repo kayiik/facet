@@ -1,15 +1,13 @@
 name: animation
 title: Animation
 summary: >-
-  Designed motion is the medium: motion graphics, kinetic typography, data
-  visualisation, diagram builds and illustrated animation, authored in
-  HyperFrames or Remotion and carried by narration or music.
+  Motion graphics, kinetic type, diagrams and illustrated or 3D animation.
 category: animation
 starts_from: [topic, brief, script, product, track, reference]
 stance: animation
 delivery_promises: [motion_led, data_explainer, teacher_explainer]
 renderer_families: [animation-first, explainer-data]
-runtimes: [hyperframes, remotion]
+runtimes: [canvas-frame, hyperframes, remotion]
 modes: [atelier, templated]
 styles:
   recommended: [flat-motion-graphics, anime-ghibli]
@@ -153,7 +151,7 @@ stages:
       - Each concept has a reuse strategy (motifs, layout system, transition family, type hierarchy)
       - At least one concept is fully free
       - Narration-led, text-led or music-led is decided, and the voice cast if any
-      - Both runtimes were presented when both are installed; runtime and mode are locked
+      - The rendering approach fits the brief and available tools
     success:
       - proposal_packet with at least 3 concepts and a selected concept with its approach and reuse strategy
       - Production plan records style, render_runtime, composition_mode, renderer_family, delivery_promise, voice and music
@@ -161,6 +159,7 @@ stages:
     notes: |
       Present the animation approaches as real options, each with what it looks like, what it needs
       and whether it is configured now:
+      - installed recipes for repeatable looks, including Three.js shots and illustrated motion;
       - designed motion and data: Explainer scenes and kinetic type (Remotion), or HTML and GSAP
         typography and graphics (HyperFrames); free;
       - illustrated animation: two or three generated or supplied stills per scene with camera
@@ -174,7 +173,7 @@ stages:
       "you have been picturing it wrong", progressive reveal, an impossible camera, a number that
       moves. Lean to HyperFrames for kinetic typography, logo and product motion, launch reels and
       beat-timed music pieces; to Remotion for data scenes, illustrated stills and word captions.
-      The reuse strategy lives inside this piece only; nothing is carried over from earlier work.
+      Reuse relevant recipes and approved assets, adapting the timing and design to this story.
 
   - id: script
     role: writer
@@ -199,7 +198,7 @@ stages:
       - Plan 3 to 4 seconds of visual breathing room per 10 seconds of narration (90 s carries
         about 60 to 65 s of narration). Entrances 0.5 to 1 s, reveals 1 to 2 s, holds 1 to 3 s,
         exits 0.5 s.
-      - Use at least two sourced data points where research exists; never invent one.
+      - Check factual claims against their sources.
       - Captions transcribe the narration; on-screen text is designed content. Do not let them repeat
         each other.
 
@@ -212,7 +211,7 @@ stages:
     review_focus:
       - Every scene says what appears first, what changes, what holds and how it exits
       - The approach of each scene matches the proposal
-      - The reuse strategy is followed; a plan where every scene is unique is over-built
+      - The chosen visual language holds together across scenes
       - Transitions are few and each carries a meaning
       - Every scene has a feasible path
     success:
@@ -274,7 +273,7 @@ stages:
     consumes: [edit_decisions, asset_manifest, narration_timing]
     produces: [render_report]
     approval: false
-    needs: [composition, audio, captions]
+    needs: [composition, recipes, audio, captions]
     review_focus:
       - Text and lines stay sharp at the final resolution
       - Motion timing survives the render
@@ -283,6 +282,8 @@ stages:
     success:
       - render_report with the output path, profile and duration
     notes: |
+      For a reusable treatment use a recipe such as ink-walker-scene or threejs-flythrough.
+      Use canvas_compose for the recipe or bring its rendered clip into the final timeline.
       Thin lines and small type are the first casualties of scaling and compression; render at the
       delivery size and check them.
 

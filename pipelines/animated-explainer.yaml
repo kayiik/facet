@@ -1,16 +1,13 @@
 name: animated-explainer
 title: Animated explainer
 summary: >-
-  A narrated explainer generated from a topic: researched, scripted, then
-  visualised with motion-graphics and data scenes, images and footage, with
-  music and word captions. A product teaser built from generated or supplied
-  product shots also runs here.
+  Explain an idea through narration, illustrations, captions and animated steps.
 category: generated
 starts_from: [topic, brief, script, product, reference]
 stance: explainer
 delivery_promises: [data_explainer, teacher_explainer, motion_led]
 renderer_families: [explainer-data, explainer-teacher, product-reveal]
-runtimes: [remotion, hyperframes, ffmpeg]
+runtimes: [canvas-frame, remotion, hyperframes, ffmpeg]
 modes: [templated, atelier]
 styles:
   recommended: [clean-professional, flat-motion-graphics]
@@ -148,7 +145,7 @@ stages:
       - Each concept is grounded in specific research findings
       - The plan uses only configured providers and names the free path
       - Paid steps list tool, provider, model and credit note
-      - Both runtimes were presented when both are installed; runtime and composition mode are locked
+      - The rendering approach fits the brief and available tools
       - Delivery promise, renderer family, voice and music plan are explicit
       - Reference-driven work keeps one element of the reference and changes at least one
     success:
@@ -162,8 +159,8 @@ stages:
       - Family: `explainer-data` when the story runs on numbers and charts; `explainer-teacher` for a
         step-by-step concept walk-through (classroom tone, slower pace); `product-reveal` for a product
         teaser built from generated or supplied product shots.
-      - The free version always exists: an Edge or Piper voice, stock images and footage, Explainer
-        scenes rendered by Remotion, music from the operator's library.
+      - Check local options such as a Piper voice and the editorial-explainer pack.
+        Use supplied assets where they fit the story.
       - Reference-driven: after the concept is approved, make a 10 to 15 second sample (the hook and one
         middle scene, with the real voice, style and music) before the script.
 
@@ -263,7 +260,7 @@ stages:
     consumes: [edit_decisions, asset_manifest, narration_timing]
     produces: [render_report]
     approval: false
-    needs: [composition, audio, captions]
+    needs: [composition, recipes, audio, captions]
     review_focus:
       - Output exists and plays
       - Duration within 5% of the target
@@ -272,6 +269,8 @@ stages:
     success:
       - render_report with the output path, profile and duration
     notes: |
+      For a sequence of steps, try the step-pipeline-deck recipe with custom labels and timing.
+      Use canvas_compose for the recipe or bring its rendered clip into the final timeline.
       Remotion renders the narration, the ducked music and the word captions in one pass. FFmpeg is a
       still-image fallback (pan-and-zoom over images): it changes the deliverable, so present it as a
       downgrade and ask before using it.

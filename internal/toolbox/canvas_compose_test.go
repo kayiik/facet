@@ -3,6 +3,7 @@ package toolbox
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -213,10 +214,12 @@ export function renderFrame(ctx, { t, duration, width, height, rng }) {
 	if err != nil {
 		t.Fatalf("second render failed: %v", err)
 	}
-	h1, _ := json.Marshal(res1.(map[string]any)["frame_hashes"])
-	h2, _ := json.Marshal(res2.(map[string]any)["frame_hashes"])
-	if string(h1) != string(h2) {
-		t.Fatalf("frame hashes differed between renders:\n1: %s\n2: %s", h1, h2)
+	if hashes, _ := res1.(map[string]any)["frame_hashes"].([]any); len(hashes) != 3 {
+		t.Fatalf("expected hashes for all three frames with determinism_check")
+	}
+	normal := res2.(map[string]any)
+	if _, ok := normal["frame_hashes"]; ok || fmt.Sprint(normal["rendered_frames"]) != "3" {
+		t.Fatal("a normal render should report its frame count without per-frame hashes")
 	}
 
 	// Negative control 1: Math.random() must fail validation.

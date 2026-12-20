@@ -1,20 +1,20 @@
 # Stage: review
 
-**Run by:** the critic: the `facet-critic` agent where the host supports separate agents (it did not write what it judges, so it reviews without the writer's bias); otherwise you, from this guide, judging the work as if someone else made it.
-**Records:** `final_review` for the rendered video; a `review` record for each critique.
+Review your own work directly. Use an independent critic only when requested and available. A self-check is never independent.
+In a formal review, keep the findings with the version reviewed.
 
-## When the critic reviews
+## What to look at
 
-Four times, each against that stage's review focus and success list (`pipeline_describe` with the stage), the style, the taste profile and the stance's quality bar:
+Choose the checks that apply to this request and compare against the brief.
 
 1. **the concepts** (proposal): genuinely different, grounded in the research, feasible with the configured providers;
 2. **the script:** hook, turn, beats that earn their place, length, voice, facts;
 3. **the cut** (edit): timeline against script and scene plan, pacing, captions, sound, delivery promise;
 4. **the final video** (this stage).
 
-Every other stage gets a self-review against its checklist before it is presented.
+For a quick draft, inspect the result directly and skip the separate critic procedure below.
 
-## Running the critic: bounded wait and recovery
+## Optional independent critic only
 
 - Invoke `facet-critic` synchronously in the foreground where the host allows it. Where the host runs it as a background task, give the wait a bounded timeout (for example 10 minutes); never wait indefinitely or poll without a deadline.
 - Before each invocation, prepare a clean attempt for that stage and round:
@@ -32,7 +32,7 @@ Every other stage gets a self-review against its checklist before it is presente
 - **Complete.** When you find one problem, look for the rest of its kind before you return.
 - **Constructive.** Every critical finding carries a concrete fix ("Section 3 is 180 words for 10 seconds; cut to 25 words", not "too long"). A concern you cannot fix precisely is an investigation note, not a critical finding.
 - **Severity.** Critical: broken, false, missing, or against the approved plan; must be fixed. Suggestion: clearly better if fixed. Nitpick: polish. Do not inflate.
-- **Decide.** No critical findings: pass, with suggestions noted. Critical findings: revise, then review again. At most two rounds; after the second, pass with the open issues recorded as warnings. Never block indefinitely.
+- **Decide.** Identify material defects and suggest the smallest correction. Report any unresolved issue honestly.
 
 A `review` record (`artifacts/review-<stage>-<round>.json`) holds the stage, the round, and the findings, each with an id, a severity, a description that says where, what is wrong and the fix, and its disposition.
 

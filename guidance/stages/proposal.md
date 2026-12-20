@@ -23,13 +23,13 @@ This is where research becomes ideas the operator can choose between, and where 
 5. **Diversity gate.** Structurally: no two concepts share a structure or hook pattern, and each rests on different findings. Conceptually: each offers a different insight; one takes a creative risk; without their titles they would still be told apart. Three titles for one idea is one concept.
 6. **Critic review.** Hand the concepts to the critic (`facet-critic`, or review them yourself against `guidance/stages/review.md`). Fix critical findings before presenting.
 7. **Present progressively:** the research in two or three sentences; the concepts (title, hook, why it works, how it looks, length) with your recommendation; an invitation to mix ("the hook of A with the look of C"); then the production plan for the chosen one.
-8. **Agree the production plan** (below). Then stop and end the turn.
+8. **Agree the production plan** when a decision needs the operator.
 
 ## The production plan
 
 - **Delivery promise** (`delivery_promise`): what kind of video is promised, whether real motion is required, whether supplied source must lead, the quality floor, and any approved fallback (none unless agreed). It is checked before rendering, so a still slideshow cannot pass for a motion-led video.
 - **Renderer family** (`renderer_family`) for templated work, from the pipeline's list.
-- **Engine** (`render_runtime`). When both Remotion and HyperFrames are installed, present both: for each, one line on why it fits this brief and one honest trade-off, then your recommendation tied to the delivery promise and the visual approach, and wait for the choice. When only one is installed, say so ("HyperFrames is not installed here; I'll use Remotion"). When the pipeline's runtimes rule one out, say that too, and why. Remotion suits the Explainer scenes, data charts, word captions and the `TalkingHead` and `CinematicRenderer` compositions. HyperFrames suits kinetic typography, HTML and GSAP motion graphics, product promos, launch reels, website-to-video and beat-timed music pieces. FFmpeg suits pure cutting and joining of footage; as a stand-in for animation it is a downgrade.
+- **Engine.** Select what serves the piece. Use `canvas_compose` for recipes including WebGL, Remotion for React scenes and charts, HyperFrames for HTML and GSAP, FFmpeg for joining footage. A rendered recipe can also be a source clip in the final edit. For a staged timeline, record its assembly engine as `render_runtime`. Discuss trade-offs that affect the result or budget.
 - **Composition mode** (`composition_mode`). Templated assembles the stock scene types into the stock compositions: fast and reliable, and the reason videos look alike; right for batches, language variants, drafts and internal clips. Atelier hand-authors a composition for this piece and is the recommendation for hero work (marketing, launches, brand pieces, an explainer that must impress); it costs more time and iteration, so say so. Atelier starts from a written art direction (palette, type, motion character, layout system, one signature device used in one or two beats) and plans each scene as its own composition. HyperFrames work is atelier by nature.
 - **Taste profile:** a design read tied to audience, promise and platform ("investor-facing launch: precise, restrained, credible", never just "modern and clean"); three dials from 1 to 10 (visual variance, motion intensity, information density); the reference strategy; anti-patterns to avoid.
 - **Voice:** provider and voice, why it fits, delivery style and pace; a sample before the batch. `edge_tts` (needs the network) and `piper_tts` (offline) are free; `openai_tts` and `elevenlabs_tts` are paid.
@@ -57,7 +57,7 @@ Each concept names at least one element it keeps from the reference (pacing, str
 
 ## Approval
 
-Always. Present, stop, end the turn. Record the operator's answer in the packet. An earlier "go ahead" does not cover this gate.
+In studio mode, present the recommendation and wait for the agreed decision. Record it in the packet.
 
 ## Tools
 

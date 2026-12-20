@@ -373,8 +373,12 @@ func TestInstallVerifyAndRemove(t *testing.T) {
 		t.Fatalf("list installed = %+v, want [editorial-explainer]", installed)
 	}
 
-	// Describe now reports installed, and info reads the full manifest.
-	d, err := client.Describe(ctx, "step-pipeline")
+	if dir, err := InstalledDir("rough-map"); err != nil || dir != filepath.Join(res.Dir, "rough-map") {
+		t.Fatalf("local recipe lookup = %q, %v", dir, err)
+	}
+	// Installed info works without a reachable registry.
+	offline := Client{RegistryURL: "offline://no-registry"}
+	d, err := offline.Describe(ctx, "step-pipeline")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,6 +416,9 @@ func TestInstallVerifyAndRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(res.Dir); !os.IsNotExist(err) {
 		t.Fatalf("install dir still exists after remove: %v", err)
+	}
+	if _, err := InstalledDir("rough-map"); err == nil {
+		t.Fatal("removed recipe still resolves")
 	}
 	if _, err := Remove("editorial-explainer", ""); err == nil {
 		t.Fatal("removing an uninstalled pack succeeded")

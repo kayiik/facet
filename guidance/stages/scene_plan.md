@@ -1,6 +1,6 @@
 # Stage: scene_plan
 
-**Run by:** the director, with the art director. `plan_check` checks it; the operator approves it.
+**Run by** the director with art direction. Use `plan_check` for structured plans.
 **Record:** `scene_plan`.
 
 Words become pictures here: what is on screen at every moment, why, how it moves, and whether the configured tools can make it. A good script with a bad scene plan makes a confusing video.
@@ -19,7 +19,7 @@ Words become pictures here: what is on screen at every moment, why, how it moves
    - its timing, tied to the narration lines it covers;
    - its transitions, and overlays (titles, captions, labels, chips) listed separately from the picture;
    - its required assets and where each comes from: supplied, stock, generated, or rendered by the composition.
-4. **Specify five aspects** for every shot that is filmed, found or generated: subject; subject motion; scene (setting, point of view, time of day); spatial framing (shot size, position, depth); camera (lens, height, angle, focus, steadiness, movement). For scenes rendered by the composition, mark the camera as N/A and describe the layout and which element holds the centre. Silent omission produces vague prompts.
+4. **Direct the shot.** For filmed or 3D scenes, plan the subject, action, setting, framing and camera movement. For a graphic, describe the layout, timing and focus. Use an installed recipe when its composition fits.
 5. **Hold the style and the taste profile.** Palette, type and transitions come from the style; holds respect its pacing rules. Visual variance sets how much layouts change; information density caps text and callouts; motion intensity sets transitions and camera.
 6. **Apply the rules that keep videos honest and readable:**
    - Exact text (titles, numbers, names, figures, calls to action, legal lines) is a text scene rendered by the composition, never text inside a generated image.
@@ -27,7 +27,7 @@ Words become pictures here: what is on screen at every moment, why, how it moves
    - Atelier work has no hero-component spine: each scene has its own primary subject, different from its neighbours; the signature device appears in one or two beats, not as scaffolding. Write the art direction and the per-scene plan before any composition code.
    - Captions and on-screen text do not repeat each other in the same moment.
 7. **Check coverage:** the first scene starts at 0 and the last ends at the full duration; every script section and every visual cue is covered; no gap over one second unless it is a deliberate beat.
-8. **Check variety:** never three scenes of the same type in a row; at least three types; high-information scenes alternate with breathing room; something changes on screen every three to five seconds (one to three in short-form).
+8. **Check pacing.** Hold a shot long enough to read or feel it. Vary the framing when attention or comprehension would benefit.
 9. **Check feasibility:** every asset has a configured, supplied or rendered source. Where a capability is unavailable, plan the alternative and say what changes. Mark paid generation so the asset stage can sample first.
 10. **Guard against the slideshow.** Repeated layouts, decorative pictures with no purpose, motion without reason, scenes with no stated intent, and a run of text cards all make a video feel like animated slides. A motion-led promise needs real motion in most shots.
 11. **Run `plan_check`** on the plan with the script's timing and the delivery promise: coverage, gaps and overlaps, variety, slideshow risk, promise fit and asset feasibility. Fix every failure; explain any warning you accept.
@@ -39,14 +39,14 @@ Words become pictures here: what is on screen at every moment, why, how it moves
 ## Review checklist
 
 - The narration is covered end to end; no gaps or overlaps.
-- No three same-type scenes in a row; at least three types.
+- Pacing and shot variety serve the idea.
 - Every asset is feasible now, or supplied.
 - Style and taste profile followed; exact text is never generated inside images.
-- `plan_check` passes coverage, variety, slideshow risk and delivery promise.
+- Use `plan_check` to flag possible gaps or unintended stills in a structured plan.
 
 ## Approval
 
-Always. Present the plan as a readable scene list (time, what is seen, source) with the `plan_check` summary, then stop and end the turn.
+At an agreed storyboard checkpoint, show the scene list, timing and sources.
 
 ## Tools
 

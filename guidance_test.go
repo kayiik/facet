@@ -80,7 +80,7 @@ func TestToolKnowledgePointersExist(t *testing.T) {
 	}
 }
 
-// The critic runs as a separate agent and has stalled hosts waiting on a
+// The optional independent critic runs as a separate agent and has stalled hosts waiting on a
 // background completion. Its guidance must require a synchronous or bounded
 // wait, name the record files as the authoritative result, and tell the
 // producer how to recover from a timeout without adding a third round.
@@ -92,37 +92,6 @@ func TestCriticGuidanceBoundsWaitAndRecoversFromRecord(t *testing.T) {
 		required  []string
 		forbidden []string
 	}{
-		{
-			file: "skills/facet/SKILL.md",
-			required: []string{
-				"synchronously",
-				"background task",
-				"bound the wait",
-				"timeout",
-				"never wait indefinitely",
-				"review-<stage>-<round>.json",
-				"final_review.json",
-				"read those record paths from disk",
-				"missing or incomplete",
-				"stop and report",
-				"two-round ceiling",
-				"only one critic active",
-				"can no longer write into the project",
-				"quarantine",
-				"target paths absent",
-				"newly written",
-				"current stage, round and artifact",
-				"`subject` matching the current review",
-				"both the stage record and `final_review.json` are required",
-				"`metadata.output_sha256`",
-				"measured `sha256`",
-				"never accept one as a substitute for the other",
-				"stale or mismatched",
-			},
-			forbidden: []string{
-				"use a complete record if it exists",
-			},
-		},
 		{
 			file: "guidance/stages/review.md",
 			required: []string{
