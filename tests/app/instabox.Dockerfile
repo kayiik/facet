@@ -8,11 +8,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
 COPY . .
 
-RUN CGO_ENABLED=0 go build -trimpath -o /out/bin/facet ./cmd/facet \
+RUN go mod download \
+ && CGO_ENABLED=0 go build -trimpath -o /out/bin/facet ./cmd/facet \
  && CGO_ENABLED=0 go build -trimpath -o /out/bin/facet-app ./cmd/facet-app \
  && python3 scripts/fetch-compa-kernel.py --out /out
 
