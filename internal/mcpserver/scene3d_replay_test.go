@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -61,6 +63,39 @@ func mcpInstalledPlayer(t *testing.T) string {
 	return recipeDir
 }
 
+func mcpSymlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable in this environment: %v", err)
+	}
+}
+
+func mcpDigest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func editMCPPortableManifest(t *testing.T, dir string, edit func(map[string]any)) {
+	t.Helper()
+	path := filepath.Join(dir, "package.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	edit(manifest)
+	out, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestScene3DReplayOverMCPConfinesStageDir(t *testing.T) {
 	root := replayFixtureInRoot(t)
 	external := t.TempDir()
@@ -95,6 +130,110 @@ func TestScene3DReplayOverMCPConfinesStageDir(t *testing.T) {
 			t.Fatalf("staged %s missing: %v", name, err)
 		}
 	}
+}
+
+func TestScene3DReplayOverMCPRefusesNestedSymlinkEscapesBeforeStage(t *testing.T) {
+	stageAssert := func(t *testing.T, root, packagePath, externalDigest string) map[string]any {
+		t.Helper()
+		recipeDir := mcpInstalledPlayer(t)
+		stage := filepath.Join(root, "stage")
+		cs := connect(t, Options{Root: root}, nil)
+		_, env := call(t, cs, "scene3d_replay", map[string]any{
+			"package_path": packagePath, "recipe_dir": recipeDir, "stage_dir": stage,
+		})
+		if env.OK || env.Error == nil {
+			t.Fatalf("symlink escape accepted: %+v", env)
+		}
+		if externalDigest != "" {
+			if strings.Contains(env.Error.Message, externalDigest) {
+				t.Fatalf("refusal leaked outside-file digest %s: %s", externalDigest, env.Error.Message)
+			}
+			if strings.Contains(env.Error.Message, "digest mismatch") {
+				t.Fatalf("symlink escape was hashed instead of refused before hashing: %s", env.Error.Message)
+			}
+		}
+		if _, err := os.Stat(stage); !os.IsNotExist(err) {
+			t.Fatalf("symlink escape still produced stage_dir: %v", err)
+		}
+		return env.Error.Details
+	}
+
+	t.Run("package manifest symlink", func(t *testing.T) {
+		root := replayFixtureInRoot(t)
+		outside := filepath.Join(t.TempDir(), "package.json")
+		fixtureDir := filepath.Join(root, "fixtures", "portable-replay")
+		data, err := os.ReadFile(filepath.Join(fixtureDir, "package.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outside, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(fixtureDir, "package.json")); err != nil {
+			t.Fatal(err)
+		}
+		mcpSymlinkOrSkip(t, outside, filepath.Join(fixtureDir, "package.json"))
+		details := stageAssert(t, root, filepath.Join(fixtureDir, "package.json"), "")
+		if details["field"] != "package_path" {
+			t.Fatalf("refusal field = %v, want package_path", details["field"])
+		}
+	})
+
+	t.Run("scene record symlink", func(t *testing.T) {
+		root := replayFixtureInRoot(t)
+		fixtureDir := filepath.Join(root, "fixtures", "portable-replay")
+		outside := filepath.Join(t.TempDir(), "outside-scene.json")
+		body := []byte("synthetic outside-root scene bytes\n")
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(fixtureDir, "scene3d.json")); err != nil {
+			t.Fatal(err)
+		}
+		mcpSymlinkOrSkip(t, outside, filepath.Join(fixtureDir, "scene3d.json"))
+		details := stageAssert(t, root, filepath.Join(fixtureDir, "package.json"), mcpDigest(body))
+		if details["field"] != "scene_path" {
+			t.Fatalf("refusal field = %v, want scene_path", details["field"])
+		}
+	})
+
+	t.Run("nested asset directory symlink", func(t *testing.T) {
+		root := replayFixtureInRoot(t)
+		fixtureDir := filepath.Join(root, "fixtures", "portable-replay")
+		outsideDir := t.TempDir()
+		body := []byte("synthetic outside-root asset bytes\n")
+		if err := os.WriteFile(filepath.Join(outsideDir, "motion.glb"), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(fixtureDir, "assets")); err != nil {
+			t.Fatal(err)
+		}
+		mcpSymlinkOrSkip(t, outsideDir, filepath.Join(fixtureDir, "assets"))
+		details := stageAssert(t, root, filepath.Join(fixtureDir, "package.json"), mcpDigest(body))
+		if details["field"] != "assets[0].path" {
+			t.Fatalf("refusal field = %v, want assets[0].path", details["field"])
+		}
+	})
+
+	t.Run("nested tool receipt symlink", func(t *testing.T) {
+		root := replayFixtureInRoot(t)
+		fixtureDir := filepath.Join(root, "fixtures", "portable-replay")
+		outsideDir := t.TempDir()
+		body := []byte("synthetic outside-root receipt bytes\n")
+		if err := os.WriteFile(filepath.Join(outsideDir, "input.bin"), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mcpSymlinkOrSkip(t, outsideDir, filepath.Join(fixtureDir, "receipts"))
+		editMCPPortableManifest(t, fixtureDir, func(m map[string]any) {
+			in := m["tool_receipts"].([]any)[0].(map[string]any)["inputs"].([]any)[0].(map[string]any)
+			in["path"] = "receipts/input.bin"
+			in["sha256"] = strings.Repeat("f", 64)
+		})
+		details := stageAssert(t, root, filepath.Join(fixtureDir, "package.json"), mcpDigest(body))
+		if details["field"] != "tool_receipts[0].inputs[0].path" {
+			t.Fatalf("refusal field = %v, want tool_receipts[0].inputs[0].path", details["field"])
+		}
+	})
 }
 
 func TestScene3DReplayOverMCPRefusesCorruptAssetBeforeStage(t *testing.T) {

@@ -498,14 +498,24 @@ func validatePackageShape(p *Package) error {
 	return nil
 }
 
-func readProjectFile(root, rel, field string) ([]byte, error) {
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	if r, err := filepath.Rel(root, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
-		return nil, fail(field, "path %q escapes the package directory", rel)
+func rootPathEscapes(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "path escapes from parent")
+}
+
+// readProjectFile reads one package-relative file through an os.Root
+// opened on the package/project directory. os.Root resolves symbolic
+// links only when their targets stay inside that root, so a nested
+// symlink cannot escape to outside bytes before they are hashed.
+func readProjectFile(root *os.Root, rel, field, label string) ([]byte, error) {
+	if err := checkPath(field, rel); err != nil {
+		return nil, err
 	}
-	b, err := os.ReadFile(full)
+	b, err := root.ReadFile(filepath.FromSlash(rel))
 	if err != nil {
-		return nil, fail(field, "cannot read %q: %v", rel, err)
+		if rootPathEscapes(err) {
+			return nil, fail(field, "path %q escapes the package directory", rel)
+		}
+		return nil, fail(field, "cannot read %s %q: %v", label, rel, err)
 	}
 	return b, nil
 }
@@ -524,8 +534,18 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 	if err != nil {
 		return nil, fail("package_path", "cannot resolve manifest path: %v", err)
 	}
-	manifestBytes, err := os.ReadFile(manifestAbs)
+	// The manifest itself is read through an os.Root on its directory,
+	// so a package.json symlink cannot point outside the package.
+	manifestRoot, err := os.OpenRoot(filepath.Dir(manifestAbs))
 	if err != nil {
+		return nil, fail("package_path", "cannot open manifest directory: %v", err)
+	}
+	defer manifestRoot.Close()
+	manifestBytes, err := manifestRoot.ReadFile(filepath.Base(manifestAbs))
+	if err != nil {
+		if rootPathEscapes(err) {
+			return nil, fail("package_path", "manifest %q escapes its package directory", filepath.Base(manifestAbs))
+		}
 		return nil, fail("package_path", "cannot read manifest: %v", err)
 	}
 	pkg, err := ParsePackage(manifestBytes)
@@ -535,18 +555,20 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 	if projectDir == "" {
 		projectDir = filepath.Dir(manifestAbs)
 	}
-	root, err := filepath.Abs(projectDir)
+	rootAbs, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fail("project_dir", "cannot resolve project directory: %v", err)
 	}
-
-	sceneAbs := filepath.Join(root, filepath.FromSlash(pkg.ScenePath))
-	if rel, err := filepath.Rel(root, sceneAbs); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return nil, fail("scene_path", "path %q escapes the package directory", pkg.ScenePath)
-	}
-	sceneBytes, err := os.ReadFile(sceneAbs)
+	root, err := os.OpenRoot(rootAbs)
 	if err != nil {
-		return nil, fail("scene_path", "cannot read scene record %q: %v", pkg.ScenePath, err)
+		return nil, fail("project_dir", "cannot open project directory: %v", err)
+	}
+	defer root.Close()
+
+	sceneAbs := filepath.Join(rootAbs, filepath.FromSlash(pkg.ScenePath))
+	sceneBytes, err := readProjectFile(root, pkg.ScenePath, "scene_path", "scene record")
+	if err != nil {
+		return nil, err
 	}
 	if got := digestBytes(sceneBytes); got != pkg.SceneSHA256 {
 		return nil, fail("scene_sha256", "digest mismatch for scene %q: manifest declares %s, bytes are %s", pkg.ScenePath, pkg.SceneSHA256, got)
@@ -581,7 +603,7 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 
 	assetBytes := make(map[string][]byte, len(pkg.Assets))
 	for i, a := range pkg.Assets {
-		b, err := readProjectFile(root, a.Path, fmt.Sprintf("assets[%d].path", i))
+		b, err := readProjectFile(root, a.Path, fmt.Sprintf("assets[%d].path", i), "asset")
 		if err != nil {
 			return nil, err
 		}
@@ -604,7 +626,7 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 		check := func(list []PackageFileDigest, role string) error {
 			for j, item := range list {
 				f := fmt.Sprintf("tool_receipts[%d].%s[%d]", i, role, j)
-				b, err := readProjectFile(root, item.Path, f+".path")
+				b, err := readProjectFile(root, item.Path, f+".path", "receipt "+role+" file")
 				if err != nil {
 					return err
 				}
@@ -657,7 +679,11 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 		}
 	}
 
-	report, err := InspectProject(sceneAbs, root)
+	// Build the inspection report from the scene and asset bytes already
+	// read through the confined root. InspectProject would read the scene
+	// and assets a second time, which is both unnecessary and a second
+	// chance for a path to escape.
+	report, err := inspectScene(scene, assetBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +856,7 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 		propReports[i] = PackagePropReport{AssetID: e.AssetID, Report: r, Deterministic: true}
 	}
 	return &PackageReplay{
-		Package: pkg, ManifestPath: manifestAbs, ProjectDir: root, ScenePath: sceneAbs,
+		Package: pkg, ManifestPath: manifestAbs, ProjectDir: rootAbs, ScenePath: sceneAbs,
 		Scene: report, Poses: poseReports,
 		Contact: PackageContactReport{Report: contactReport, AssetID: contactExp.AssetID, Deterministic: true},
 		Props:   propReports, PackageBytes: manifestBytes, SceneBytes: sceneBytes, AssetBytes: assetBytes,

@@ -76,60 +76,21 @@ func fitsWithinTake(seconds, takeDuration float64) bool {
 	return float32(seconds) <= float32(takeDuration)
 }
 
-// InspectProject loads the scene3d record at scenePath, reads every
-// declared asset's actual bytes from projectDir (asset paths are
-// project-relative, as Validate's path check enforces), and validates
-// the record against those bytes — Scene.Validate with a non-nil map,
-// never the Validate(nil) that Parse performs, under which a correctly
-// formatted but wrong digest passes. Each clip that names an asset has
-// that asset parsed with ParseMotion, so an embedded clip that is not a
-// self-contained motion bake is refused here, before any encoding.
-// Playback is validated separately from bytes: a clip whose asset
-// contains no animations, whose explicitly selected take is missing
-// from the asset, or whose source interval overruns that take is
-// refused here, before any rendering.
-//
-// A tampered asset is refused at the same field path the package tests
-// pin: assets[<i>].sha256.
-func InspectProject(scenePath, projectDir string) (*Report, error) {
-	data, err := os.ReadFile(scenePath)
-	if err != nil {
-		return nil, fail("scene_path", "cannot read scene record: %v", err)
-	}
-	scene, err := Parse(data)
-	if err != nil {
+// inspectScene builds the inspection report from an already parsed scene
+// and its verified bytes, without touching the filesystem.
+func inspectScene(scene *Scene, assetBytes map[string][]byte) (*Report, error) {
+	if err := scene.Validate(assetBytes); err != nil {
 		return nil, err
 	}
-	if projectDir == "" {
-		projectDir = "."
-	}
-	root, err := filepath.Abs(projectDir)
-	if err != nil {
-		return nil, fail("project_dir", "cannot resolve project dir: %v", err)
-	}
-	assetBytes := make(map[string][]byte, len(scene.Assets))
 	report := &Report{
 		SceneID: scene.ID, Version: scene.Version, Units: scene.Units, Axes: scene.Axes,
 		Delivery: scene.Delivery, Verified: true, PlaybackReady: true,
 	}
-	for i, a := range scene.Assets {
-		full := filepath.Join(root, filepath.FromSlash(a.Path))
-		if rel, err := filepath.Rel(root, full); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil, fail(fmt.Sprintf("assets[%d].path", i), "path %q escapes the project", a.Path)
-		}
-		b, err := os.ReadFile(full)
-		if err != nil {
-			return nil, fail(fmt.Sprintf("assets[%d].path", i), "cannot read asset %q bytes: %v", a.ID, err)
-		}
-		assetBytes[a.ID] = b
+	for _, a := range scene.Assets {
 		report.Assets = append(report.Assets, AssetReport{
-			ID: a.ID, Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: len(b), Verified: true,
+			ID: a.ID, Kind: a.Kind, Path: a.Path, SHA256: a.SHA256,
+			SizeBytes: len(assetBytes[a.ID]), Verified: true,
 		})
-	}
-	// The byte-aware check Parse skipped: digests verified against the
-	// actual project bytes, keyed by asset ID.
-	if err := scene.Validate(assetBytes); err != nil {
-		return nil, err
 	}
 	for i, c := range scene.Clips {
 		cr := ClipReport{ID: c.ID, ActorID: c.ActorID, AssetID: c.AssetID, Take: c.Take, StartFrame: c.StartFrame, EndFrame: c.EndFrame}
@@ -209,4 +170,50 @@ func InspectProject(scenePath, projectDir string) (*Report, error) {
 		report.Clips = []ClipReport{}
 	}
 	return report, nil
+}
+
+// InspectProject loads the scene3d record at scenePath, reads every
+// declared asset's actual bytes from projectDir (asset paths are
+// project-relative, as Validate's path check enforces), and validates
+// the record against those bytes — Scene.Validate with a non-nil map,
+// never the Validate(nil) that Parse performs, under which a correctly
+// formatted but wrong digest passes. Each clip that names an asset has
+// that asset parsed with ParseMotion, so an embedded clip that is not a
+// self-contained motion bake is refused here, before any encoding.
+// Playback is validated separately from bytes: a clip whose asset
+// contains no animations, whose explicitly selected take is missing
+// from the asset, or whose source interval overruns that take is
+// refused here, before any rendering.
+//
+// A tampered asset is refused at the same field path the package tests
+// pin: assets[<i>].sha256.
+func InspectProject(scenePath, projectDir string) (*Report, error) {
+	data, err := os.ReadFile(scenePath)
+	if err != nil {
+		return nil, fail("scene_path", "cannot read scene record: %v", err)
+	}
+	scene, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if projectDir == "" {
+		projectDir = "."
+	}
+	root, err := filepath.Abs(projectDir)
+	if err != nil {
+		return nil, fail("project_dir", "cannot resolve project dir: %v", err)
+	}
+	assetBytes := make(map[string][]byte, len(scene.Assets))
+	for i, a := range scene.Assets {
+		full := filepath.Join(root, filepath.FromSlash(a.Path))
+		if rel, err := filepath.Rel(root, full); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fail(fmt.Sprintf("assets[%d].path", i), "path %q escapes the project", a.Path)
+		}
+		b, err := os.ReadFile(full)
+		if err != nil {
+			return nil, fail(fmt.Sprintf("assets[%d].path", i), "cannot read asset %q bytes: %v", a.ID, err)
+		}
+		assetBytes[a.ID] = b
+	}
+	return inspectScene(scene, assetBytes)
 }

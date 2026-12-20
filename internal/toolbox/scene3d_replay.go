@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,14 +91,22 @@ func stagePortablePackage(replay *scene3d.PackageReplay, recipeDir, stageDir str
 	if err != nil || !recipeInfo.IsDir() {
 		return "", failure("invalid_request", "recipe_dir is not an installed recipe directory", map[string]any{"path": recipeDir})
 	}
+	recipeRoot, err := os.OpenRoot(recipeAbs)
+	if err != nil {
+		return "", failure("invalid_request", "recipe_dir cannot be opened: "+bounded(err.Error()), map[string]any{"path": recipeDir})
+	}
+	defer recipeRoot.Close()
 	var recipeManifest struct {
 		ID       string `json:"id"`
 		Version  string `json:"version"`
 		Contract string `json:"contract"`
 		Entry    string `json:"entry"`
 	}
-	manifestBytes, err := os.ReadFile(filepath.Join(recipeAbs, "recipe.json"))
+	manifestBytes, err := recipeRoot.ReadFile("recipe.json")
 	if err != nil {
+		if rootPathEscapesToolbox(err) {
+			return "", failure("invalid_request", "recipe_dir recipe.json escapes recipe_dir", map[string]any{"path": recipeDir})
+		}
 		return "", failure("invalid_request", "recipe_dir has no readable recipe.json", map[string]any{"path": recipeDir})
 	}
 	if err := json.Unmarshal(manifestBytes, &recipeManifest); err != nil {
@@ -131,7 +140,17 @@ func stagePortablePackage(replay *scene3d.PackageReplay, recipeDir, stageDir str
 	if recipeManifest.Entry == "" {
 		return "", failure("invalid_request", "recipe_dir manifest declares no entry", map[string]any{"field": "references.player.ref"})
 	}
-	if info, err := os.Stat(filepath.Join(recipeAbs, filepath.FromSlash(recipeManifest.Entry))); err != nil || !info.Mode().IsRegular() {
+	if !fs.ValidPath(recipeManifest.Entry) {
+		return "", failure("invalid_request",
+			fmt.Sprintf("recipe_dir entry %q is not a clean recipe-relative path", recipeManifest.Entry),
+			map[string]any{"field": "references.player.ref"})
+	}
+	if info, err := recipeRoot.Stat(filepath.FromSlash(recipeManifest.Entry)); err != nil || !info.Mode().IsRegular() {
+		if rootPathEscapesToolbox(err) {
+			return "", failure("invalid_request",
+				fmt.Sprintf("recipe_dir entry %q escapes recipe_dir", recipeManifest.Entry),
+				map[string]any{"field": "references.player.ref"})
+		}
 		return "", failure("invalid_request",
 			fmt.Sprintf("recipe_dir entry %q is missing", recipeManifest.Entry),
 			map[string]any{"field": "references.player.ref"})
@@ -142,10 +161,27 @@ func stagePortablePackage(replay *scene3d.PackageReplay, recipeDir, stageDir str
 		// installed player without a matching receipt is not the
 		// pinned player and is refused rather than staged.
 		parent := filepath.Dir(recipeAbs)
-		data, err := os.ReadFile(filepath.Join(parent, ".facet-recipe.json"))
+		parentRoot, err := os.OpenRoot(parent)
 		if err != nil {
 			return "", failure("invalid_request",
+				"recipe_dir parent cannot be opened to read its installed pack receipt (.facet-recipe.json)",
+				map[string]any{"field": "references.player.sha256"})
+		}
+		data, err := parentRoot.ReadFile(".facet-recipe.json")
+		closeErr := parentRoot.Close()
+		if err != nil {
+			if rootPathEscapesToolbox(err) {
+				return "", failure("invalid_request",
+					"installed pack receipt (.facet-recipe.json) escapes the pack directory",
+					map[string]any{"field": "references.player.sha256"})
+			}
+			return "", failure("invalid_request",
 				"recipe_dir has no installed pack receipt (.facet-recipe.json) beside it; pass the recipe directory inside an installed pack",
+				map[string]any{"field": "references.player.sha256"})
+		}
+		if closeErr != nil {
+			return "", failure("invalid_request",
+				"installed pack receipt could not be closed",
 				map[string]any{"field": "references.player.sha256"})
 		}
 		var receipt struct {
@@ -201,7 +237,7 @@ func stagePortablePackage(replay *scene3d.PackageReplay, recipeDir, stageDir str
 			_ = os.RemoveAll(temp)
 		}
 	}()
-	if err := copyTree(recipeAbs, temp); err != nil {
+	if err := copyRecipeTree(recipeRoot, temp); err != nil {
 		return "", failure("command_failed", "recipe could not be staged: "+bounded(err.Error()), nil)
 	}
 	for _, asset := range replay.Package.Assets {
@@ -228,6 +264,50 @@ func stagePortablePackage(replay *scene3d.PackageReplay, recipeDir, stageDir str
 	}
 	keep = true
 	return stageAbs, nil
+}
+
+func rootPathEscapesToolbox(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "path escapes from parent")
+}
+
+// copyRecipeTree copies an installed recipe through an os.Root opened on
+// recipe_dir. Files are read from that confined root, so a symlink in
+// the recipe tree cannot point at outside bytes that would be staged.
+func copyRecipeTree(root *os.Root, dst string) error {
+	return fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := filepath.FromSlash(name)
+		if d.IsDir() {
+			if name != "." && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
+				return fs.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
+			return fmt.Errorf("recipe entry %q is not a regular file", name)
+		}
+		local := filepath.FromSlash(name)
+		info, err := root.Stat(local)
+		if err != nil {
+			if rootPathEscapesToolbox(err) {
+				return fmt.Errorf("recipe path %q escapes recipe_dir", name)
+			}
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("recipe entry %q is not a regular file", name)
+		}
+		data, err := root.ReadFile(local)
+		if err != nil {
+			if rootPathEscapesToolbox(err) {
+				return fmt.Errorf("recipe path %q escapes recipe_dir", name)
+			}
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
 }
 
 func scene3dReplayResult(replay *scene3d.PackageReplay, staged bool, stageDir string) map[string]any {

@@ -163,6 +163,133 @@ func TestReplayPackageRefusesMissingAsset(t *testing.T) {
 	}
 }
 
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable in this environment: %v", err)
+	}
+}
+
+func requireNoDigestLeak(t *testing.T, err error, digest string) {
+	t.Helper()
+	if strings.Contains(err.Error(), digest) {
+		t.Fatalf("refusal leaked outside-file digest %s: %v", digest, err)
+	}
+	if strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("symlink escape was hashed instead of refused before hashing: %v", err)
+	}
+}
+
+func TestReplayPackageRefusesSymlinkEscapesBeforeHashing(t *testing.T) {
+	t.Run("package manifest symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outside := filepath.Join(t.TempDir(), "package.json")
+		data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outside, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "package.json")); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, filepath.Join(dir, "package.json"))
+		_, err = ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "package_path")
+		if !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("refusal does not name the escape: %v", err)
+		}
+	})
+
+	t.Run("scene record symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside-scene.json")
+		body := []byte("synthetic outside-root scene bytes\n")
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "scene3d.json")); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, filepath.Join(dir, "scene3d.json"))
+		_, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "scene_path")
+		requireNoDigestLeak(t, err, digestBytes(body))
+	})
+
+	t.Run("asset file symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside-motion.glb")
+		body := []byte("synthetic outside-root asset bytes\n")
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "assets", "motion.glb")); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, filepath.Join(dir, "assets", "motion.glb"))
+		_, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "assets[0].path")
+		requireNoDigestLeak(t, err, digestBytes(body))
+	})
+
+	t.Run("nested asset directory symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outsideDir := t.TempDir()
+		motion := []byte("synthetic outside-root directory asset\n")
+		if err := os.WriteFile(filepath.Join(outsideDir, "motion.glb"), motion, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "assets")); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outsideDir, filepath.Join(dir, "assets"))
+		_, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "assets[0].path")
+		requireNoDigestLeak(t, err, digestBytes(motion))
+	})
+
+	t.Run("nested tool receipt input symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outsideDir := t.TempDir()
+		body := []byte("synthetic outside-root receipt input\n")
+		if err := os.WriteFile(filepath.Join(outsideDir, "input.bin"), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outsideDir, filepath.Join(dir, "receipts"))
+		editPortableManifest(t, dir, func(m map[string]any) {
+			in := m["tool_receipts"].([]any)[0].(map[string]any)["inputs"].([]any)[0].(map[string]any)
+			in["path"] = "receipts/input.bin"
+			in["sha256"] = strings.Repeat("f", 64)
+		})
+		_, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "tool_receipts[0].inputs[0].path")
+		requireNoDigestLeak(t, err, digestBytes(body))
+	})
+
+	t.Run("tool receipt output symlink", func(t *testing.T) {
+		dir := copyPortableFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside-receipt-output.json")
+		body := []byte("synthetic outside-root receipt output\n")
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "receipts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, filepath.Join(dir, "receipts", "output.json"))
+		editPortableManifest(t, dir, func(m map[string]any) {
+			out := m["tool_receipts"].([]any)[0].(map[string]any)["outputs"].([]any)[0].(map[string]any)
+			out["path"] = "receipts/output.json"
+			out["sha256"] = strings.Repeat("e", 64)
+		})
+		_, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+		wantPackageError(t, err, "tool_receipts[0].outputs[0].path")
+		requireNoDigestLeak(t, err, digestBytes(body))
+	})
+}
+
 func TestReplayPackageRefusesSizeMismatch(t *testing.T) {
 	dir := copyPortableFixture(t)
 	editPortableManifest(t, dir, func(m map[string]any) {

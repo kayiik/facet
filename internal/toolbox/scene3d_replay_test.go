@@ -9,6 +9,13 @@ import (
 	"testing"
 )
 
+func replaySymlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable in this environment: %v", err)
+	}
+}
+
 // scene3d_replay tests (facet #130): verification is pure and a corrupt
 // asset refuses before any staging directory or renderer exists; staging
 // copies only the installed, receipt-verified native player and the bytes
@@ -150,6 +157,146 @@ func TestScene3DReplayStagesInstalledPlayerAfterVerification(t *testing.T) {
 	if propProps["scale"] != "preserve" || propProps["look"] != "neutral" {
 		t.Fatalf("prop props = %+v", propProps)
 	}
+}
+
+func TestScene3DReplayRefusesRecipeSymlinkEscapesBeforeStaging(t *testing.T) {
+	pkg := filepath.Join(portableReplayFixture(t), "package.json")
+
+	// A symlink anywhere in the installed recipe tree must not stage
+	// outside bytes. Each case uses only a disposable synthetic file.
+	t.Run("recipe manifest symlink", func(t *testing.T) {
+		_, recipeDir := fakeInstalledPlayer(t)
+		outside := filepath.Join(t.TempDir(), "recipe.json")
+		body, err := os.ReadFile(filepath.Join(recipeDir, "recipe.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(recipeDir, "recipe.json")); err != nil {
+			t.Fatal(err)
+		}
+		replaySymlinkOrSkip(t, outside, filepath.Join(recipeDir, "recipe.json"))
+		parent := t.TempDir()
+		stageDir := filepath.Join(parent, "stage")
+		env := replayRequest(t, "scene3d_replay", map[string]any{"package_path": pkg, "recipe_dir": recipeDir, "stage_dir": stageDir})
+		if env.OK || env.Error == nil {
+			t.Fatalf("recipe.json symlink accepted: %+v", env)
+		}
+		if !strings.Contains(env.Error.Message, "escapes") {
+			t.Fatalf("refusal does not name the escape: %+v", env.Error)
+		}
+		if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+			t.Fatal("recipe.json symlink still staged")
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("recipe.json symlink left staging debris: %v %v", entries, err)
+		}
+	})
+
+	t.Run("recipe entry symlink", func(t *testing.T) {
+		_, recipeDir := fakeInstalledPlayer(t)
+		outside := filepath.Join(t.TempDir(), "outside-entry.mjs")
+		if err := os.WriteFile(outside, []byte("export const outside = true;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(recipeDir, "recipe.mjs")); err != nil {
+			t.Fatal(err)
+		}
+		replaySymlinkOrSkip(t, outside, filepath.Join(recipeDir, "recipe.mjs"))
+		stageDir := filepath.Join(t.TempDir(), "stage")
+		env := replayRequest(t, "scene3d_replay", map[string]any{"package_path": pkg, "recipe_dir": recipeDir, "stage_dir": stageDir})
+		if env.OK || env.Error == nil || env.Error.Details["field"] != "references.player.ref" {
+			t.Fatalf("recipe entry symlink refusal = %+v", env.Error)
+		}
+		if !strings.Contains(env.Error.Message, "escapes") {
+			t.Fatalf("refusal does not name the escape: %+v", env.Error)
+		}
+		if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+			t.Fatal("recipe entry symlink still staged")
+		}
+	})
+
+	t.Run("recipe entry traversal", func(t *testing.T) {
+		_, recipeDir := fakeInstalledPlayer(t)
+		outside := filepath.Join(t.TempDir(), "outside-entry.mjs")
+		if err := os.WriteFile(outside, []byte("export const outside = true;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(recipeDir, "recipe.json")
+		body, err := os.ReadFile(manifestPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manifestPath, []byte(strings.Replace(string(body), `"recipe.mjs"`, `"../../../../../`+strings.TrimPrefix(filepath.ToSlash(outside), "/")+`"`, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stageDir := filepath.Join(t.TempDir(), "stage")
+		env := replayRequest(t, "scene3d_replay", map[string]any{"package_path": pkg, "recipe_dir": recipeDir, "stage_dir": stageDir})
+		if env.OK || env.Error == nil || env.Error.Details["field"] != "references.player.ref" {
+			t.Fatalf("recipe entry traversal refusal = %+v", env.Error)
+		}
+		if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+			t.Fatal("recipe entry traversal still staged")
+		}
+	})
+
+	t.Run("pack receipt symlink", func(t *testing.T) {
+		root, recipeDir := fakeInstalledPlayer(t)
+		outside := filepath.Join(t.TempDir(), ".facet-recipe.json")
+		body, err := os.ReadFile(filepath.Join(root, ".facet-recipe.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outside, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(root, ".facet-recipe.json")); err != nil {
+			t.Fatal(err)
+		}
+		replaySymlinkOrSkip(t, outside, filepath.Join(root, ".facet-recipe.json"))
+		stageDir := filepath.Join(t.TempDir(), "stage")
+		env := replayRequest(t, "scene3d_replay", map[string]any{"package_path": pkg, "recipe_dir": recipeDir, "stage_dir": stageDir})
+		if env.OK || env.Error == nil || env.Error.Details["field"] != "references.player.sha256" {
+			t.Fatalf("receipt symlink refusal = %+v", env.Error)
+		}
+		if !strings.Contains(env.Error.Message, "escapes") {
+			t.Fatalf("refusal does not name the escape: %+v", env.Error)
+		}
+		if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+			t.Fatal("receipt symlink still staged")
+		}
+	})
+
+	t.Run("recipe tree file symlink", func(t *testing.T) {
+		_, recipeDir := fakeInstalledPlayer(t)
+		outside := filepath.Join(t.TempDir(), "outside-player-core.mjs")
+		if err := os.WriteFile(outside, []byte("export const marker = 'outside-recipe-marker';\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(recipeDir, "player-core.mjs")); err != nil {
+			t.Fatal(err)
+		}
+		replaySymlinkOrSkip(t, outside, filepath.Join(recipeDir, "player-core.mjs"))
+		parent := t.TempDir()
+		stageDir := filepath.Join(parent, "stage")
+		env := replayRequest(t, "scene3d_replay", map[string]any{"package_path": pkg, "recipe_dir": recipeDir, "stage_dir": stageDir})
+		if env.OK || env.Error == nil {
+			t.Fatalf("recipe tree symlink accepted: %+v", env)
+		}
+		if !strings.Contains(env.Error.Message, "escapes recipe_dir") {
+			t.Fatalf("refusal does not name the recipe escape: %+v", env.Error)
+		}
+		if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+			t.Fatal("recipe tree symlink still staged")
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("recipe tree symlink left staging debris: %v %v", entries, err)
+		}
+	})
 }
 
 func TestScene3DReplayNoStageWritesNothing(t *testing.T) {
