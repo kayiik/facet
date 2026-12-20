@@ -1,10 +1,13 @@
 # Smoke test for install.ps1 against releases built by scripts/build-release.py:
 # install core, add the App, verify, refuse to remove a changed file, install
 # Facet's pinned FFmpeg, Node and browser, prove offline skinned media with
-# decoded sound, and uninstall without a trace while keeping project data and
-# ~\.facet state. With -Next, a newer release, it also refuses a plain install
-# of that release, upgrades to it, and rolls back to -Release. Changes the
-# user PATH (unless -KeepPath) and the Start menu of the account it runs in;
+# decoded sound, and uninstall without a trace while keeping selected project
+# and ~\.facet files (marker, rendered media, summary, recipe manifest and
+# recipe receipt) identical by SHA-256. The Linux offline UAT separately
+# compares the whole project and recipe trees. With -Next, a newer release, it
+# also refuses a plain install of that release, upgrades to it, and rolls back
+# to -Release. Changes the user PATH (unless -KeepPath) and the Start menu of
+# the account it runs in;
 # meant for CI runners. Runs in PowerShell 7 and Windows PowerShell 5.1; -Shell
 # picks the one that runs the installer. Records the host architecture and
 # executable target separately and gives each run a fresh temporary profile.
@@ -140,10 +143,17 @@ try {
     $skinned = Join-Path $project 'renders\skinned.mp4'
     $recipePack = Join-Path $homePath '.facet\recipes\scene-player@0.2.0'
     $recipeManifest = Join-Path $recipePack 'scene-player\recipe.json'
+    $recipeReceipt = Join-Path $recipePack '.facet-recipe.json'
+    if (-not (Test-Path -LiteralPath $marker)) { throw "project marker missing at $marker" }
     if (-not (Test-Path -LiteralPath $skinned)) { throw "media proof left no skinned render at $skinned" }
+    if (-not (Test-Path -LiteralPath $summary)) { throw "media proof left no summary at $summary" }
     if (-not (Test-Path -LiteralPath $recipeManifest)) { throw "pinned recipe manifest missing at $recipeManifest" }
+    if (-not (Test-Path -LiteralPath $recipeReceipt)) { throw "pinned recipe receipt missing at $recipeReceipt" }
+    $markerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $marker).Hash
     $skinnedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $skinned).Hash
+    $summaryHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $summary).Hash
     $recipeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $recipeManifest).Hash
+    $recipeReceiptHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $recipeReceipt).Hash
 
     $license = Join-Path $InstallDir 'LICENSE'
     $saved = [IO.File]::ReadAllBytes($license)
@@ -158,15 +168,18 @@ try {
     if (-not (Test-Path -LiteralPath $marker) -or [IO.File]::ReadAllText($marker) -cne $markerText) {
         throw 'uninstall removed or changed project data'
     }
+    Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $marker).Hash $markerHash 'the project marker after uninstall'
     if (-not (Test-Path -LiteralPath $skinned)) { throw 'uninstall removed the rendered project media' }
     Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $skinned).Hash $skinnedHash 'the rendered project media after uninstall'
     if (-not (Test-Path -LiteralPath $summary)) { throw 'uninstall removed the project summary' }
+    Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $summary).Hash $summaryHash 'the project summary after uninstall'
     if (-not (Test-Path -LiteralPath (Join-Path $homePath '.facet'))) { throw 'uninstall removed ~\.facet state' }
     if (-not (Test-Path -LiteralPath $recipeManifest)) { throw 'uninstall removed the installed ~\.facet recipe' }
-    Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $recipeManifest).Hash $recipeHash 'the installed ~\.facet recipe after uninstall'
-    if (-not (Test-Path -LiteralPath (Join-Path $recipePack '.facet-recipe.json'))) { throw 'uninstall removed the recipe receipt' }
+    Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $recipeManifest).Hash $recipeHash 'the installed ~\.facet recipe manifest after uninstall'
+    if (-not (Test-Path -LiteralPath $recipeReceipt)) { throw 'uninstall removed the recipe receipt' }
+    Assert-Equal (Get-FileHash -Algorithm SHA256 -LiteralPath $recipeReceipt).Hash $recipeReceiptHash 'the recipe receipt after uninstall'
 
-    Write-Host "install.ps1 in ${Shell}: core, App, verify$upgraded, pinned recipe, offline skinned media with decoded sound and uninstall preservation passed (host $hostTarget, target $target, revision $commit)"
+    Write-Host "install.ps1 in ${Shell}: core, App, verify$upgraded, pinned recipe, offline skinned media with decoded sound and selected-file SHA-256 uninstall preservation passed (host $hostTarget, target $target, revision $commit)"
 } finally {
     $env:USERPROFILE = $originalUserProfile
     $env:HOME = $originalHome

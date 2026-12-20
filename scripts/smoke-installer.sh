@@ -2,11 +2,13 @@
 # Smoke test for install.sh against releases built by scripts/build-release.py:
 # install core, add the App, verify, refuse to remove a changed file, install
 # Facet's pinned FFmpeg, Node and browser, prove offline skinned media with
-# decoded sound, and uninstall without a trace while keeping project data and
-# ~/.facet state. With NEXT_DIR, a newer release, it also refuses a plain
-# install of that release, upgrades to it, and rolls back to RELEASE_DIR. Runs
-# with HOME set to a fresh temporary folder and records the host architecture
-# and executable target separately.
+# decoded sound, and uninstall without a trace while keeping selected project
+# and ~/.facet files (marker, rendered media, summary, recipe manifest and
+# recipe receipt) identical by SHA-256. The Linux offline UAT separately
+# compares the whole project and recipe trees. With NEXT_DIR, a newer release,
+# it also refuses a plain install of that release, upgrades to it, and rolls
+# back to RELEASE_DIR. Runs with HOME set to a fresh temporary folder and
+# records the host architecture and executable target separately.
 #
 #   sh scripts/smoke-installer.sh [--installer FILE] RELEASE_DIR [NEXT_DIR]
 set -eu
@@ -52,6 +54,9 @@ if [ -z "$python" ]; then
         fail "python3 or python is required for the media proof"
     fi
 fi
+file_hash() {
+    "$python" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+}
 
 project=$HOME/smoke-project
 mkdir -p "$project"
@@ -107,13 +112,22 @@ printf 'smoke-installer: installing pinned ffmpeg, node and browser components\n
     --project "$project" \
     --summary "$project/smoke-media-summary.json"
 
+marker=$project/project-marker.txt
 skinned=$project/renders/skinned.mp4
+summary=$project/smoke-media-summary.json
 recipe_pack=$HOME/.facet/recipes/scene-player@0.2.0
 recipe_manifest=$recipe_pack/scene-player/recipe.json
+recipe_receipt=$recipe_pack/.facet-recipe.json
+[ -f "$marker" ] || fail "project marker missing at $marker"
 [ -f "$skinned" ] || fail "media proof left no skinned render at $skinned"
+[ -f "$summary" ] || fail "media proof left no summary at $summary"
 [ -f "$recipe_manifest" ] || fail "pinned recipe manifest missing at $recipe_manifest"
-cp "$skinned" "$HOME/skinned.saved"
-cp "$recipe_manifest" "$HOME/recipe.saved"
+[ -f "$recipe_receipt" ] || fail "pinned recipe receipt missing at $recipe_receipt"
+marker_hash=$(file_hash "$marker")
+skinned_hash=$(file_hash "$skinned")
+summary_hash=$(file_hash "$summary")
+recipe_manifest_hash=$(file_hash "$recipe_manifest")
+recipe_receipt_hash=$(file_hash "$recipe_receipt")
 
 cp "$root/LICENSE" "$HOME/license.saved"
 printf 'changed\n' >> "$root/LICENSE"
@@ -125,15 +139,18 @@ install_facet --uninstall
 [ ! -e "$root" ] || fail "uninstall left $root"
 [ ! -e "$HOME/.local/bin/facet" ] && [ ! -L "$HOME/.local/bin/facet" ] || fail "uninstall left the facet link"
 [ ! -e "$start" ] || fail "uninstall left the Start entry"
-[ -f "$project/project-marker.txt" ] || fail "uninstall removed project data"
-[ "$(cat "$project/project-marker.txt")" = "facet smoke project data" ] || fail "uninstall changed project data"
+[ -f "$marker" ] || fail "uninstall removed project data"
+[ "$(cat "$marker")" = "facet smoke project data" ] || fail "uninstall changed project data"
+[ "$(file_hash "$marker")" = "$marker_hash" ] || fail "uninstall changed the project marker"
 [ -f "$skinned" ] || fail "uninstall removed the rendered project media"
-cmp "$skinned" "$HOME/skinned.saved" || fail "uninstall changed the rendered project media"
-[ -f "$project/smoke-media-summary.json" ] || fail "uninstall removed the project summary"
+[ "$(file_hash "$skinned")" = "$skinned_hash" ] || fail "uninstall changed the rendered project media"
+[ -f "$summary" ] || fail "uninstall removed the project summary"
+[ "$(file_hash "$summary")" = "$summary_hash" ] || fail "uninstall changed the project summary"
 [ -d "$HOME/.facet" ] || fail "uninstall removed ~/.facet state"
 [ -f "$recipe_manifest" ] || fail "uninstall removed the installed ~/.facet recipe"
-cmp "$recipe_manifest" "$HOME/recipe.saved" || fail "uninstall changed the installed ~/.facet recipe"
-[ -f "$recipe_pack/.facet-recipe.json" ] || fail "uninstall removed the recipe receipt"
+[ "$(file_hash "$recipe_manifest")" = "$recipe_manifest_hash" ] || fail "uninstall changed the installed ~/.facet recipe manifest"
+[ -f "$recipe_receipt" ] || fail "uninstall removed the recipe receipt"
+[ "$(file_hash "$recipe_receipt")" = "$recipe_receipt_hash" ] || fail "uninstall changed the recipe receipt"
 rm -rf "$HOME"
-printf 'install.sh: core, App, verify%s, pinned recipe, offline skinned media with decoded sound and uninstall preservation passed (host %s/%s, target %s, revision %s)\n' \
+printf 'install.sh: core, App, verify%s, pinned recipe, offline skinned media with decoded sound and selected-file SHA-256 uninstall preservation passed (host %s/%s, target %s, revision %s)\n' \
     "$upgraded" "$host_system" "$host_machine" "$target" "$commit"

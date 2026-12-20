@@ -1,6 +1,8 @@
 """Tests for the release contract both installers rely on."""
 import importlib.util
+import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -82,6 +84,75 @@ class ReleaseContractTest(unittest.TestCase):
             self.assertEqual(module.next_version(version), following)
         with self.assertRaises(ValueError):
             module.next_version("v0.0.2")
+
+
+class SmokeMediaOptionalToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("smoke_media", Path(__file__).resolve().parent / "smoke-media.py")
+        cls.smoke = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.smoke)
+
+    def test_unsupported_mapping_matches_component_pins(self):
+        source = (Path(__file__).resolve().parent.parent / "internal" / "components" / "optional_tools.go").read_text(
+            encoding="utf-8"
+        )
+        pinned = {}
+        for tool in self.smoke.OPTIONAL_TOOLS:
+            block = re.search(rf"var {tool}Pins = map\[string\]\[\]download\{{(.*?)\n\}}", source, re.S)
+            self.assertIsNotNone(block, f"no {tool}Pins map in optional_tools.go")
+            pinned[tool] = set(re.findall(r'^\s*"([a-z0-9]+/[a-z0-9]+)":', block.group(1), re.M))
+        self.assertEqual(pinned, {
+            "bonedry": {"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"},
+            "sculta": {"linux/amd64", "linux/arm64"},
+            "hullyeah": {"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"},
+        })
+        self.assertEqual(set(self.smoke.UNSUPPORTED_OPTIONAL_TOOLS), set(self.smoke.OPTIONAL_TOOLS))
+        for tool in self.smoke.OPTIONAL_TOOLS:
+            self.assertEqual(
+                self.smoke.UNSUPPORTED_OPTIONAL_TOOLS[tool],
+                set(rc.TARGETS) - pinned[tool],
+                tool,
+            )
+
+    def test_check_components_requires_usable_optional_tool_explanations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "installed"
+            path.write_text("x", encoding="utf-8")
+
+            def component_report(host):
+                report = {name: {"state": "installed", "path": str(path)} for name in ("ffmpeg", "node", "browser")}
+                for tool in self.smoke.OPTIONAL_TOOLS:
+                    if host in self.smoke.UNSUPPORTED_OPTIONAL_TOOLS[tool]:
+                        report[tool] = {
+                            "state": "unavailable",
+                            "detail": f"Facet has no Tool for {host}; the pinned release ships no build for this host",
+                        }
+                    else:
+                        report[tool] = {
+                            "state": "missing",
+                            "detail": f"Tool is not installed; facet install {tool}",
+                        }
+                return report
+
+            for host in rc.TARGETS:
+                checked = self.smoke.check_components(component_report(host), host)
+                self.assertEqual(set(checked), set(self.smoke.OPTIONAL_TOOLS))
+
+            supported = component_report("linux/amd64")
+            supported["sculta"] = {"state": "unavailable", "detail": "Facet has no Sculta for linux/amd64"}
+            with self.assertRaises(self.smoke.SmokeError):
+                self.smoke.check_components(supported, "linux/amd64")
+
+            unsupported = component_report("windows/arm64")
+            unsupported["sculta"] = {"state": "missing", "detail": "facet install sculta"}
+            with self.assertRaises(self.smoke.SmokeError):
+                self.smoke.check_components(unsupported, "windows/arm64")
+
+            no_hint = component_report("linux/amd64")
+            no_hint["hullyeah"] = {"state": "missing", "detail": "not installed"}
+            with self.assertRaises(self.smoke.SmokeError):
+                self.smoke.check_components(no_hint, "linux/amd64")
 
 
 if __name__ == "__main__":
