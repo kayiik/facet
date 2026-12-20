@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -137,22 +138,35 @@ func cloneReviewColors(in map[string]string) map[string]string {
 }
 
 // installedScenePlayer locates the installed scene-player pack recipe
-// directory and reads its declared engine version. The engine key is
-// derived from that version unless the request overrides it, so a real
-// recipe upgrade changes every cache key.
+// directory and derives its engine identity from both the declared
+// version and a digest of every file in the recipe directory. A declared
+// version alone is not enough: an implementation edit at the same version
+// must still invalidate every cache key, so the identity is
+// "scene-player@<version>+sha256:<implementation digest>".
 func installedScenePlayer() (recipeDir, version string, err error) {
 	root := recipes.Dir()
 	if root == "" {
 		return "", "", fmt.Errorf("Facet home is not available")
 	}
-	preferred := filepath.Join(root, "scene-player@0.2.0")
-	candidates := []string{preferred}
+	preferred := []string{"scene-player@0.3.0", "scene-player@0.2.0"}
+	candidates := make([]string, 0, 2)
+	seen := map[string]bool{}
+	for _, name := range preferred {
+		base := filepath.Join(root, name)
+		if info, statErr := os.Stat(base); statErr == nil && info.IsDir() {
+			candidates = append(candidates, base)
+			seen[name] = true
+		}
+	}
 	if entries, readErr := os.ReadDir(root); readErr == nil {
+		var others []string
 		for _, e := range entries {
-			if e.IsDir() && strings.HasPrefix(e.Name(), "scene-player@") && e.Name() != "scene-player@0.2.0" {
-				candidates = append(candidates, filepath.Join(root, e.Name()))
+			if e.IsDir() && strings.HasPrefix(e.Name(), "scene-player@") && !seen[e.Name()] {
+				others = append(others, filepath.Join(root, e.Name()))
 			}
 		}
+		sort.Strings(others)
+		candidates = append(candidates, others...)
 	}
 	for _, base := range candidates {
 		dir := filepath.Join(base, "scene-player")
@@ -173,17 +187,67 @@ func installedScenePlayer() (recipeDir, version string, err error) {
 		if manifest.Version == "" {
 			manifest.Version = "0.2.0"
 		}
-		return dir, manifest.Version, nil
+		digest, hashErr := recipeContentDigest(dir)
+		if hashErr != nil {
+			return "", "", fmt.Errorf("cannot hash installed scene-player recipe %s: %w", dir, hashErr)
+		}
+		return dir, "scene-player@" + manifest.Version + "+sha256:" + digest, nil
 	}
 	return "", "", fmt.Errorf("scene-player recipe is not installed (checked %s)", root)
 }
 
+// recipeContentDigest hashes the sorted relative path, byte length and
+// exact bytes of every regular file in the installed recipe directory.
+// The digest is content-addressed and independent of filesystem order.
+func recipeContentDigest(dir string) (string, error) {
+	var files []string
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("non-regular recipe entry %s", path)
+		}
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr != nil {
+			return relErr
+		}
+		files = append(files, rel)
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	sort.Strings(files)
+	h := sha256.New()
+	for _, rel := range files {
+		data, readErr := os.ReadFile(filepath.Join(dir, rel))
+		if readErr != nil {
+			return "", readErr
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), len(data))
+		if _, err := h.Write(data); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func reviewEngineVersion(requested string) string {
+	_, installed, installedErr := installedScenePlayer()
 	if v := strings.TrimSpace(requested); v != "" {
+		// Naming the installed engine's declared base version still keys
+		// against the implementation that will actually run, so callers
+		// cannot bypass the content digest by pinning the version string.
+		if installedErr == nil && installed != "" && strings.HasPrefix(installed, v+"+") {
+			return installed
+		}
 		return v
 	}
-	if _, version, err := installedScenePlayer(); err == nil && version != "" {
-		return "scene-player@" + version
+	if installedErr == nil && installed != "" {
+		return installed
 	}
 	return scene3d.DefaultEngineVersion
 }
@@ -469,9 +533,45 @@ func ensureReviewBake(plan *scene3d.ReviewPlan, clip scene3d.ReviewClip, cache *
 	return filepath.Join(cache.Dir, "components", clip.Bake.Kind, clip.Bake.Key, entry.Artifact), false, nil
 }
 
+// reviewDirectorProps maps one scene3d camera onto the scene-player 0.3.0
+// director props. The render covers one packed take over a single-cut
+// timeline, and the static scene camera becomes constant camera/look tracks
+// plus a fixed lens. A camera edit changes these props, so the shot frames
+// re-render while shots using other cameras keep their cache keys.
+func reviewDirectorProps(cam *scene3d.Camera, take string, sourceDuration float64) map[string]any {
+	cut := map[string]any{
+		"clip": take, "from": 0.0, "to": sourceDuration, "clipIn": 0.0,
+	}
+	if cam != nil {
+		if cam.Position != nil {
+			cut["cameraTrack"] = []any{
+				map[string]any{"t": 0.0, "v": []any{cam.Position[0], cam.Position[1], cam.Position[2]}},
+			}
+		}
+		if cam.LookAtActorID != "" {
+			// The selected take is staged alone, centred on x/z and resting
+			// on y=0, so its middle is the look target for a static camera.
+			cut["lookTrack"] = []any{
+				map[string]any{"t": 0.0, "v": []any{0.0, 1.0, 0.0}},
+			}
+		}
+	}
+	props := map[string]any{
+		"cuts":           []any{cut},
+		"sourceDuration": sourceDuration,
+	}
+	if cam != nil && cam.FocalLengthMM > 0 {
+		props["lens"] = map[string]any{"focal": cam.FocalLengthMM}
+	}
+	return props
+}
+
 // ensureShotFrames renders the shot picture through the installed
 // scene-player recipe, segment by segment for sequential clips, and
-// caches the concatenated picture under the shot's key.
+// caches the concatenated picture under the shot's key. The candidate
+// 0.3.0 director props carry the shot camera's position, look target and
+// focal length; the older 0.2.0 recipe ignores the extra props and still
+// plays the declared take.
 func ensureShotFrames(ctx context.Context, plan *scene3d.ReviewPlan, shot *scene3d.ReviewShot, cache *scene3d.ReviewCache, rt *reviewRuntime, timeout time.Duration) (string, bool, error) {
 	entry, hit, _, lookupErr := cache.Lookup(shot.ShotFrames)
 	if lookupErr != nil {
@@ -583,20 +683,20 @@ func ensureShotFrames(ctx context.Context, plan *scene3d.ReviewPlan, shot *scene
 		fromFrame := srcStart + localStart
 		toFrame := srcStart + localEnd - 1
 		metaDuration := float64(srcStart+clipSpan) / plan.FPS
+		props := reviewDirectorProps(shot.Camera, clip.Clip.Take, metaDuration)
+		props["model"] = "assets/" + modelName
+		props["clip"] = clip.Clip.Take
+		props["look"] = look
+		props["scale"] = scale
 		payload := map[string]any{
 			"operation":   "render",
 			"recipe_dir":  staged,
 			"entry":       "recipe.mjs",
 			"output_path": out,
 			"width":       plan.Width, "height": plan.Height, "fps": plan.FPS,
-			"duration": metaDuration,
-			"seed":     plan.Seed,
-			"props": map[string]any{
-				"model": "assets/" + modelName,
-				"clip":  clip.Clip.Take,
-				"look":  look,
-				"scale": scale,
-			},
+			"duration":        metaDuration,
+			"seed":            plan.Seed,
+			"props":           props,
 			"from_frame":      fromFrame,
 			"to_frame":        toFrame,
 			"timeout_seconds": int(timeout / time.Second),

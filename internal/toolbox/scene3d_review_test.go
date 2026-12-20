@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,90 @@ func TestScene3DReviewInspectReportsComponentCachesAndStaleReasons(t *testing.T)
 	}
 }
 
+func TestScene3DReviewEngineIdentityIncludesImplementationDigest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FACET_HOME", home)
+	writeRecipe := func(version, body string) {
+		t.Helper()
+		dir := filepath.Join(home, "recipes", "scene-player@"+version, "scene-player")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"id":"scene-player","version":"` + version + `"}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "recipe.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "recipe.mjs"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRecipe("0.2.0", "export function renderFrame() { return 0; }\n")
+	writeRecipe("0.3.0", "export function renderFrame() { return 1; }\n")
+	dir, version, err := installedScenePlayer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filepath.ToSlash(dir), "scene-player@0.3.0/") {
+		t.Fatalf("installed recipe = %s, want candidate 0.3.0 preferred over 0.2.0", dir)
+	}
+	if !strings.HasPrefix(version, "scene-player@0.3.0+sha256:") || len(version) != len("scene-player@0.3.0+sha256:")+64 {
+		t.Fatalf("engine identity = %q, want scene-player@0.3.0+sha256:<64 hex>", version)
+	}
+	if got := reviewEngineVersion(""); got != version {
+		t.Fatalf("default engine = %q, want %q", got, version)
+	}
+	if got := reviewEngineVersion("scene-player@0.3.0"); got != version {
+		t.Fatalf("pinned base engine = %q, want content-keyed %q", got, version)
+	}
+
+	// An implementation edit at the same declared version changes the
+	// engine identity and invalidates every component key.
+	writeRecipe("0.3.0", "export function renderFrame() { return 2; }\n")
+	_, changed, err := installedScenePlayer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed == version || !strings.HasPrefix(changed, "scene-player@0.3.0+sha256:") {
+		t.Fatalf("implementation edit did not change engine identity: %q -> %q", version, changed)
+	}
+	scene, root := reviewTestScene(t)
+	opts := scene3d.ReviewOptions{EngineVersion: version, Seed: "seed-1", Settings: map[string]any{"width": 160, "height": 90}}
+	before, err := scene3d.BuildReviewPlan(scene, root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := scene3d.NewReviewCache(filepath.Join(t.TempDir(), "cache"))
+	artifact := filepath.Join(t.TempDir(), "artifact.bin")
+	if err := os.WriteFile(artifact, []byte("old-implementation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, comp := range reviewComponents(before) {
+		if _, err := cache.Commit(comp, artifact, "artifact.bin", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts.EngineVersion = changed
+	after, err := scene3d.BuildReviewPlan(scene, root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, comp := range reviewComponents(after) {
+		state := cache.Inspect(comp)
+		if state.Hit || !state.Stale {
+			t.Errorf("%s after implementation edit: hit=%v stale=%v", comp.ID, state.Hit, state.Stale)
+		}
+		found := false
+		for _, reason := range state.InvalidatedBy {
+			if reason == "engine_version" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s after implementation edit stale reasons = %v, want engine_version", comp.ID, state.InvalidatedBy)
+		}
+	}
+}
+
 func TestScene3DReviewRuntimeCacheReusePreviewDiffAndJobs(t *testing.T) {
 	requireReviewRenderRuntime(t)
 	scene, root := reviewTestScene(t)
@@ -193,6 +278,12 @@ func TestScene3DReviewRuntimeCacheReusePreviewDiffAndJobs(t *testing.T) {
 	baseKeys := preview["keys"].(map[string]any)
 	basePoses := preview["pose_hashes"].(map[string]any)
 	baseSHA := preview["output_sha256"].(string)
+	rt, err := requireReviewRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseFrames := decodeReviewFrames(t, rt, filepath.Join(dir, "preview.mp4"))
+	baseAudio := decodeReviewAudioMD5(t, rt, filepath.Join(dir, "preview.mp4"))
 
 	// Warm preview reuses every component.
 	req = baseReq("preview")
@@ -234,6 +325,13 @@ func TestScene3DReviewRuntimeCacheReusePreviewDiffAndJobs(t *testing.T) {
 		}
 	}
 	assertSamePoseHashes(t, basePoses, sound["pose_hashes"].(map[string]any))
+	soundFrames := decodeReviewFrames(t, rt, filepath.Join(dir, "preview-sound.mp4"))
+	if !sameStringSlices(baseFrames, soundFrames) {
+		t.Error("sound-only change altered the decoded picture")
+	}
+	if audio := decodeReviewAudioMD5(t, rt, filepath.Join(dir, "preview-sound.mp4")); audio == baseAudio {
+		t.Error("sound-only change did not alter decoded audio")
+	}
 
 	// Team colour change misses only this shot's overlay; pose hashes hold.
 	req = baseReq("preview")
@@ -255,6 +353,10 @@ func TestScene3DReviewRuntimeCacheReusePreviewDiffAndJobs(t *testing.T) {
 		t.Error("team colour change changed shot frames key")
 	}
 	assertSamePoseHashes(t, basePoses, colored["pose_hashes"].(map[string]any))
+	coloredFrames := decodeReviewFrames(t, rt, filepath.Join(dir, "preview-color.mp4"))
+	if sameStringSlices(baseFrames, coloredFrames) {
+		t.Error("team colour change did not alter the decoded picture")
+	}
 
 	// Warm-versus-clean diff renders the same shot into a fresh cache and
 	// compares decoded video frame hashes and audio md5.
@@ -377,6 +479,337 @@ func assertSamePoseHashes(t *testing.T, want, got map[string]any) {
 		if got[id] != hash {
 			t.Errorf("pose hash for %s changed: %v -> %v", id, hash, got[id])
 		}
+	}
+}
+
+func sameStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeReviewFrames(t *testing.T, rt *reviewRuntime, path string) []string {
+	t.Helper()
+	hashes, err := ffmpegFramemd5(context.Background(), rt.ffmpeg, path)
+	if err != nil {
+		t.Fatalf("decode frames of %s: %v", path, err)
+	}
+	return hashes
+}
+
+func decodeReviewAudioMD5(t *testing.T, rt *reviewRuntime, path string) string {
+	t.Helper()
+	sum, err := ffmpegAudioMD5(context.Background(), rt.ffmpeg, path)
+	if err != nil {
+		t.Fatalf("decode audio of %s: %v", path, err)
+	}
+	return sum
+}
+
+func findReviewComponent(result map[string]any, id string) map[string]any {
+	list, _ := result["components"].([]any)
+	for _, raw := range list {
+		item, _ := raw.(map[string]any)
+		if item != nil && item["component_id"] == id {
+			return item
+		}
+	}
+	return nil
+}
+
+func containsAnyString(value any, want string) bool {
+	list, _ := value.([]any)
+	for _, raw := range list {
+		if s, ok := raw.(string); ok && s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func requireReviewDirectorRuntime(t *testing.T) *reviewRuntime {
+	t.Helper()
+	rt, err := requireReviewRuntime()
+	if err != nil {
+		t.Skipf("3D player render runtime unavailable: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(rt.recipeDir, "recipe.json"))
+	if err != nil {
+		t.Fatalf("read installed recipe manifest: %v", err)
+	}
+	var manifest struct {
+		PropsSchema struct {
+			Properties map[string]any `json:"properties"`
+		} `json:"props_schema"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manifest.PropsSchema.Properties["cuts"]; !ok {
+		t.Skip("installed scene-player recipe lacks the 0.3.0 director cuts/lens props; stage candidate 0.3.0 to run this test")
+	}
+	return rt
+}
+
+func TestScene3DReviewRuntimeCameraChangeRerendersOnlyItsShot(t *testing.T) {
+	rt := requireReviewDirectorRuntime(t)
+	root := filepath.Join("..", "..")
+	sceneData, err := os.ReadFile(filepath.Join(root, "fixtures", "human-motion", "scene3d-review.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(sceneData, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["cameras"] = []any{
+		map[string]any{"id": "cam-a", "focal_length_mm": 35.0, "position": []any{3.0, 1.8, 4.6}, "look_at_actor_id": "hero"},
+		map[string]any{"id": "cam-b", "focal_length_mm": 55.0, "position": []any{2.0, 2.0, 5.0}, "look_at_actor_id": "partner"},
+	}
+	raw["shots"] = []any{
+		map[string]any{"id": "shot-1", "camera_id": "cam-a", "clip_ids": []any{"run-clip"}, "start_frame": 0, "end_frame": 8},
+		map[string]any{"id": "shot-2", "camera_id": "cam-b", "clip_ids": []any{"kick-clip"}, "start_frame": 39, "end_frame": 47},
+	}
+	sceneDir := t.TempDir()
+	scenePath := filepath.Join(sceneDir, "scene3d.json")
+	writeScene := func() {
+		t.Helper()
+		b, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(scenePath, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	outDir := t.TempDir()
+	preview := func(shotID, name string) map[string]any {
+		t.Helper()
+		req := map[string]any{
+			"operation": "preview", "scene_path": scenePath, "project_dir": root,
+			"cache_dir": cacheDir, "shot_id": shotID,
+			"output_path":     filepath.Join(outDir, name),
+			"settings":        map[string]any{"width": 160, "height": 90},
+			"timeout_seconds": 180,
+		}
+		env := runReviewRequest(t, req, 4*time.Minute)
+		if !env.OK {
+			t.Fatalf("preview %s: %+v", name, env.Error)
+		}
+		assertArtifacts(t, "scene3d_review", env, 1)
+		return reviewResultMap(t, env)
+	}
+	writeScene()
+	baseShot1 := preview("shot-1", "shot1-base.mp4")
+	baseShot2 := preview("shot-2", "shot2-base.mp4")
+	basePoses := baseShot1["pose_hashes"].(map[string]any)
+	assertSamePoseHashes(t, basePoses, baseShot2["pose_hashes"].(map[string]any))
+	baseKeys := baseShot1["keys"].(map[string]any)
+	baseShot1Frames := decodeReviewFrames(t, rt, filepath.Join(outDir, "shot1-base.mp4"))
+	baseShot2Frames := decodeReviewFrames(t, rt, filepath.Join(outDir, "shot2-base.mp4"))
+	baseShot2SHA := baseShot2["output_sha256"].(string)
+
+	// Position-only edit on cam-a: shot-1 re-renders its picture; shot-2's
+	// camera, key and cached frames stay put.
+	camA := raw["cameras"].([]any)[0].(map[string]any)
+	camA["position"] = []any{1.2, 1.0, 2.4}
+	writeScene()
+	// Inspection before re-rendering names the camera as the stale reason
+	// for shot-1 while shot-2 stays a clean hit.
+	inspectEnv := runReviewRequest(t, map[string]any{
+		"operation": "inspect", "scene_path": scenePath, "project_dir": root,
+		"cache_dir": cacheDir, "settings": map[string]any{"width": 160, "height": 90},
+	}, 30*time.Second)
+	if !inspectEnv.OK {
+		t.Fatalf("inspect after camera edit: %+v", inspectEnv.Error)
+	}
+	inspect := reviewResultMap(t, inspectEnv)
+	shot1Comp := findReviewComponent(inspect, "shot_frames:shot-1")
+	if shot1Comp == nil || shot1Comp["hit"] != false || shot1Comp["stale"] != true {
+		t.Fatalf("shot-1 frames after cam-a edit = %#v", shot1Comp)
+	}
+	if !containsAnyString(shot1Comp["invalidated_by"], "camera") {
+		t.Errorf("shot-1 stale reasons = %#v, want camera", shot1Comp["invalidated_by"])
+	}
+	shot2Comp := findReviewComponent(inspect, "shot_frames:shot-2")
+	if shot2Comp == nil || shot2Comp["hit"] != true || shot2Comp["stale"] != false {
+		t.Fatalf("shot-2 frames after cam-a edit = %#v", shot2Comp)
+	}
+	posShot1 := preview("shot-1", "shot1-pos.mp4")
+	if posShot1["cache_misses"].(float64) != 1 || posShot1["cache_hits"].(float64) != 6 {
+		t.Fatalf("camera position edit counts = hits %v misses %v, want 6/1", posShot1["cache_hits"], posShot1["cache_misses"])
+	}
+	posKeys := posShot1["keys"].(map[string]any)
+	if posKeys["shot_frames:shot-1"] == baseKeys["shot_frames:shot-1"] {
+		t.Error("camera position edit did not change shot-1 frames key")
+	}
+	if posKeys["shot_frames:shot-2"] != baseKeys["shot_frames:shot-2"] {
+		t.Error("camera position edit changed shot-2 frames key")
+	}
+	assertSamePoseHashes(t, basePoses, posShot1["pose_hashes"].(map[string]any))
+	posShot1Frames := decodeReviewFrames(t, rt, filepath.Join(outDir, "shot1-pos.mp4"))
+	if sameStringSlices(baseShot1Frames, posShot1Frames) {
+		t.Error("camera position edit did not change shot-1 decoded picture")
+	}
+
+	// Previewing the other shot after cam-a's edit reuses every component
+	// and produces the same picture as before.
+	shot2Again := preview("shot-2", "shot2-pos.mp4")
+	if shot2Again["all_hit"] != true || shot2Again["cache_misses"].(float64) != 0 {
+		t.Fatalf("shot-2 after cam-a edit: all_hit=%v hits=%v misses=%v", shot2Again["all_hit"], shot2Again["cache_hits"], shot2Again["cache_misses"])
+	}
+	if shot2Again["output_sha256"] != baseShot2SHA {
+		t.Errorf("shot-2 output sha changed: %v -> %v", baseShot2SHA, shot2Again["output_sha256"])
+	}
+	shot2AgainFrames := decodeReviewFrames(t, rt, filepath.Join(outDir, "shot2-pos.mp4"))
+	if !sameStringSlices(baseShot2Frames, shot2AgainFrames) {
+		t.Error("cam-a edit changed shot-2 decoded picture")
+	}
+
+	// Focal-only edit on cam-a after restoring its position also changes
+	// shot-1's decoded picture while pose hashes stay put.
+	camA["position"] = []any{3.0, 1.8, 4.6}
+	camA["focal_length_mm"] = 16.0
+	writeScene()
+	focalShot1 := preview("shot-1", "shot1-focal.mp4")
+	focalShot1Frames := decodeReviewFrames(t, rt, filepath.Join(outDir, "shot1-focal.mp4"))
+	if sameStringSlices(baseShot1Frames, focalShot1Frames) {
+		t.Error("camera focal edit did not change shot-1 decoded picture")
+	}
+	assertSamePoseHashes(t, basePoses, focalShot1["pose_hashes"].(map[string]any))
+}
+
+func TestScene3DReviewRuntimeInFlightCancelResumePreservesLastGoodOutput(t *testing.T) {
+	requireReviewRenderRuntime(t)
+	scene, root := reviewTestScene(t)
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	baseReq := func(op string) map[string]any {
+		return map[string]any{
+			"operation": op, "scene_path": scene, "project_dir": root,
+			"cache_dir":       cacheDir,
+			"settings":        map[string]any{"width": 160, "height": 90},
+			"timeout_seconds": 180,
+		}
+	}
+	warmReq := baseReq("preview")
+	warmReq["output_path"] = filepath.Join(dir, "warm.mp4")
+	env := runReviewRequest(t, warmReq, 4*time.Minute)
+	if !env.OK {
+		t.Fatalf("warm preview: %+v", env.Error)
+	}
+
+	target := filepath.Join(dir, "inflight.mp4")
+	const lastGood = "last-good-output-before-inflight-cancel"
+	if err := os.WriteFile(target, []byte(lastGood), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "job-inflight"
+	req := baseReq("frame_range")
+	req["job_id"] = jobID
+	req["output_path"] = target
+	req["from_frame"] = 0
+	req["to_frame"] = 23
+	req["chunk_size"] = 1
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type workerResult struct {
+		env Envelope
+		err error
+	}
+	done := make(chan workerResult, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		done <- workerResult{env: RunContext(ctx, "scene3d_review", data)}
+	}()
+	cache := scene3d.NewReviewCache(cacheDir)
+	deadline := time.Now().Add(2 * time.Minute)
+	sawProgress := false
+	for time.Now().Before(deadline) {
+		select {
+		case res := <-done:
+			t.Fatalf("frame_range finished before cancel could be delivered: %+v %v", res.env, res.err)
+		default:
+		}
+		job, loadErr := cache.LoadJob(jobID)
+		if loadErr == nil && job.Status == "running" && len(job.CompletedChunks) >= 1 {
+			sawProgress = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !sawProgress {
+		t.Fatal("frame_range never reached a running checkpoint to cancel in flight")
+	}
+	cancelEnv := runReviewRequest(t, map[string]any{
+		"operation": "cancel", "job_id": jobID, "cache_dir": cacheDir,
+	}, 30*time.Second)
+	if !cancelEnv.OK {
+		t.Fatalf("in-flight cancel: %+v", cancelEnv.Error)
+	}
+	if cancelResult := reviewResultMap(t, cancelEnv); cancelResult["cancel_requested"] != true {
+		t.Fatalf("cancel result = %#v", cancelResult)
+	}
+	var res workerResult
+	select {
+	case res = <-done:
+	case <-time.After(2 * time.Minute):
+		t.Fatal("cancelled frame_range did not return")
+	}
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if !res.env.OK {
+		t.Fatalf("cancelled frame_range: %+v", res.env.Error)
+	}
+	assertResultConforms(t, "scene3d_review", res.env.Result)
+	cancelled := reviewResultMap(t, res.env)
+	if cancelled["status"] != "cancelled" || cancelled["cancelled"] != true || cancelled["output_preserved"] != true {
+		t.Fatalf("in-flight cancelled result = %#v", cancelled)
+	}
+	chunksAny, _ := cancelled["completed_chunks"].([]any)
+	if len(chunksAny) < 1 || len(chunksAny) >= 24 {
+		t.Fatalf("in-flight cancel completed_chunks = %v, want a partial job", cancelled["completed_chunks"])
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != lastGood {
+		t.Fatalf("in-flight cancel changed last good output: %q, %v", b, err)
+	}
+	if loaded, err := cache.LoadJob(jobID); err != nil || loaded.Status != "cancelled" {
+		t.Fatalf("persisted cancelled job = %+v, %v", loaded, err)
+	}
+
+	// Resume from the in-flight checkpoint, finish all chunks and publish a
+	// valid 24-frame output over the old file.
+	resumeEnv := runReviewRequest(t, map[string]any{
+		"operation": "resume", "job_id": jobID, "cache_dir": cacheDir, "timeout_seconds": 180,
+	}, 4*time.Minute)
+	if !resumeEnv.OK {
+		t.Fatalf("resume after in-flight cancel: %+v", resumeEnv.Error)
+	}
+	assertArtifacts(t, "scene3d_review", resumeEnv, 1)
+	resumed := reviewResultMap(t, resumeEnv)
+	if resumed["status"] != "completed" || resumed["resumed"] != true || resumed["chunk_count"].(float64) != 24 {
+		t.Fatalf("resumed result = %#v", resumed)
+	}
+	if chunks, _ := resumed["completed_chunks"].([]any); len(chunks) != 24 {
+		t.Fatalf("resumed completed_chunks = %v, want 24", resumed["completed_chunks"])
+	}
+	rt, err := requireReviewRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames := decodeReviewFrames(t, rt, target); len(frames) != 24 {
+		t.Fatalf("resumed output frames = %d, want 24", len(frames))
 	}
 }
 

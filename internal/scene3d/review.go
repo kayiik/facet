@@ -45,10 +45,11 @@ import (
 
 const ReviewFormat = "facet.scene3d.review/1"
 
-// DefaultEngineVersion names the installed scene-player engine the review
-// cache keys against when a caller does not override it. Facet's toolbox
-// reads the installed recipe's own version; this constant keeps the cache
-// package usable on its own and makes the default explicit in every key.
+// DefaultEngineVersion names the scene-player engine the review cache keys
+// against when no installed recipe is available to derive one. Facet's
+// toolbox reads the installed recipe's version plus a content digest of
+// its implementation; this constant keeps the cache package usable on its
+// own and makes the fallback explicit in every key.
 const DefaultEngineVersion = "scene-player@0.2.0"
 
 // ReviewComponent is one independently cached unit and its derived key.

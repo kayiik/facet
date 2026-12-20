@@ -986,7 +986,7 @@ var schemas = map[string]any{
 		"scene_path":      describedSchema(stringSchema(), "scene record to review; required except for cancel and resume"),
 		"project_dir":     describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
 		"cache_dir":       describedSchema(stringSchema(), "component cache and job state directory; defaults to .facet/scene3d-review in the working directory"),
-		"engine_version":  describedSchema(stringSchema(), "engine revision key; defaults to the installed scene-player version"),
+		"engine_version":  describedSchema(stringSchema(), "engine revision key; defaults to the installed scene-player recipe version plus its implementation digest"),
 		"seed":            stringSchema(),
 		"settings":        describedSchema(map[string]any{"type": "object"}, "picture render settings (fps, width, height, look, scale)"),
 		"team_colors":     describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "team colour assignments; affect only the overlay cache, never pose hashes or picture bakes"),
