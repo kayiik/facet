@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 import {
   validateManifest,
@@ -362,6 +362,24 @@ test("drawVideo awaits seeked before drawing; timeout fallback draws held frame 
     else globalThis.__facetRealSetTimeout = orig;
   }
   assert.equal(drawn.length, 3);
+});
+
+test("runner executes when invoked through a symlinked directory", () => {
+  // macOS /var -> /private/var: argv[1] is the symlinked path while
+  // import.meta.url is the real path. The runner must still run main.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facet-runner-symlink-"));
+  try {
+    const link = path.join(dir, "linked");
+    const runner = path.resolve("scripts", "canvas-runner.mjs");
+    fs.symlinkSync(path.dirname(runner), link);
+    const viaSymlink = path.join(link, "canvas-runner.mjs");
+    const res = spawnSync(process.execPath, [viaSymlink], { encoding: "utf8", timeout: 10000 });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /--browser is required/);
+    assert.equal(res.stdout, "");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("formatProgressLine emits the facet-progress stderr protocol", () => {

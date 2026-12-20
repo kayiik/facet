@@ -38,7 +38,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Progress lines go to stderr as `facet-progress {json}` so stdout stays
 // the single result JSON. The Go caller streams stderr and turns these
@@ -1535,8 +1535,21 @@ function writeStderrSync(text) {
   try { writeFdSync(2, text); } catch { /* stderr is best effort */ }
 }
 
-const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
-if (isMain) {
+// Node resolves symlinks in import.meta.url but not in argv[1]; on macOS
+// os.CreateTemp returns /var/folders/... (a symlink to /private/var/...), so
+// comparing raw paths made isMain false and the runner exited 0 silently.
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const entry = path.resolve(process.argv[1]);
+  if (pathToFileURL(entry).href === import.meta.url) return true;
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   let finished = false;
   // If every handle drains while a promise is still pending, Node exits 0
   // with no result. Turn that silent success into a named failure.
