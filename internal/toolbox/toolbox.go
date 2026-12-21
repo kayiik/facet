@@ -1132,11 +1132,16 @@ var schemas = map[string]any{
 		"edit_decisions":   map[string]any{"type": "object", "description": "scaffold_workspace: the edit decisions record; its cuts are counted in the result"},
 		"timeout_seconds":  map[string]any{"type": "integer", "minimum": 1, "default": 1800},
 	}},
-	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"video", "duration", "output"}, "properties": map[string]any{
-		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
-		"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
-		"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
-	}},
+	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output"},
+		"description": "Mix audio onto an existing video, or mix timed local audio tracks into an independent soundtrack for a recipe's audio_path.",
+		"oneOf":       []any{map[string]any{"required": []string{"video", "duration"}}, map[string]any{"required": []string{"tracks", "duration_seconds"}}},
+		"properties": map[string]any{
+			"tracks":           describedSchema(map[string]any{"type": "array", "minItems": 1, "items": objectSchema([]string{"src", "at_seconds"}, map[string]any{"src": stringSchema(), "at_seconds": map[string]any{"type": "number", "minimum": 0}, "gain_db": numberSchema()})}, "Audio-only mode: local input files, placed at seconds from start, with optional gain in dB. Do not combine with video, source, music, or duration."),
+			"duration_seconds": describedSchema(map[string]any{"type": "number", "exclusiveMinimum": 0}, "Audio-only duration; silence pads gaps and audio beyond the end is trimmed. Output WAV, FLAC, M4A or MP3."),
+			"video":            map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
+			"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
+			"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
+		}},
 	"music_library": map[string]any{"type": "object", "additionalProperties": false, "description": "Index the operator's local music library. Facet ships no music: an empty result carries guidance on where tracks come from.", "properties": map[string]any{
 		"library_dir": map[string]any{"type": "string", "description": "Folder of audio files; default MUSIC_LIBRARY_DIR, else ./music_library"},
 	}},

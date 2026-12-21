@@ -53,7 +53,7 @@ When in doubt, set the music lower than sounds right, then lower it another 4 dB
 - Stacked effects sit in different frequency ranges (a low impact with a high shimmer, not two mid whooshes).
 - Effects follow the style: soft clicks and plucks for clean, premium styles; punchier hits for promos.
 
-**Source:** the `sfx` capability has no provider yet. Use effect files the operator supplies, or a local folder of effects; `music_library` pointed at that folder lists them with durations. If there are none, ask, or go without; music and pauses can carry transitions.
+**Source:** use `sfx_generate` for simple offline procedural effects, or effect files the operator supplies; `music_library` pointed at that folder lists them with durations. If there are none, ask, or go without; music and pauses can carry transitions.
 
 ## Layers for cinematic work
 
@@ -61,7 +61,7 @@ Narration or dialogue; score; ambience or room tone under everything, so pauses 
 
 ## Mixing in Facet
 
-- **`audio_mix`:** narration plus music lowered under it, with optional `sections` that say where music plays (for example the intro, a breather and the outro only). Sound effects go in as cues, `sfx: [{"src": "...", "at_seconds": 12.38, "gain_db": -6}]`; set each `gain_db` so the effect peaks in its range above. The mix runs to the target duration and normalises to `loudness_target` (default -14 LUFS).
+- **`audio_mix`:** prepare a soundtrack without rendering picture: `{"tracks":[{"src":"voice.wav","at_seconds":0},{"src":"whoosh.wav","at_seconds":2.38,"gain_db":-10}],"duration_seconds":12,"output":"mix.wav"}`. Pass the resulting file as `canvas_compose.audio_path`. Each track plays once, with gaps padded and the end trimmed to the requested duration. For an existing video use `video`, `duration:"video"`, and optional `source`, `music` (with ducking), or `loudness:{"enabled":true,"integrated_lufs":-14,"true_peak_db":-1}`. Normalisation is opt-in; choose gains deliberately.
 - **`video_compose`:** `audio` with `narration` and `music` with `duck_under_narration: true`; music dips while narration plays and recovers between lines. It normalises loudness after rendering.
 - **Placing cues:** take times from `narration_timing` and the cut list, not guesses. A whoosh on a transition at 12.40 s goes at about 12.38 s; an impact on a stat lands on the line's word ("forty percent") from the word timings.
 - **Checking:** `output_review` with `coverage` reports loudness, narration coverage and gaps; `visual_qa` with `operation: "audio_levels"` reports the audio levels; `audio_probe` gives the file's format and duration.

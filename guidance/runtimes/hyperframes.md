@@ -60,9 +60,9 @@ HyperFrames embeds a fixed set of families offline, Inter, Playfair Display and 
 ## Style, sound and captions
 
 - **Style:** carry the style into CSS custom properties on the root: colours from `visual_language`, fonts from `typography`, easing and durations from `motion`. The style file stays the reference; if the workspace drifts from it, the style wins.
-- **Sound:** narration and music go in the root as audio elements with their own start, duration and volume; music low, lower still under the narration. Or mix first with `audio_mix` (narration, music lowered under it, effect cues, `loudness_target`) and place the one mixed track.
+- **Sound:** narration and music go in the root as audio elements with their own start, duration and volume; music low, lower still under the narration. Or mix first with `audio_mix` (timed `tracks`, `duration_seconds`, and optional `loudness`) and place the one mixed track.
 - **Captions:** word spans built from the `words` file `subtitle_gen` writes, a registry captions block, or burned afterwards with `ffmpeg_caption_burn` (`guidance/craft/captions.md`; caption craft for HyperFrames in `guidance/vendor/hyperframes-media/SKILL.md`).
-- **After the render:** `hyperframes_compose` does not normalise loudness the way `video_compose` does, so mix narration and music to the target first with `audio_mix` (`loudness_target`); then `output_review`.
+- **After the render:** `hyperframes_compose` does not normalise loudness the way `video_compose` does, so mix narration and music to the target first with `audio_mix` (optional `loudness`); then `output_review`.
 
 ## Vendor knowledge
 
