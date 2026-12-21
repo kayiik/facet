@@ -24,6 +24,8 @@ export function renderFrame(ctx, { width, height, t, duration, props }) {
 }
 ```
 
+Save the example as `scene/recipe.mjs` in the project. Then call `canvas_compose` with `{"operation":"render","recipe_dir":"scene","output_path":"renders/draft.mp4","width":1280,"height":720,"fps":30,"duration":4}`. Add `audio_path` for narration or other soundtrack. The installed runner provides the runtime; keep your scene code and assets in the project rather than copying or inspecting the runner.
+
 `t` and `duration` are seconds. Draw from the current time so a partial render can start anywhere. The runner also passes `frame`, `fps`, `cues` and a seeded `rng()`. For local assets, export an optional async `init(ctx, opts)` and load them once using URLs relative to `import.meta.url`. Keep assets inside the folder. Network access is blocked. For a slice use inclusive `from_frame` and `to_frame`. Set `"determinism_check": true` only for controlled frame comparisons.
 
 ## Timeline and finishing
