@@ -92,8 +92,8 @@
     },
     {
       "path": "agents/facet.agent.md",
-      "bytes": 5596,
-      "digest": "sha256:32f7cc79a07e441c611ff7a9d05184a83e7c3df08e7855b75465501c8c7ee813",
+      "bytes": 5753,
+      "digest": "sha256:ab61f0b112bec9ac3d73aaf77b12efc483a68f26187eb2329e332ecce65041c3",
       "kind": "agent"
     },
     {
@@ -104,10 +104,10 @@
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 5653,
-      "digest": "sha256:4e537814b0104db43717136af47d5ab4dab37654a893101716bbfe604dd1185c",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:ef3b4f50cd57b2df9dccda98ebdf45c313729b7b2ad92bc4c54c1f55ccc8cbb2"
+  "bundle_digest": "sha256:97dbac14ae570d00536344abd6b47897d265abf5272b29ad79cd080342c4772c"
 }
