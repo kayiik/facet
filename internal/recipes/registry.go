@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kayiik/facet/internal/facethome"
 )
@@ -102,8 +103,8 @@ func (c *Client) FetchIndex(ctx context.Context) (*Index, error) {
 // SearchOptions narrow a search.
 type SearchOptions struct {
 	// Query matches id, title, summary and tags (case-insensitive substring),
-	// and the pack's id, title and summary too: the pack id is what install
-	// takes, so searching for it must find its recipes.
+	// and the pack's id, title and summary too. If a multi-word query has no
+	// phrase matches, rank recipes by the keywords that match their metadata.
 	Query string
 	// Contract, when set, keeps only recipes on that runtime.
 	Contract Contract
@@ -114,7 +115,8 @@ type SearchOptions struct {
 }
 
 // Search returns the registry's recipe summaries matching opts, best match
-// first: an id or title match outranks a summary or tag match.
+// first: an id or title match outranks a summary or tag match. Multi-word
+// queries with no phrase matches fall back to individual keywords.
 func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, error) {
 	ix, err := c.FetchIndex(ctx)
 	if err != nil {
@@ -133,7 +135,8 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 		Summary
 		score int
 	}
-	var found []scored
+	terms := recipeSearchWords(query)
+	var found, fallback []scored
 	for _, p := range ix.Packs {
 		for _, r := range p.Recipes {
 			if opts.Contract != "" && r.Contract != opts.Contract {
@@ -160,15 +163,32 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 				score = 2
 			case containsFold(r.Tags, query):
 				score = 2
-			default:
-				continue
 			}
 			r.Pack, r.Version = p.ID, p.Version
 			if r.License == "" {
 				r.License = p.License
 			}
-			found = append(found, scored{r, score})
+			if score > 0 {
+				found = append(found, scored{r, score})
+			} else if len(terms) > 1 {
+				// Rank recipe-specific matches ahead of pack-only matches.
+				recipeWords := recipeSearchWords(strings.Join(append([]string{r.ID, r.Title, r.Summary}, r.Tags...), " "))
+				packWords := recipeSearchWords(p.ID + " " + p.Title + " " + p.Summary)
+				for _, term := range terms {
+					if slices.Contains(recipeWords, term) {
+						score += 2
+					} else if slices.Contains(packWords, term) {
+						score++
+					}
+				}
+				if score > 0 {
+					fallback = append(fallback, scored{r, score})
+				}
+			}
 		}
+	}
+	if len(found) == 0 {
+		found = fallback
 	}
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].score != found[j].score {
@@ -184,6 +204,12 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 		out[i] = f.Summary
 	}
 	return out, nil
+}
+
+func recipeSearchWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
 }
 
 // Detail is what `info` and recipe_describe report: a recipe with the pack

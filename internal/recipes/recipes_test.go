@@ -254,6 +254,25 @@ func TestSearchFindsByTitleSummaryAndTag(t *testing.T) {
 	}
 }
 
+func TestSearchFindsKeywordsWhenPhraseIsAbsent(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+	found, err := client.Search(ctx, SearchOptions{Query: "product launch kinetic title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "kinetic-title" {
+		t.Fatalf("keyword search = %v, want [kinetic-title]", ids(found))
+	}
+	found, err = client.Search(ctx, SearchOptions{Query: "product launch kinetic title", Contract: ContractCanvasFrame})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 0 {
+		t.Fatalf("keyword search with canvas filter = %v, want none", ids(found))
+	}
+}
+
 // A search matches the pack too: the pack id is what install takes, so
 // searching for it must find its recipes instead of saying none match
 // (F-D-2).
