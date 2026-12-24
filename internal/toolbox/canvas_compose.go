@@ -400,12 +400,14 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 	m["audio_mode"] = mode
 	m["output"] = outPath
 	if mode != canvasAudioPreserve {
-		// The atelier facts describe the intermediate; report the
-		// published file's.
-		if facts, factWarnings, err := probeContext(ctx, absOut); err == nil {
-			m["output_facts"] = facts
-			warnings = append(warnings, factWarnings...)
+		// Atelier's probe facts and warnings describe the intermediate.
+		delete(m, "output_facts")
+		facts, outputWarnings, err := probeContext(ctx, absOut)
+		if err != nil {
+			return m, []string{"could not probe the delivered canvas render"}, nil
 		}
+		m["output_facts"] = facts
+		warnings = outputWarnings
 	}
 	return m, warnings, nil
 }
