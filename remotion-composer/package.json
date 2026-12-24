@@ -7,11 +7,13 @@
   "scripts": {
     "start": "remotion studio src/index.tsx",
     "typecheck": "tsc --noEmit",
+    "build:runtime": "node scripts/build-choreography-runtime.mjs --write",
+    "test:runtime": "node scripts/build-choreography-runtime.mjs --check",
     "build:test": "tsc",
     "test:contract": "npm run build:test && node --test tests/contract.test.mjs",
     "test:allowlist": "node --test tests/source-allowlist.test.mjs",
     "test:render": "node --test tests/render.test.mjs",
-    "test": "npm run build:test && node --test \"tests/*.test.mjs\""
+    "test": "npm run build:test && node --test --test-concurrency=1 \"tests/*.test.mjs\""
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.0",
@@ -19,11 +21,11 @@
     "@fontsource/noto-sans": "^5.2.0",
     "@fontsource/playfair-display": "^5.2.0",
     "@fontsource/space-grotesk": "^5.2.0",
-    "@remotion/cli": "4.0.484",
-    "@remotion/media-utils": "4.0.484",
+    "@remotion/cli": "4.0.549",
+    "@remotion/media-utils": "4.0.549",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "remotion": "4.0.484"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",

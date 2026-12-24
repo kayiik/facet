@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "targets": {
+    "facet": "/absolute/path/to/a/facet/built/from/the/candidate",
+    "app": "node scripts/harness/app-http.mjs",
+    "app-smoke": "node scripts/harness/suite.mjs",
+    "render": "node scripts/harness/render-matrix.mjs",
+    "uat": "node scripts/harness/suite.mjs",
+    "verdict": "node scripts/verify-uat-verdict.mjs",
+    "gate": "node scripts/release-gate.mjs",
+    "node-test": "node --test"
+  }
+}

@@ -75,12 +75,61 @@ type stockCandidate struct {
 	SourceID    string  `json:"source_id"`
 	SourceURL   string  `json:"source_url"`
 	DownloadURL string  `json:"download_url"`
+	Title       string  `json:"title,omitempty"`
 	Kind        string  `json:"kind"`
 	Width       int     `json:"width"`
 	Height      int     `json:"height"`
 	Duration    float64 `json:"duration"`
 	Creator     string  `json:"creator,omitempty"`
 	License     string  `json:"license,omitempty"`
+}
+
+// queryTokens splits a query into lowercase word tokens, in order, without
+// repeats.
+func queryTokens(s string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, tok := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		if !seen[tok] {
+			seen[tok] = true
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+// chooseStockCandidate returns the candidate whose title best matches the
+// query: the share of query tokens appearing in the title. Below half the
+// tokens the match is too weak to use, so it fails instead of returning an
+// unrelated clip. Ties break on title, then clip id, so the choice is
+// deterministic however the search returned the candidates.
+func chooseStockCandidate(query string, candidates []stockCandidate) (stockCandidate, error) {
+	tokens := queryTokens(query)
+	if len(tokens) == 0 {
+		return stockCandidate{}, failure("invalid_request", "query has no searchable words", nil)
+	}
+	best := stockCandidate{}
+	bestScore := -1.0
+	for _, c := range candidates {
+		title := strings.ToLower(c.Title)
+		matched := 0
+		for _, tok := range tokens {
+			if strings.Contains(title, tok) {
+				matched++
+			}
+		}
+		score := float64(matched) / float64(len(tokens))
+		if score > bestScore ||
+			(score == bestScore && (c.Title < best.Title || (c.Title == best.Title && c.ClipID < best.ClipID))) {
+			best, bestScore = c, score
+		}
+	}
+	if bestScore < 0.5 {
+		return stockCandidate{}, failure("not_found", fmt.Sprintf("no Wikimedia media closely matches %q (best title %q)", query, best.Title), nil)
+	}
+	return best, nil
 }
 
 func doPexelsVideo(op string, data []byte) (any, []string, error) {
@@ -456,6 +505,7 @@ func doWikimediaContext(ctx context.Context, op string, data []byte) (any, []str
 				SourceID:    strconv.Itoa(p.PageID),
 				SourceURL:   info.Description,
 				DownloadURL: info.URL,
+				Title:       p.Title,
 				Kind:        candKind,
 				Width:       info.Width,
 				Height:      info.Height,
@@ -469,7 +519,10 @@ func doWikimediaContext(ctx context.Context, op string, data []byte) (any, []str
 		return nil, nil, failure("not_found", "no media found on Wikimedia for query: "+r.Query, nil)
 	}
 
-	chosen := candidates[0]
+	chosen, err := chooseStockCandidate(r.Query, candidates)
+	if err != nil {
+		return nil, nil, err
+	}
 	outPath := r.OutputPath
 	if outPath == "" {
 		ext := filepath.Ext(chosen.DownloadURL)
@@ -485,6 +538,7 @@ func doWikimediaContext(ctx context.Context, op string, data []byte) (any, []str
 	return map[string]any{
 		"provider":         "wikimedia",
 		"source_id":        chosen.SourceID,
+		"title":            chosen.Title,
 		"duration_seconds": chosen.Duration,
 		"width":            chosen.Width,
 		"height":           chosen.Height,

@@ -43,10 +43,16 @@ var remoteMediaSchemes = map[string]bool{"http": true, "https": true, "data": tr
 var pathKeys sync.Map // key -> bool, memoised projectPathKey answers
 
 // isPathKey reports whether a field named key holds a file path.
+//
+// The tools decode field names case-insensitively, so the path policy must
+// classify them the same way: "Input", "INPUT" and "input" all name the same
+// file argument, and a spelling the boundary skipped would reach the tool
+// unresolved relative to the process working directory instead of the root.
 func isPathKey(key string) bool {
 	if key == "" {
 		return false
 	}
+	key = strings.ToLower(key)
 	if extraPathKeys[key] {
 		return true
 	}
@@ -114,8 +120,8 @@ func (r *pathRefusal) details() map[string]any {
 
 // confineArguments returns a copy of a tool request with every path argument
 // resolved inside the allowed root, or the first argument that cannot be.
-func confineArguments(root rootSource, args map[string]any) (map[string]any, *pathRefusal) {
-	confined, refusal := confineValue(root, "", "", args)
+func confineArguments(tool string, root rootSource, args map[string]any) (map[string]any, *pathRefusal) {
+	confined, refusal := confineValue(tool, root, "", "", args)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -124,12 +130,12 @@ func confineArguments(root rootSource, args map[string]any) (map[string]any, *pa
 
 // confineValue walks a request as ProjectArguments does: an object's members
 // are judged by their own names and an array's items inherit the array's.
-func confineValue(root rootSource, key, at string, value any) (any, *pathRefusal) {
+func confineValue(tool string, root rootSource, key, at string, value any) (any, *pathRefusal) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for _, name := range sortedKeys(v) {
-			item, refusal := confineValue(root, name, joinField(at, name), v[name])
+			item, refusal := confineValue(tool, root, name, joinField(at, name), v[name])
 			if refusal != nil {
 				return nil, refusal
 			}
@@ -139,7 +145,7 @@ func confineValue(root rootSource, key, at string, value any) (any, *pathRefusal
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			confined, refusal := confineValue(root, key, fmt.Sprintf("%s[%d]", at, i), item)
+			confined, refusal := confineValue(tool, root, key, fmt.Sprintf("%s[%d]", at, i), item)
 			if refusal != nil {
 				return nil, refusal
 			}
@@ -150,7 +156,7 @@ func confineValue(root rootSource, key, at string, value any) (any, *pathRefusal
 		if !isPathKey(key) {
 			return v, nil
 		}
-		return confinePath(root, key, at, v)
+		return confinePath(tool, root, key, at, v)
 	default:
 		return value, nil
 	}
@@ -174,7 +180,7 @@ func sortedKeys(m map[string]any) []string {
 
 // confinePath resolves one path argument. It returns what the tool receives:
 // the clean absolute path that was checked, or a remote media URL as given.
-func confinePath(rootOf rootSource, key, at, value string) (string, *pathRefusal) {
+func confinePath(tool string, rootOf rootSource, key, at, value string) (string, *pathRefusal) {
 	if strings.TrimSpace(value) == "" {
 		return value, nil // the tool reports a missing path in its own words
 	}
@@ -204,7 +210,7 @@ func confinePath(rootOf rootSource, key, at, value string) (string, *pathRefusal
 				return refuse("", "is not a usable local file URL ("+err.Error()+"); give a path inside the allowed root")
 			}
 			local = p
-		case remoteMediaKeys[key] && remoteMediaSchemes[scheme]:
+		case remoteMediaKeys[strings.ToLower(key)] && remoteMediaSchemes[scheme]:
 			return value, nil
 		default:
 			return refuse("", "is a URL, but this field takes a local path inside the allowed root")
@@ -216,7 +222,7 @@ func confinePath(rootOf rootSource, key, at, value string) (string, *pathRefusal
 		// inspecting a UNC path connects, and authenticates, to its host.
 		return refuse(local, "is a network path, outside the allowed root; copy the file to this machine first")
 	}
-	if !isOutputKey(key) {
+	if !isOutputKey(tool, key) {
 		// Inputs may be read from anywhere the operator points: footage, a
 		// music library or a brand folder often live outside the project.
 		// Only what a tool writes is held inside the allowed root.
@@ -240,11 +246,23 @@ func confinePath(rootOf rootSource, key, at, value string) (string, *pathRefusal
 
 // outputKeys name the fields a tool writes to. Every other path field is an
 // input, which may point anywhere; an output must land inside the allowed root.
-var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "timing_path": true}
+var outputKeys = map[string]bool{"evidence_dir": true, "workspace_path": true, "timing_path": true, "out_path": true}
 
-func isOutputKey(key string) bool {
+// toolOutputKeys name fields whose direction depends on the tool:
+// cues_path is a document subtitle_gen writes when beats are given,
+// but an input the composers read. Classifying it globally either
+// way would leave one of them wrong — an unconfined sidecar write
+// for subtitle_gen (PR #171), or a refused legitimate read for the
+// composers.
+var toolOutputKeys = map[string]map[string]bool{
+	"subtitle_gen":   {"cues_path": true},
+	"scene3d_replay": {"stage_dir": true},
+}
+
+func isOutputKey(tool, key string) bool {
 	k := strings.ToLower(key)
-	return strings.HasPrefix(k, "output") || outputKeys[k]
+	tool = strings.ToLower(strings.TrimSpace(tool))
+	return strings.HasPrefix(k, "output") || outputKeys[k] || toolOutputKeys[tool][k]
 }
 
 // outside explains why path is not inside root, or returns "".

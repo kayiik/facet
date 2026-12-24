@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "authored_by": "Builder (prepared for founder acceptance)",
+  "claims": [
+    {
+      "id": "verifier-code",
+      "claim": "the verifier binds the candidate commit, artifact SHA-256 and Tester identity",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/verify-uat-verdict.mjs"
+      }
+    },
+    {
+      "id": "invariant-test",
+      "claim": "the adapter forwards FAIL 1 and UNPROVEN 2 and refuses a PASS claim",
+      "status": "observed",
+      "evidence": {
+        "source": "scripts/release-gate.test.mjs"
+      }
+    },
+    {
+      "id": "tester-isolation",
+      "claim": "the human-pass verdict requires a Tester who did not author the change",
+      "status": "observed",
+      "evidence": {
+        "source": "docs/releases/v0.0.3-uat.md"
+      }
+    }
+  ]
+}

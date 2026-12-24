@@ -6,11 +6,15 @@
 Writes one archive per product and target, manifest.tsv (every archive and
 the SHA-256 of every file in it, which the installers read),
 build-manifest.json, the installers and SHA256SUMS. Built from a clean
-checkout: the static files are the committed bytes of HEAD.
+checkout: the static files are the committed bytes of HEAD. Before that
+check, the plugin marketplace version is synced from package.json; a stale
+pin stops the build so the sync is committed first.
 """
 import argparse
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -68,7 +72,12 @@ def write_archive(path, files):
                 info.external_attr = (0o100000 | member_mode(name)) << 16
                 archive.writestr(info, source.read_bytes())
     else:
-        with tarfile.open(path, "w:gz") as archive:
+        # tarfile's gzip wrapper stamps the current time into the header, so the
+        # same files produced a different archive, and a different SHA256SUMS,
+        # on every build. Pin the timestamp so the release a tag builds is the
+        # artifact the Tester certified.
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as archive:
             for source, name in files:
                 info = archive.gettarinfo(str(source), arcname=name)
                 info.uid = info.gid = 0
@@ -77,6 +86,7 @@ def write_archive(path, files):
                 info.mode = member_mode(name)
                 with source.open("rb") as stream:
                     archive.addfile(info, stream)
+        path.write_bytes(gzip.compress(raw.getvalue(), compresslevel=9, mtime=0))
 
 
 def build(product, target, version, out, work):
@@ -117,6 +127,19 @@ def main():
     version = release_version(args.version) if args.version else package_version()
     if len(set(args.targets)) != len(args.targets):
         raise SystemExit("Duplicate target")
+    # The marketplace version follows package.json, never a hand pin. Sync it
+    # first: if the pin was stale, the sync has fixed it and the clean
+    # checkout check below stops the build so the sync is committed first.
+    synced = subprocess.run([sys.executable, str(ROOT / "scripts" / "sync-marketplace.py")],
+                            cwd=ROOT, text=True)
+    if synced.returncode != 0:
+        raise SystemExit("Could not sync the plugin marketplace version from package.json")
+    if run("git", "status", "--porcelain", "--",
+           ".claude-plugin/marketplace.json",
+           ".github/plugin/marketplace.json",
+           ".agents/plugins/marketplace.json"):
+        raise SystemExit(f"marketplace.json was out of sync with package.json and has been synced to {version}; "
+                         "commit it and build again")
     if run("git", "status", "--porcelain"):
         raise SystemExit("Packaging requires a clean checkout")
     commit = run("git", "rev-parse", "HEAD")

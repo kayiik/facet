@@ -1070,8 +1070,10 @@ facet_install_main() (
                 fb_facet setup --yes </dev/null || fb_setup_failed=yes
             fi ;;
     esac
-    [ "$fb_setup_failed" = no ] ||
+    if [ "$fb_setup_failed" != no ]; then
         printf 'facet install: not every component was installed; facet components shows what is missing, and facet install adds it.\n' >&2
+        exit 1
+    fi
     if fb_has_line "$fb_work/new.products" app && [ "$fb_launch" = yes ] &&
         { [ -z "$fb_mode" ] || [ "$fb_mode" = app ]; }; then
         fb_cleanup 0 || exit 1

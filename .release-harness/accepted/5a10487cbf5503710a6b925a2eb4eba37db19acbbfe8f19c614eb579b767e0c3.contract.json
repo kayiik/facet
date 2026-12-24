@@ -1,0 +1,99 @@
+{
+  "assertions": [
+    {
+      "description": "facet version names itself and a semantic version.",
+      "expect": {
+        "args": "version",
+        "exit_code": 0,
+        "stdout_contains": "facet v"
+      },
+      "id": "version",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "facet --help prints the command surface.",
+      "expect": {
+        "args": "--help",
+        "exit_code": 0,
+        "stdout_contains": "Usage:"
+      },
+      "id": "help",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "facet doctor reports where its runtime is and whether anything can run.",
+      "expect": {
+        "args": "doctor",
+        "exit_code": 0,
+        "stdout_contains": "Runtime"
+      },
+      "id": "doctor",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "facet components lists the components a render needs, with per-tool state.",
+      "expect": {
+        "args": "components",
+        "exit_code": 0,
+        "stdout_contains": "ffmpeg"
+      },
+      "id": "components",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "A component that is not present in an offline download folder is refused, the pinned file is named, and the exit code is non-zero. This is the negative control for dependency_missing: no install, no unpack, no silent fallback.",
+      "expect": {
+        "args": "install node --force --from tests/release-harness/fixtures/no-downloads --offline",
+        "exit_code": 1,
+        "stderr_contains": "is not in"
+      },
+      "id": "dependency-missing",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "A component file whose bytes do not match the embedded SHA-256 is refused before unpacking. This is the broken-runtime-pin negative control: the refusal names the pin, and nothing is installed.",
+      "expect": {
+        "args": "install node --force --from tests/release-harness/fixtures/pin-mismatch --offline",
+        "exit_code": 1,
+        "stderr_contains": "pinned SHA-256"
+      },
+      "id": "pin-mismatch",
+      "kind": "cli",
+      "target": "facet"
+    },
+    {
+      "description": "An invalid composition (an empty scene list) is refused before rendering, when a media runtime is present (FACET_RENDER=1). This is the invalid-render negative control; without the runtime the subject reports UNPROVEN (exit 3) rather than a pass.",
+      "expect": {
+        "args": "--negative-render",
+        "exit_code": 0,
+        "stdout_contains": "PASS negative-render"
+      },
+      "id": "invalid-render",
+      "kind": "cli",
+      "target": "render"
+    },
+    {
+      "description": "output_review refuses a file that is not a video. This is the paired negative control for the review path; it must not report a pass.",
+      "expect": {
+        "args": "--negative-review",
+        "exit_code": 0,
+        "stdout_contains": "PASS negative-review"
+      },
+      "id": "invalid-output-review",
+      "kind": "cli",
+      "target": "render"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "subject": {
+    "description": "The built facet executable answers its documented commands, refuses a missing component with a reason a person can act on, refuses bytes that do not match an embedded pin, and refuses an invalid composition before rendering it.",
+    "id": "facet-cli-core",
+    "name": "Facet CLI core"
+  },
+  "digest": "5a10487cbf5503710a6b925a2eb4eba37db19acbbfe8f19c614eb579b767e0c3"
+}

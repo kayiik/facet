@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.2",
+  "facet_version": "0.1.0",
   "adapter_version": "3",
   "target": "codex",
   "scope": "plugin",
@@ -16,6 +16,7 @@
   "tools": [
     "audio_mix",
     "audio_probe",
+    "canvas_compose",
     "color_grade",
     "direct_clip_search",
     "edge_tts",
@@ -23,6 +24,7 @@
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
+    "gflow_audio",
     "gflow_image",
     "gflow_video",
     "hyperframes_compose",
@@ -33,12 +35,25 @@
     "openai_image",
     "openai_tts",
     "output_review",
+    "page_capture",
     "pexels_video",
     "piper_tts",
     "pixabay_video",
     "plan_check",
+    "prop_create",
+    "prop_inspect",
+    "recipe_describe",
+    "recipe_install",
+    "recipe_search",
+    "reference_analyze",
+    "scene3d_contact",
+    "scene3d_inspect",
+    "scene3d_prepare",
+    "scene3d_replay",
     "scene_detect",
     "script_check",
+    "sfx_generate",
+    "sfx_search",
     "silence_cutter",
     "sora_video",
     "source_edit",
@@ -54,21 +69,21 @@
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1437,
-      "digest": "sha256:57422a9d862e2c486127c52e448636b6b82fbbdf5ce1de67acf4c0ab167b432d",
+      "digest": "sha256:7f5603a3d1b0d69859e7205f944f88b761beb3a895bedb42e67d5c0da5a87bc4",
       "kind": "plugin"
     },
     {
       "path": ".mcp.json",
-      "bytes": 1519,
-      "digest": "sha256:c9cb818fbdd12a49c3019a2865c681fe6f4c1596f15a6a241ac19f100401154a",
+      "bytes": 1699,
+      "digest": "sha256:8c049d9293704a6728e69c568c0dc30bad5582940de0645a891fa903fe6891e1",
       "kind": "mcp"
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 11052,
-      "digest": "sha256:d0563043adabd3fef15a33edc1d1113edc5c202163b566277fe7fefbd30a6fd4",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:8fd478cb732d601dd7f0c9d8f45d2cb92c34b2a83bd1d77680a91a976f7c3baf"
+  "bundle_digest": "sha256:b2bd9befb0499f42daddb45965b11334a4d71f5ffc32bf253ae557e88896acb5"
 }

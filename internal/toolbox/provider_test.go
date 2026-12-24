@@ -51,11 +51,12 @@ func isLocalBinary(p string) bool {
 	// Each of these is a program invoked on THIS machine. piper was added
 	// after this test first ran red on it: piper_tts shells out to a piper
 	// binary on PATH (tts.go:331) and reaches no service, so the provider was
-	// honest and the allowlist was incomplete. Recorded because the test
+	// honest and the allowlist was incomplete. forma (Sculta, #128) is
+	// the same shape: a pinned local binary, no service. Recorded because the test
 	// finding a TRUE NEGATIVE on its first run is evidence it inspects the
 	// real declaration rather than a list written to match it.
 	case "ffmpeg", "ffprobe", "remotion", "hyperframes", "facet",
-		"selector", "gflow", "whisper", "piper":
+		"selector", "gflow", "whisper", "piper", "forma":
 		return true
 	}
 	return false

@@ -55,7 +55,8 @@ func doMusicLibraryContext(ctx context.Context, op string, data []byte) (any, []
 			"track_count":            0,
 			"total_duration_seconds": 0.0,
 			"tracks":                 []any{},
-		}, nil, nil
+			"guidance":               musicLibraryGuidance(libDir),
+		}, []string{"no music library at " + libDir + "; " + musicLibraryGuidance(libDir)}, nil
 	}
 
 	tracks := []map[string]any{}
@@ -81,11 +82,24 @@ func doMusicLibraryContext(ctx context.Context, op string, data []byte) (any, []
 		return nil
 	})
 
-	return map[string]any{
+	result := map[string]any{
 		"library_dir":            libDir,
 		"exists":                 true,
 		"track_count":            len(tracks),
 		"total_duration_seconds": roundFloat(totalDuration, 2),
 		"tracks":                 tracks,
-	}, nil, nil
+	}
+	if len(tracks) == 0 {
+		result["guidance"] = musicLibraryGuidance(libDir)
+		return result, []string{"the music library at " + libDir + " holds no audio tracks; " + musicLibraryGuidance(libDir)}, nil
+	}
+	return result, nil, nil
+}
+
+// musicLibraryGuidance tells an agent with an empty library where tracks
+// come from, instead of leaving it to guess at a silent empty result.
+func musicLibraryGuidance(libDir string) string {
+	return "put audio files (mp3, wav, m4a, flac, ogg) in " + libDir +
+		", or pass library_dir / set MUSIC_LIBRARY_DIR to a folder that holds them; " +
+		"Facet ships no music of its own, so generate a bed locally or use a licensed track the operator supplies"
 }

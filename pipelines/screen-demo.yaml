@@ -130,8 +130,7 @@ stages:
       - For a recording, note the software shown, the single workflow, the critical interactions,
         dead time (installs, builds, loading, typing) and whether there is a voiceover.
       - Engine by mode: a recording uses Remotion (capture plus overlays) or FFmpeg (plain cut); the
-        terminal uses Remotion; a custom interface can go either way, so present both when both are
-        installed.
+        terminal uses Remotion. For a custom interface, use Remotion or HyperFrames.
 
   - id: script
     role: writer
@@ -236,7 +235,7 @@ stages:
     review_focus:
       - Interface text readable at the output size after crops and scaling
       - Audio clear, no harsh noise at speed boundaries
-      - The runtime used is the runtime locked at intake
+      - The result honors any explicit runtime requirement
       - HyperFrames work passes lint and validate before the render
     success:
       - render_report with every output and its frame size

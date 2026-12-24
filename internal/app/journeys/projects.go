@@ -276,7 +276,7 @@ func findProject(opts Options, slug string) (projectScope, os.FileInfo, error) {
 			return catalogProjectScope(catalogID(cp), cp.Path, cp.Engine, opts.MediaURLPrefix)
 		}
 	}
-	return projectScope{}, nil, fmt.Errorf("%w: project %q is not in %s", ErrNotFound, slug, where)
+	return projectScope{}, nil, plainErrorf(ErrNotFound, "Project %q is not in %s", slug, where)
 }
 
 // catalogProjectScope scopes a catalog project. Its media references are

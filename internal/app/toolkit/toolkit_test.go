@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -102,9 +103,10 @@ func TestRealToolkit(t *testing.T) {
 	if !effects["media_probe"].Direct() || effects["sora_video"].Direct() {
 		t.Errorf("media_probe %+v, sora_video %+v", effects["media_probe"], effects["sora_video"])
 	}
-	paid, _ := r.PaidTools(ctx)
-	if len(paid) != 8 {
-		t.Errorf("paid tools = %v", paid)
+	paid, err := r.PaidTools(ctx)
+	wantPaid := []string{"elevenlabs_tts", "flux_image", "gflow_audio", "gflow_image", "gflow_video", "kling_video", "openai_image", "openai_tts", "sora_video"}
+	if err != nil || !slices.Equal(paid, wantPaid) {
+		t.Errorf("paid tools = %v, %v; want %v", paid, err, wantPaid)
 	}
 	env, err := r.Run(ctx, t.TempDir(), "media_probe", map[string]any{"input": "missing.mp4"})
 	if err != nil || env.OK || env.Error == nil {

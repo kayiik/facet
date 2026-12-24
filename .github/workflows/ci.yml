@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -17,55 +18,87 @@ concurrency:
 env:
   # The Compa release the App is tested with, checked against its SHA256SUMS
   # and its build provenance. The App's facet is built from the same commit.
-  COMPA_VERSION: 0.0.1
+  COMPA_VERSION: 0.0.3
 
 # Dependency downloads are allowed. These gates use local fixtures, not Docker,
 # agent/model inference, live media providers, release certification or publishing.
 jobs:
+  cli:
+    name: CLI bundle (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.24.0'
+      - run: npm run test:cli
+
   checks:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # No FONTCONFIG_PATH here on purpose: the pinned Riedl FFmpeg's
+    # fontconfig looks under its build prefix, and facet sets
+    # FONTCONFIG_PATH for its own FFmpeg children (#153). A job-level env
+    # would mask a regression in that product fix.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '24.18.0'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: |
             package-lock.json
             remotion-composer/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - name: Install FFmpeg (Linux)
+      # The pinned FFmpeg+ffprobe pair users get (#122), installed by facet
+      # itself from internal/components/pins.go (SHA-256 checked before
+      # unpacking), not an unpinned apt/choco build. --force installs
+      # Facet's own copy beside any system FFmpeg on the runner.
+      # Caption-burn tests measure rendered ink; libass needs a real font
+      # to substitute for the default Segoe UI. The old apt FFmpeg pulled
+      # fontconfig/fonts in incidentally — install them explicitly now
+      # that FFmpeg itself is the pinned build.
+      - name: Install caption fonts (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
-      - name: Install FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+          sudo apt-get install --yes --no-install-recommends fontconfig fonts-dejavu-core
+      - name: Install pinned FFmpeg+ffprobe (facet install ffmpeg)
+        shell: bash
         run: |
-          choco install ffmpeg --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $binary = Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
-          if (-not $binary) { throw 'FFmpeg installation did not provide its executable.' }
-          $binary.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Verify FFmpeg
-        run: ffmpeg -version
-      - name: Verify FFprobe
-        run: ffprobe -version
+          set -euo pipefail
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          runtime="$RUNNER_TEMP/facet-runtime"
+          mkdir -p "$runtime/bin"
+          CGO_ENABLED=0 go build -trimpath -o "$runtime/bin/facet$exe" ./cmd/facet
+          "$runtime/bin/facet$exe" install --force ffmpeg
+          bin="$runtime/dependencies/ffmpeg/bin"
+          "$bin/ffmpeg$exe" -version | head -n 1
+          "$bin/ffprobe$exe" -version | head -n 1
+          "$bin/ffmpeg$exe" -version | grep -Eq 'ffmpeg version 9\.1([ ._-]|$)'
+          "$bin/ffprobe$exe" -version | grep -Eq 'ffprobe version 9\.1([ ._-]|$)'
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Install root dependencies (lockfile must match package.json)
         run: npm ci --no-audit --no-fund
       - name: Install composer dependencies
@@ -84,7 +117,7 @@ jobs:
           gh release download "v$COMPA_VERSION" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
           (cd "$dir" && grep " $asset\$" SHA256SUMS | sha256sum -c -)
           gh attestation verify "$dir/$asset" --repo kayiik/compa
-          if [ "$ext" = zip ]; then (cd "$dir" && unzip -q "$asset"); else tar -xzf "$dir/$asset" -C "$dir"; fi
+          if [ "$ext" = zip ]; then python -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$dir/$asset" "$dir"; else tar -xzf "$dir/$asset" -C "$dir"; fi
           kernel=$(find "$dir" -name "compa-kernel$exe" -type f | head -n 1)
           test -n "$kernel"
           echo "FACET_APP_KERNEL=$kernel" >> "$GITHUB_ENV"
@@ -103,19 +136,39 @@ jobs:
         run: go vet ./...
       - name: Build the App
         run: go build -o "${{ runner.temp }}" ./cmd/facet-app
-      # Reuse this job's real binaries and verified kernel. This is a small,
-      # explicitly requested smoke run, not another every-push browser matrix.
+      # Reuse this job's real binaries and verified kernel. Run automatically on
+      # pull requests touching App code/tests/CI, and on manual workflow_dispatch.
+      - name: Detect App browser smoke trigger
+        id: app_smoke
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            changed=$(gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[].filename')
+            if printf '%s\n' "$changed" | grep -Eq '^(internal/app/|cmd/facet-app/|tests/app/)|^(playwright\.config\.mjs|package\.json|package-lock\.json|\.github/workflows/ci\.yml)$'; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=false" >> "$GITHUB_OUTPUT"
       - name: Install the App smoke browser
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: steps.app_smoke.outputs.run == 'true'
         run: npx playwright install chromium --with-deps --only-shell
       - name: App browser smoke (local model and provider only)
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: steps.app_smoke.outputs.run == 'true'
         env:
           FACET_APP_BINARY: ${{ runner.temp }}/facet-app
         run: npm run test:app
       - name: Keep App browser failure evidence
-        if: failure() && github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        if: failure() && steps.app_smoke.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-browser-failure
           path: |
@@ -128,17 +181,135 @@ jobs:
       - name: Composer typecheck and build
         working-directory: remotion-composer
         run: node node_modules/typescript/bin/tsc
+      - name: Ensure the Remotion browser once
+        working-directory: remotion-composer
+        run: npx --no-install remotion browser ensure
       - name: Composer tests (source allowlist, contract, render)
         working-directory: remotion-composer
-        run: node --test "tests/*.test.mjs"
+        run: node --test --test-concurrency=1 "tests/*.test.mjs"
+      - name: Runtime example checks (canvas-frame and HyperFrames)
+        run: node --test "examples/*/check.mjs"
       - name: Third-party notices generator tests (current platform)
         run: python -m unittest discover -s scripts -p test_generate_notices.py -v
       - name: Release contract tests
         run: python -m unittest discover -s scripts -p test_release_contract.py -v
+      - name: Release archive reproducibility tests
+        run: python -m unittest discover -s scripts -p test_build_release.py -v
       - name: Website staging tests
         run: python -m unittest discover -s scripts -p test_stage_site.py -v
+      - name: Marketplace sync tests
+        run: python -m unittest discover -s scripts -p test_sync_marketplace.py -v
       - name: npm content and version checks (not binary distribution)
         run: node scripts/release-package-smoke.mjs
+
+  # The release-harness certification gate. Four propositions are accepted, so
+  # `validate` and `doctor` must exit 0. The exploratory drafts still exist and
+  # are exercised without certifying: every `run --exploratory` must exit 2
+  # (UNPROVEN), never 0. A 0 there would mean a draft silently became
+  # certifying; a 1 or 4 would mean a subject or the harness is broken. This job
+  # asserts the exact code rather than tolerating "not zero". Certifying runs
+  # are the Tester's, not the author's.
+  release-harness:
+    name: Release harness (accepted contracts, exploratory drafts)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            remotion-composer/package-lock.json
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install the App smoke browser
+        run: npx playwright install chromium --with-deps --only-shell
+      - name: Fetch the App's pinned Compa kernel (checksum and provenance verified)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="compa_0.0.3_linux_amd64.tar.gz"
+          dir="$RUNNER_TEMP/compa"
+          mkdir -p "$dir"
+          gh release download "v0.0.3" --repo kayiik/compa --pattern "$asset" --pattern SHA256SUMS --dir "$dir"
+          (cd "$dir" && grep " $asset\$" SHA256SUMS | sha256sum -c -)
+          gh attestation verify "$dir/$asset" --repo kayiik/compa
+          tar -xzf "$dir/$asset" -C "$dir"
+          kernel=$(find "$dir" -name compa-kernel -type f | head -n 1)
+          test -n "$kernel"
+          echo "FACET_APP_KERNEL=$kernel" >> "$GITHUB_ENV"
+      - name: Build the candidate binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/facet/bin"
+          mkdir -p "$out"
+          CGO_ENABLED=0 go build -trimpath -o "$out/facet" ./cmd/facet
+          CGO_ENABLED=0 go build -trimpath -o "$out/facet-app" ./cmd/facet-app
+          "$out/facet" version
+          echo "FACET_BIN=$out/facet" >> "$GITHUB_ENV"
+          echo "FACET_APP_BINARY=$out/facet-app" >> "$GITHUB_ENV"
+          echo "FACET_APP_FACET=$out/facet" >> "$GITHUB_ENV"
+      - name: Harness doctor (accepted contracts, expect 0)
+        shell: bash
+        run: |
+          set +e
+          npx --no-install release-harness doctor > "$RUNNER_TEMP/doctor.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/doctor.txt"
+          test "$code" -eq 0 || { echo "::error::doctor exited $code, expected 0 (four accepted contracts)"; exit 1; }
+          grep -q 'Can anything be certified right now?' "$RUNNER_TEMP/doctor.txt" || {
+            echo "::error::doctor did not report a certification state"
+            exit 1
+          }
+      - name: Accepted contracts and drafts are well-formed (expect 0)
+        shell: bash
+        run: |
+          set +e
+          npx --no-install release-harness validate > "$RUNNER_TEMP/validate.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/validate.txt"
+          test "$code" -eq 0 || { echo "::error::validate exited $code, expected 0 (contracts accepted)"; exit 1; }
+      - name: Exploratory runs (expect UNPROVEN 2, never PASS 0)
+        shell: bash
+        env:
+          FACET_RENDER: '0'
+        run: |
+          set -euo pipefail
+          for draft in facet-cli-core facet-app-http-security facet-offline-render-matrix facet-release-verdict-integrity; do
+            echo "::group::exploratory $draft"
+            set +e
+            npx --no-install release-harness run --binding ci --draft "$draft" --exploratory
+            code=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$code" -eq 0 ]; then
+              echo "::error::$draft exited 0; an exploratory run must never certify"
+              exit 1
+            fi
+            if [ "$code" -ne 2 ]; then
+              echo "::error::$draft exited $code, expected 2 (UNPROVEN)"
+              exit 1
+            fi
+          done
+      - name: Upload the sealed run evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-harness-runs
+          path: .release-harness/runs/
+          if-no-files-found: warn
+          retention-days: 14
 
   # Builds both products for all six targets on one runner, as the release
   # does (third-party notices included), and checks every archive against
@@ -149,14 +320,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Build core and app for every target
@@ -172,14 +343,14 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Build two releases for windows/amd64, this version and the next
@@ -206,14 +377,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Installer syntax

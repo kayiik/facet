@@ -59,7 +59,15 @@ export function facetMcpServers(config) {
 
 // Minimal MCP stdio client: newline-delimited JSON-RPC 2.0. Performs the
 // initialize handshake and lists every tool, following pagination cursors.
-export async function mcpListTools(command, args, { cwd, env, timeoutMs = 30000, protocolVersion = '2025-06-18' } = {}) {
+export function mcpListTools(command, args, options) {
+  return withMcpTools(command, args, options, ({ initialized, tools }) => ({
+    protocolVersion: initialized?.protocolVersion ?? null,
+    serverInfo: initialized?.serverInfo ?? null,
+    tools: tools.map(tool => tool?.name),
+  }));
+}
+
+export async function withMcpTools(command, args, { cwd, env, timeoutMs = 30000, protocolVersion = '2025-06-18' } = {}, inspect) {
   const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   let buffer = '', stderr = '', nextId = 1, failure = null;
@@ -119,10 +127,10 @@ export async function mcpListTools(command, args, { cwd, env, timeoutMs = 30000,
     do {
       const page = await request('tools/list', cursor ? { cursor } : {});
       if (!Array.isArray(page?.tools)) throw new Error('MCP tools/list returned no tools array');
-      tools.push(...page.tools.map(tool => tool?.name));
+      tools.push(...page.tools);
       cursor = page.nextCursor;
     } while (cursor && tools.length < 10000);
-    return { protocolVersion: initialized?.protocolVersion ?? null, serverInfo: initialized?.serverInfo ?? null, tools };
+    return await inspect({ initialized, tools, request });
   } finally {
     clearTimeout(timer);
     child.stdin.end();

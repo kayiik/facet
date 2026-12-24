@@ -19,6 +19,7 @@ import (
 )
 
 type gflowVideoRequest struct {
+	Provider       string  `json:"provider,omitempty"`
 	Prompt         string  `json:"prompt"`
 	Model          string  `json:"model,omitempty"`
 	Duration       float64 `json:"duration,omitempty"`
@@ -32,6 +33,7 @@ type gflowVideoRequest struct {
 }
 
 type gflowImageRequest struct {
+	Provider       string `json:"provider,omitempty"`
 	Prompt         string `json:"prompt"`
 	Model          string `json:"model,omitempty"`
 	AspectRatio    string `json:"aspect_ratio,omitempty"`
@@ -54,7 +56,8 @@ func doGFlowVideoContext(ctx context.Context, op string, data []byte) (any, []st
 	if strings.TrimSpace(r.Prompt) == "" {
 		return nil, nil, failure("invalid_request", "prompt is required", nil)
 	}
-	if r.Model == "" {
+	r.Provider = gflowProviderID(r.Provider, "flow")
+	if r.Model == "" && r.Provider == "flow" {
 		r.Model = "veo-3.1"
 	}
 	if r.Duration == 0 {
@@ -66,22 +69,22 @@ func doGFlowVideoContext(ctx context.Context, op string, data []byte) (any, []st
 	if r.Resolution == "" {
 		r.Resolution = "1080p"
 	}
-	if r.Model != "veo-3.1" || !slices.Contains([]float64{4, 6, 8, 10}, r.Duration) ||
+	if !slices.Contains([]float64{4, 6, 8, 10}, r.Duration) ||
 		!slices.Contains([]string{"landscape", "portrait", "square"}, r.AspectRatio) ||
 		!slices.Contains([]string{"720p", "1080p", "4k"}, r.Resolution) {
-		return nil, nil, failure("invalid_request", "gflow video requires model veo-3.1, duration 4/6/8/10, aspect landscape/portrait/square, and resolution 720p/1080p/4k", nil)
+		return nil, nil, failure("invalid_request", "gflow video requires duration 4/6/8/10, aspect landscape/portrait/square, and resolution 720p/1080p/4k", nil)
 	}
 	timeout, err := cloudTimeout(r.TimeoutSeconds, 300)
 	if err != nil {
 		return nil, nil, err
 	}
 	if op == "estimate" {
-		return gflowEstimate("gflow_video_generate", r.Mock), nil, nil
+		return gflowEstimate("gflow_video_generate", r.Mock, r.Provider), nil, nil
 	}
 	if r.OutputPath == "" {
 		r.OutputPath = defaultOutput(ctx, "gflow_video.mp4")
 	}
-	res := map[string]any{"provider": "google_flow", "model": r.Model, "prompt": r.Prompt,
+	res := map[string]any{"provider": r.Provider, "model": r.Model, "prompt": r.Prompt,
 		"duration": r.Duration, "aspect_ratio": r.AspectRatio, "resolution": r.Resolution,
 		"output": r.OutputPath, "mock": r.Mock}
 	if r.Mock {
@@ -93,19 +96,13 @@ func doGFlowVideoContext(ctx context.Context, op string, data []byte) (any, []st
 		}
 		return res, nil, nil
 	}
-	args := []string{"video", "-d", fmt.Sprint(int(r.Duration)), "-a", r.AspectRatio, "-r", r.Resolution}
-	if r.StartFrame != "" {
-		args = append(args, "--start", r.StartFrame)
-	}
-	if r.EndFrame != "" {
-		args = append(args, "--end", r.EndFrame)
-	}
-	outputs, err := generateGFlowContext(ctx, args, r.Prompt, "video", r.OutputPath, 1, timeout)
+	provider, err := mediaProvider("video")
 	if err != nil {
 		return nil, nil, err
 	}
-	res["outputs"] = outputs
-	return res, nil, nil
+	return publishGFlow(ctx, "video", r.OutputPath, 1, timeout, res, func(ctx context.Context, stage string) ([]gflowMedia, []string, error) {
+		return provider.GenerateVideo(ctx, stage, r)
+	})
 }
 
 func doGFlowImage(op string, data []byte) (any, []string, error) {
@@ -120,7 +117,8 @@ func doGFlowImageContext(ctx context.Context, op string, data []byte) (any, []st
 	if strings.TrimSpace(r.Prompt) == "" {
 		return nil, nil, failure("invalid_request", "prompt is required", nil)
 	}
-	if r.Model == "" {
+	r.Provider = gflowProviderID(r.Provider, "flow")
+	if r.Model == "" && r.Provider == "flow" {
 		r.Model = "narwhal"
 	}
 	if r.AspectRatio == "" {
@@ -129,21 +127,20 @@ func doGFlowImageContext(ctx context.Context, op string, data []byte) (any, []st
 	if r.Count == 0 {
 		r.Count = 1
 	}
-	if !slices.Contains([]string{"narwhal", "harbor_seal", "gem_pix_2"}, r.Model) ||
-		!slices.Contains([]string{"landscape", "portrait", "square", "4:3", "3:4"}, r.AspectRatio) || r.Count < 1 || r.Count > 4 {
-		return nil, nil, failure("invalid_request", "gflow image requires model narwhal/harbor_seal/gem_pix_2, aspect landscape/portrait/square/4:3/3:4, and count 1-4", nil)
+	if !slices.Contains([]string{"landscape", "portrait", "square", "4:3", "3:4"}, r.AspectRatio) || r.Count < 1 || r.Count > 4 {
+		return nil, nil, failure("invalid_request", "gflow image requires aspect landscape/portrait/square/4:3/3:4, and count 1-4", nil)
 	}
 	timeout, err := cloudTimeout(r.TimeoutSeconds, 180)
 	if err != nil {
 		return nil, nil, err
 	}
 	if op == "estimate" {
-		return gflowEstimate("gflow_image_generate", r.Mock), nil, nil
+		return gflowEstimate("gflow_image_generate", r.Mock, r.Provider), nil, nil
 	}
 	if r.OutputPath == "" {
 		r.OutputPath = defaultOutput(ctx, "gflow_image.png")
 	}
-	res := map[string]any{"provider": "google_flow", "model": r.Model, "prompt": r.Prompt,
+	res := map[string]any{"provider": r.Provider, "model": r.Model, "prompt": r.Prompt,
 		"aspect_ratio": r.AspectRatio, "output": r.OutputPath, "mock": r.Mock}
 	if r.Mock {
 		if err := gflowSafeOutput(r.OutputPath); err != nil {
@@ -154,21 +151,18 @@ func doGFlowImageContext(ctx context.Context, op string, data []byte) (any, []st
 		}
 		return res, nil, nil
 	}
-	args := []string{"image", "-a", r.AspectRatio, "-m", r.Model, "-c", fmt.Sprint(r.Count)}
-	if r.ReferenceImage != "" {
-		args = append(args, "--ref", r.ReferenceImage)
-	}
-	outputs, err := generateGFlowContext(ctx, args, r.Prompt, "image", r.OutputPath, r.Count, timeout)
+	provider, err := mediaProvider("image")
 	if err != nil {
 		return nil, nil, err
 	}
-	res["outputs"] = outputs
-	return res, nil, nil
+	return publishGFlow(ctx, "image", r.OutputPath, r.Count, timeout, res, func(ctx context.Context, stage string) ([]gflowMedia, []string, error) {
+		return provider.GenerateImage(ctx, stage, r)
+	})
 }
 
-func gflowEstimate(operation string, mock bool) map[string]any {
+func gflowEstimate(operation string, mock bool, provider string) map[string]any {
 	res := estimateResult([]string{operation})
-	res["provider"] = "google_flow"
+	res["provider"] = provider
 	res["network"] = !mock
 	res["mock"] = mock
 	res["cost_known"] = mock
@@ -245,11 +239,96 @@ func gflowSafeOutput(path string) error {
 	return nil
 }
 
-func generateGFlow(args []string, prompt, kind, output string, count int, timeout time.Duration) (_ []gflowOutput, resultErr error) {
-	return generateGFlowContext(context.Background(), args, prompt, kind, output, count, timeout)
+// MediaProvider generates media once and returns the assets saved in the supplied staging directory.
+type MediaProvider interface {
+	GenerateImage(context.Context, string, gflowImageRequest) ([]gflowMedia, []string, error)
+	GenerateVideo(context.Context, string, gflowVideoRequest) ([]gflowMedia, []string, error)
+	GenerateAudio(context.Context, string, gflowAudioRequest) ([]gflowMedia, []string, error)
+}
+type cliMediaProvider struct{ binary string }
+
+func mediaProvider(kind string) (MediaProvider, error) {
+	if endpoint := os.Getenv("FACET_GFLOW_URL"); endpoint != "" && kind != "audio" {
+		return httpMediaProvider{endpoint: strings.TrimRight(endpoint, "/")}, nil
+	}
+	bin, err := lookPath("gflow")
+	if err != nil {
+		return nil, failure("dependency_missing", "gflow CLI is required; install and authenticate it", nil)
+	}
+	return cliMediaProvider{binary: bin}, nil
 }
 
-func generateGFlowContext(caller context.Context, args []string, prompt, kind, output string, count int, timeout time.Duration) (_ []gflowOutput, resultErr error) {
+func gflowProviderID(id, fallback string) string {
+	if id != "" {
+		return id
+	}
+	if p := os.Getenv("GFLOW_PROVIDER"); p != "" {
+		return p
+	}
+	return fallback
+}
+
+type gflowAudioRequest struct {
+	Prompt         string `json:"prompt"`
+	Provider       string `json:"provider,omitempty"`
+	OutputPath     string `json:"output_path,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+}
+
+func doGFlowAudioContext(ctx context.Context, op string, data []byte) (any, []string, error) {
+	var r gflowAudioRequest
+	if err := decode(data, &r); err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(r.Prompt) == "" {
+		return nil, nil, failure("invalid_request", "prompt is required", nil)
+	}
+	r.Provider = gflowProviderID(r.Provider, "gemini")
+	timeout, err := cloudTimeout(r.TimeoutSeconds, 720)
+	if err != nil {
+		return nil, nil, err
+	}
+	if op == "estimate" {
+		return gflowEstimate("gflow_audio_generate", false, r.Provider), nil, nil
+	}
+	if r.OutputPath == "" {
+		r.OutputPath = defaultOutput(ctx, "gflow_audio.mp3")
+	}
+	res := map[string]any{"output": r.OutputPath, "provider": r.Provider, "prompt": r.Prompt}
+	provider, err := mediaProvider("audio")
+	if err != nil {
+		return nil, nil, err
+	}
+	return publishGFlow(ctx, "audio", r.OutputPath, 1, timeout, res, func(ctx context.Context, stage string) ([]gflowMedia, []string, error) {
+		return provider.GenerateAudio(ctx, stage, r)
+	})
+}
+
+func (p cliMediaProvider) GenerateAudio(ctx context.Context, stage string, r gflowAudioRequest) ([]gflowMedia, []string, error) {
+	// gflow audio has no model flag. Its adapter selects the music model.
+	return runGFlowCLI(ctx, p.binary, stage, []string{"audio", "-P", r.Provider}, r.Prompt)
+}
+
+func (p cliMediaProvider) GenerateVideo(ctx context.Context, stage string, r gflowVideoRequest) ([]gflowMedia, []string, error) {
+	args := []string{"video", "-P", r.Provider, "-m", r.Model, "-d", fmt.Sprint(int(r.Duration)), "-a", r.AspectRatio, "-r", r.Resolution}
+	if r.StartFrame != "" {
+		args = append(args, "--start", r.StartFrame)
+	}
+	if r.EndFrame != "" {
+		args = append(args, "--end", r.EndFrame)
+	}
+	return runGFlowCLI(ctx, p.binary, stage, args, r.Prompt)
+}
+
+func (p cliMediaProvider) GenerateImage(ctx context.Context, stage string, r gflowImageRequest) ([]gflowMedia, []string, error) {
+	args := []string{"image", "-P", r.Provider, "-a", r.AspectRatio, "-m", r.Model, "-c", fmt.Sprint(r.Count)}
+	if r.ReferenceImage != "" {
+		args = append(args, "--ref", r.ReferenceImage)
+	}
+	return runGFlowCLI(ctx, p.binary, stage, args, r.Prompt)
+}
+
+func gflowTargets(output string, count int) ([]string, error) {
 	targets := make([]string, count)
 	for i := range targets {
 		targets[i] = output
@@ -261,20 +340,24 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 			return nil, err
 		}
 	}
-	bin, err := lookPath("gflow")
+	return targets, nil
+}
+
+func publishGFlow(caller context.Context, kind, output string, count int, timeout time.Duration, res map[string]any, generate func(context.Context, string) ([]gflowMedia, []string, error)) (_ any, warnings []string, resultErr error) {
+	targets, err := gflowTargets(output, count)
 	if err != nil {
-		return nil, failure("dependency_missing", "gflow CLI is required; install and authenticate it or explicitly set mock=true", nil)
+		return nil, nil, err
 	}
 	if err := outputPath(output, true, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parent, err := filepath.Abs(filepath.Dir(output))
 	if err != nil {
-		return nil, failure("invalid_request", "invalid output directory", nil)
+		return nil, nil, failure("invalid_request", "invalid output directory", nil)
 	}
 	stage, err := os.MkdirTemp(parent, ".gflow-*")
 	if err != nil {
-		return nil, failure("command_failed", "could not create gflow staging directory", nil)
+		return nil, nil, failure("command_failed", "could not create gflow staging directory", nil)
 	}
 	quarantine := false
 	defer func() {
@@ -295,71 +378,43 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 	// Resolve both sides of containment, including Windows short-name ancestors.
 	canonicalStage, err := filepath.EvalSymlinks(stage)
 	if err != nil {
-		return nil, failure("command_failed", "could not resolve gflow staging directory", nil)
+		return nil, nil, failure("command_failed", "could not resolve gflow staging directory", nil)
 	}
 	root, err := os.OpenRoot(stage)
 	if err != nil {
-		return nil, failure("command_failed", "could not open gflow staging directory", nil)
+		return nil, nil, failure("command_failed", "could not open gflow staging directory", nil)
 	}
 	defer root.Close()
 	ctx, cancel := context.WithTimeout(caller, timeout)
 	defer cancel()
-	// -o is a directory in the public CLI. Never retry through a second transport.
-	args = append(args, "-o", stage, "--json", "--", prompt)
-	cmd := newCommand(ctx, bin, args...)
-	cmd.WaitDelay = time.Second
-	var stdout gflowStdout
-	cmd.Stdout = &stdout
-	// Provider diagnostics may contain credentials or signed URLs, so stderr is
-	// NOT passed through — but the provider's own error line is the only thing
-	// that explains a failure, and discarding it entirely left every failure
-	// reading the same way.
-	//
-	// Verified: an auth problem in the gflow CLI reported
-	//
-	//	Error: generation failed (500): CAPTCHA_FAILED: Cannot access contents
-	//	of the page. Extension manifest must request permission...
-	//
-	// and Facet reported "gflow CLI failed; check provider authentication and
-	// availability" — true, unactionable, and identical to what a quota
-	// exhaustion or a network outage would say.
-	//
-	// Captured to a bounded buffer and mined for the CLI's own "Error:" line,
-	// which is prose the CLI prints for a human. Anything token-shaped is
-	// dropped rather than relayed.
-	var stderr boundedBuffer
-	cmd.Stderr = &stderr
 	quarantine = true
-	runErr := cmd.Run()
-	if stdout.overflow {
-		return nil, failure("provider_response_invalid", "gflow stdout exceeded the 1 MiB limit; no retry was attempted", nil)
+	media, warnings, err := generate(ctx, stage)
+	if err != nil {
+		return nil, nil, err
 	}
-	if runErr != nil {
-		if ctx.Err() != nil {
-			return nil, failure("command_timeout", "gflow timed out; generation may still be running; no retry was attempted", nil)
+	if kind == "audio" && len(media) > count {
+		// Music adapters may return several tracks from a single prompt.
+		count = len(media)
+		targets, err = gflowTargets(output, count)
+		if err != nil {
+			return nil, nil, err
 		}
-		if errors.Is(runErr, exec.ErrWaitDelay) {
-			return nil, failure("command_timeout", "gflow output pipes did not close after CLI exit; no retry was attempted", nil)
-		}
-		msg := "gflow CLI failed; check provider authentication and availability; no retry was attempted"
-		if reason := providerErrorLine(stderr.String()); reason != "" {
-			msg = "gflow CLI failed: " + reason + "; no retry was attempted"
-		}
-		return nil, failure("command_failed", msg, nil)
 	}
-	var media []gflowMedia
-	// gflow v1.0.0 prints polling dots on stdout during video upscaling, even --json.
-	// Strip only that known prefix; Unmarshal still rejects prose and trailing JSON.
-	response := bytes.TrimLeft(stdout.data.Bytes(), ". \t\r\n")
-	if err := json.Unmarshal(response, &media); err != nil || len(media) != count {
-		return nil, failure("provider_response_invalid", "gflow must return a JSON media array matching the requested count; no retry was attempted", nil)
+	if len(media) == 0 || len(media) > count || (len(media) != count && len(warnings) == 0) {
+		return nil, nil, failure("provider_response_invalid", "unexpected number of saved gflow assets", nil)
 	}
+	count = len(media)
+	targets = targets[:count]
 	outputs := make([]gflowOutput, count)
 	seen := make(map[string]bool, count)
 	// Validate every artifact before replacing any requested output.
 	for i, item := range media {
-		if item.ID == "" || item.Type != kind || !strings.HasPrefix(item.MIMEType, kind+"/") || item.LocalPath == "" || seen[item.ID] {
-			return nil, failure("provider_response_invalid", "gflow returned incomplete or inconsistent media metadata", nil)
+		if kind == "audio" && item.ID == "" {
+			item.ID = fmt.Sprintf("track-%d", i+1)
+		}
+		validType := item.Type == kind || (kind == "audio" && item.Type == "video")
+		if item.ID == "" || !validType || item.LocalPath == "" || seen[item.ID] {
+			return nil, nil, failure("provider_response_invalid", "gflow returned incomplete or inconsistent media metadata", nil)
 		}
 		seen[item.ID] = true
 		source := item.LocalPath
@@ -368,15 +423,15 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 		}
 		resolved, err := filepath.EvalSymlinks(source)
 		if err != nil {
-			return nil, failure("provider_response_invalid", "gflow returned an inaccessible local_path", nil)
+			return nil, nil, failure("provider_response_invalid", "gflow returned an inaccessible local_path", nil)
 		}
 		rel, err := filepath.Rel(canonicalStage, resolved)
 		if err != nil || !filepath.IsLocal(rel) {
-			return nil, failure("provider_response_invalid", "gflow local_path escapes its staging directory", nil)
+			return nil, nil, failure("provider_response_invalid", "gflow local_path escapes its staging directory", nil)
 		}
 		info, err := os.Stat(resolved)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return nil, failure("provider_response_invalid", "gflow local_path must name a nonempty regular file", nil)
+			return nil, nil, failure("provider_response_invalid", "gflow local_path must name a nonempty regular file", nil)
 		}
 		media[i].LocalPath = rel
 		// Report the media type of the BYTES, not the provider's claim about
@@ -385,9 +440,15 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 		// that trusts it — and the host validates artifact metadata. Detection
 		// reads the file's own signature; the provider's value is kept only
 		// when the bytes do not identify themselves.
+		if !strings.HasPrefix(item.MIMEType, item.Type+"/") && !(kind == "audio" && item.MIMEType == "") {
+			return nil, nil, failure("provider_response_invalid", "gflow returned an invalid media type", nil)
+		}
 		mime := item.MIMEType
 		if detected := detectMediaType(resolved); detected != "" {
 			mime = detected
+		}
+		if mime == "" {
+			return nil, nil, failure("provider_response_invalid", "could not identify gflow audio asset", nil)
 		}
 		outputs[i] = gflowOutput{ID: item.ID, Type: item.Type, MIMEType: mime, Output: targets[i], SourceFile: filepath.ToSlash(rel)}
 	}
@@ -395,12 +456,12 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 	for i, item := range media {
 		source, err := root.Open(item.LocalPath)
 		if err != nil {
-			return nil, failure("command_failed", "could not open gflow artifact", nil)
+			return nil, nil, failure("command_failed", "could not open gflow artifact", nil)
 		}
 		temp, err := os.CreateTemp(parent, ".gflow-copy-*")
 		if err != nil {
 			source.Close()
-			return nil, failure("command_failed", "could not stage gflow artifact copy", nil)
+			return nil, nil, failure("command_failed", "could not stage gflow artifact copy", nil)
 		}
 		defer os.Remove(temp.Name())
 		copies[i] = temp.Name()
@@ -409,18 +470,19 @@ func generateGFlowContext(caller context.Context, args []string, prompt, kind, o
 		source.Close()
 		closeErr := temp.Close()
 		if copyErr != nil || closeErr != nil {
-			return nil, failure("command_failed", "could not copy gflow artifact", nil)
+			return nil, nil, failure("command_failed", "could not copy gflow artifact", nil)
 		}
 		if err := gflowSafeOutput(targets[i]); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		outputs[i].SHA256 = hex.EncodeToString(hash.Sum(nil))
 	}
 	if err := publishFileSet(copies, targets, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	quarantine = false
-	return outputs, nil
+	res["outputs"] = outputs
+	return res, warnings, nil
 }
 
 // emptyDir reports whether dir exists and holds nothing. Anything else —
@@ -540,4 +602,71 @@ func looksSecret(line string) bool {
 		}
 	}
 	return false
+}
+
+func runGFlowCLI(ctx context.Context, bin, stage string, args []string, prompt string) ([]gflowMedia, []string, error) {
+	// -o is a directory in the public CLI. Never retry through a second transport.
+	args = append(args, "-o", stage, "--json", "--", prompt)
+	cmd := newCommand(ctx, bin, args...)
+	cmd.WaitDelay = time.Second
+	var stdout gflowStdout
+	cmd.Stdout = &stdout
+	// Provider diagnostics may contain credentials or signed URLs, so stderr is
+	// NOT passed through — but the provider's own error line is the only thing
+	// that explains a failure, and discarding it entirely left every failure
+	// reading the same way.
+	//
+	// Verified: an auth problem in the gflow CLI reported
+	//
+	//	Error: generation failed (500): CAPTCHA_FAILED: Cannot access contents
+	//	of the page. Extension manifest must request permission...
+	//
+	// and Facet reported "gflow CLI failed; check provider authentication and
+	// availability" — true, unactionable, and identical to what a quota
+	// exhaustion or a network outage would say.
+	//
+	// Captured to a bounded buffer and mined for the CLI's own "Error:" line,
+	// which is prose the CLI prints for a human. Anything token-shaped is
+	// dropped rather than relayed.
+	var stderr boundedBuffer
+	cmd.Stderr = &stderr
+
+	runErr := cmd.Run()
+	if stdout.overflow {
+		return nil, nil, failure("provider_response_invalid", "gflow stdout exceeded the 1 MiB limit; no retry was attempted", nil)
+	}
+	if runErr != nil {
+		if ctx.Err() != nil {
+			return nil, nil, failure("command_timeout", "gflow timed out; generation may still be running; no retry was attempted", nil)
+		}
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			return nil, nil, failure("command_timeout", "gflow output pipes did not close after CLI exit; no retry was attempted", nil)
+		}
+		var saved []gflowMedia
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) && args[0] != "audio" && json.Unmarshal(stdout.data.Bytes(), &saved) == nil && len(saved) > 0 {
+			return saved, []string{"gflow exited with an error after saving media; only confirmed outputs were published"}, nil
+		}
+		msg := "gflow CLI failed; check provider authentication and availability; no retry was attempted"
+		if reason := providerErrorLine(stderr.String()); reason != "" {
+			msg = "gflow CLI failed: " + reason + "; no retry was attempted"
+		}
+		return nil, nil, failure("command_failed", msg, nil)
+	}
+
+	var media []gflowMedia
+	var errDecode error
+	if args[0] == "audio" {
+		var result struct {
+			Assets []gflowMedia `json:"assets"`
+		}
+		errDecode = json.Unmarshal(stdout.data.Bytes(), &result)
+		media = result.Assets
+	} else {
+		errDecode = json.Unmarshal(stdout.data.Bytes(), &media)
+	}
+	if errDecode != nil {
+		return nil, nil, failure("provider_response_invalid", "gflow stdout was not valid media JSON", nil)
+	}
+	return media, nil, nil
 }

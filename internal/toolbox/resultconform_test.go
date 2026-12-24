@@ -1,6 +1,7 @@
 package toolbox
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +84,8 @@ func (o offlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	host, path := req.URL.Host, req.URL.Path
 	switch {
+	case host == "freesound.org" && path == "/apiv2/search/":
+		return respond("application/json", []byte(`{"results":[]}`))
 	case host == "api.pexels.com" && path == "/videos/search":
 		return respond("application/json", []byte(`{"total_results":1,"videos":[{"id":7,"duration":2,"url":"https://www.pexels.com/video/7","user":{"name":"Ada"},"video_files":[{"id":1,"quality":"hd","width":320,"height":240,"fps":24,"link":"https://media.example.test/pexels.mp4"}]}]}`))
 	case host == "pixabay.com" && path == "/api/videos/":
@@ -168,15 +172,26 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 	for _, key := range []string{"PEXELS_API_KEY", "PIXABAY_API_KEY", "FACET_PIPER_MODEL", hyperframesEnv} {
 		t.Setenv(key, "")
 	}
+	// Resolution falls back to the installed runtime under Facet's home;
+	// isolate it so a developer machine's ~/.facet cannot change what a
+	// scaffold copies (or which components report configured).
+	t.Setenv("FACET_HOME", t.TempDir())
 	out := func(name string) string { return filepath.Join(f.dir, "out", name) }
 	target := map[string]any{"width": 240, "height": 320, "fps": 24, "fit": "cover", "video_codec": "h264", "pixel_format": "yuv420p", "audio_codec": "aac", "audio_sample_rate": 48000, "audio_channels": 2}
 	req := func(v map[string]any) func(*testing.T) any { return func(*testing.T) any { return v } }
 
 	cases := []conformCase{
+		{name: "reference_analyze", tool: "reference_analyze", request: req(map[string]any{"input": f.video, "output_dir": out("reference")}), artifacts: 2},
+		{name: "sfx_generate", tool: "sfx_generate", request: req(map[string]any{"kind": "stamp", "output_path": out("stamp.wav")}), artifacts: 1},
+		{name: "sfx_search", tool: "sfx_search", setup: func(t *testing.T) { t.Setenv("FREESOUND_API_KEY", "offline") }, request: req(map[string]any{"query": "waves"}), artifacts: 0},
+		{name: "page_capture", tool: "page_capture", request: func(t *testing.T) any {
+			return map[string]any{"url": captureFixture(t), "output_path": out("capture.png")}
+		}, artifacts: 1},
 		{name: "media_probe", tool: "media_probe", request: req(map[string]any{"input": f.video}), artifacts: 0},
 		{name: "audio_probe", tool: "audio_probe", request: req(map[string]any{"input_path": f.video}), artifacts: 0},
 		{name: "frame_sample", tool: "frame_sample", request: req(map[string]any{"input": f.video, "output_dir": out("frames"), "strategy": map[string]any{"type": "uniform", "count": 2}}), artifacts: 2},
 		{name: "scene_detect", tool: "scene_detect", request: req(map[string]any{"input_path": f.video, "output_path": out("scenes.json"), "threshold": 0.2}), artifacts: 1},
+		{name: "scene3d_contact", tool: "scene3d_contact", request: req(map[string]any{"input_path": filepath.Join("..", "..", "fixtures", "human-motion", "hero.gltf"), "take": "kick", "fps": 30.0, "support_joint": "foot_L", "support_start_frame": 0, "support_end_frame": 10, "foot_joint": "foot_R", "ball_joint": "toe_R", "foot_radius": 0.0, "ball_radius": 0.0, "impact_frame": 10, "tolerance": 0.005}), artifacts: 0},
 		{name: "visual_qa/probe", tool: "visual_qa", request: req(map[string]any{"operation": "probe", "input_path": f.video, "expected": map[string]any{"width": 320, "has_audio": true}}), artifacts: 0},
 		{name: "visual_qa/review", tool: "visual_qa", request: req(map[string]any{"operation": "review", "input_path": f.video, "output_dir": out("qa"), "timestamps": []float64{0.5, 1.0}}), artifacts: 2},
 		{name: "visual_qa/audio_levels", tool: "visual_qa", request: req(map[string]any{"operation": "audio_levels", "input_path": f.video, "timestamps": []float64{0.2}}), artifacts: 0},
@@ -205,6 +220,7 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "silence_cutter/remove", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("trimmed.mp4"), "mode": "remove", "silence_threshold_db": -30}), artifacts: 1},
 		{name: "silence_cutter/speed_up", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("faster.mp4"), "mode": "speed_up", "silence_threshold_db": -30}), artifacts: 1},
 		{name: "silence_cutter/mark", tool: "silence_cutter", request: req(map[string]any{"input_path": f.speech, "output_path": out("silences.json"), "mode": "mark", "silence_threshold_db": -30}), artifacts: 1},
+		{name: "canvas_compose/doctor", tool: "canvas_compose", request: req(map[string]any{"operation": "doctor"}), artifacts: 0},
 		{name: "hyperframes_compose/doctor", tool: "hyperframes_compose", request: req(map[string]any{"operation": "doctor"}), artifacts: 0},
 		{name: "hyperframes_compose/scaffold_workspace", tool: "hyperframes_compose", request: req(map[string]any{"operation": "scaffold_workspace", "workspace_path": out("hf-scaffold")}), artifacts: 2},
 		{name: "hyperframes_compose/lint", tool: "hyperframes_compose", setup: func(t *testing.T) { fakeHyperFrames(t, f.video) }, request: req(map[string]any{"operation": "lint", "workspace_path": f.dir}), artifacts: 0},
@@ -226,15 +242,32 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "sora_video", tool: "sora_video", request: req(map[string]any{"prompt": "waves", "mock": true, "output_path": out("sora.mp4")}), artifacts: 1},
 		{name: "gflow_video/mock", tool: "gflow_video", request: req(map[string]any{"prompt": "waves", "mock": true, "output_path": out("gflow-mock.mp4")}), artifacts: 1},
 		{name: "gflow_video/cli", tool: "gflow_video", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "waves", "output_path": out("gflow.mp4")}), artifacts: 1},
+		{name: "gflow_audio/cli", tool: "gflow_audio", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "piano", "output_path": out("music.mp3")}), artifacts: 1},
 		{name: "gflow_image/mock", tool: "gflow_image", request: req(map[string]any{"prompt": "a logo", "mock": true, "output_path": out("gflow-mock.png")}), artifacts: 1},
 		{name: "gflow_image/cli", tool: "gflow_image", setup: func(t *testing.T) { fakeGFlow(t, "success") }, request: req(map[string]any{"prompt": "a logo", "count": 2, "output_path": out("gflow.png")}), artifacts: 2},
 		{name: "color_grade", tool: "color_grade", request: req(map[string]any{"input_path": f.video, "output_path": out("graded.mp4"), "profile": "neutral"}), artifacts: 1},
+		{name: "recipe_search", tool: "recipe_search", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"query": "kinetic"}), artifacts: 0},
+		{name: "recipe_describe", tool: "recipe_describe", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"id": "kinetic-title"}), artifacts: 0},
+		{name: "recipe_install", tool: "recipe_install", setup: func(t *testing.T) { mockRecipeRegistry(t) }, request: req(map[string]any{"pack": "launch-kinetic"}), artifacts: 0},
 		{name: "image_selector", tool: "image_selector", request: req(map[string]any{"prompt": "a lighthouse", "aspect_ratio": "16:9"}), artifacts: 0},
 		{name: "video_selector", tool: "video_selector", request: req(map[string]any{"prompt": "waves", "duration": 5}), artifacts: 0},
 		{name: "script_check", tool: "script_check", request: req(map[string]any{"script": map[string]any{"total_duration_seconds": 10, "sections": []any{
 			map[string]any{"id": "hook", "text": "Why is the sky blue? Sunlight scatters off the air.", "start_seconds": 0, "end_seconds": 4},
 			map[string]any{"id": "body", "text": "Blue light scatters most, so it reaches your eye from every direction.", "start_seconds": 4, "end_seconds": 10},
 		}}, "structure": map[string]any{"beats": []any{map[string]any{"id": "hook", "share": 0.3}, map[string]any{"id": "body", "share": 0.7}}}}), artifacts: 0},
+		{name: "scene3d_inspect", tool: "scene3d_inspect", request: req(map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")}), artifacts: 0},
+		{name: "prop_create", tool: "prop_create", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: req(map[string]any{"program": "cube = box(1,1,1)\n", "output_path": out("cube.glb"), "inspect": true}), artifacts: 1},
+		{name: "prop_inspect", tool: "prop_inspect", setup: func(t *testing.T) { fakePropTools(t, true, true) },
+			request: func(t *testing.T) any {
+				glb := out("inspect-cube.glb")
+				if err := os.WriteFile(glb, propTestGLB(t), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return map[string]any{"input_path": glb, "weld": true, "inspect": true, "output_path": out("welded.json")}
+			}, artifacts: 1},
+		{name: "scene3d_prepare", tool: "scene3d_prepare", request: req(map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": out("prepared-scene3d.json")}), artifacts: 0},
+		{name: "scene3d_replay", tool: "scene3d_replay", request: req(map[string]any{"package_path": filepath.Join("..", "..", "fixtures", "portable-replay", "package.json")}), artifacts: 0},
 		{name: "plan_check", tool: "plan_check", request: req(map[string]any{"scene_plan": map[string]any{"scenes": []any{
 			map[string]any{"id": "s1", "type": "hero_title", "start_seconds": 0, "end_seconds": 3},
 			map[string]any{"id": "s2", "type": "bar_chart", "start_seconds": 3, "end_seconds": 8},
@@ -271,6 +304,73 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 			assertArtifacts(t, c.tool, env, c.artifacts)
 		})
 	}
+}
+
+// mockRecipeRegistry serves a registry index and one pack archive on
+// loopback, and points the recipe tools at it, so their conformance runs
+// never reach a network. The pack ships no package.json, so install needs
+// no npm step.
+func mockRecipeRegistry(t *testing.T) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	manifest, err := json.Marshal(map[string]any{
+		"schema_version": 1, "id": "kinetic-title", "pack": "launch-kinetic",
+		"version": "0.2.0", "title": "Kinetic Title", "summary": "Big type that punches in.",
+		"contract": "hyperframes", "entry": "src/index.js", "license": "Apache-2.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw, err := w.Create("kinetic-title/recipe.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(manifest); err != nil {
+		t.Fatal(err)
+	}
+	fw, err = w.Create("kinetic-title/src/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("// kinetic-title\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	archive := buf.Bytes()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema_version": 1,
+				"packs": []any{map[string]any{
+					"id": "launch-kinetic", "version": "0.2.0", "title": "Launch Kinetic",
+					"summary": "Kinetic typography for launch reels.", "license": "Apache-2.0",
+					"archive_url": "http://" + r.Host + "/packs/launch-kinetic.zip",
+					"sha256":      hex.EncodeToString(sum[:]),
+					"size_bytes":  len(archive),
+					"recipes": []any{map[string]any{
+						"id": "kinetic-title", "pack": "launch-kinetic", "version": "0.2.0",
+						"title": "Kinetic Title", "summary": "Big type that punches in.",
+						"contract": "hyperframes", "tags": []string{"kinetic", "title"},
+						"shapes": []string{"hero_title"}, "default_fps": 30, "license": "Apache-2.0",
+					}},
+				}},
+			})
+		case "/packs/launch-kinetic.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FACET_RECIPES_REGISTRY_URL", server.URL+"/index.json")
+	t.Setenv("FACET_HOME", t.TempDir())
 }
 
 // assertResultConforms validates a result, in its JSON form, against the

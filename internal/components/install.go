@@ -19,7 +19,12 @@ import (
 	"github.com/kayiik/facet/internal/toolbox"
 )
 
-const hyperframesVersion = "0.8.46"
+const (
+	hyperframesVersion = "0.10.40"
+	// gsapVersion is the GSAP release staged beside HyperFrames and vendored
+	// into scaffolded compositions, so they render offline with no CDN.
+	gsapVersion = "3.15.1"
+)
 
 // Options say how to install.
 type Options struct {
@@ -56,6 +61,9 @@ type receipt struct {
 	Platform    string    `json:"platform"`
 	InstalledAt time.Time `json:"installed_at"`
 	Sources     []string  `json:"sources,omitempty"`
+	// Digests are the pinned SHA-256 of each source, in the same order:
+	// the provenance a later audit checks the installed bytes against.
+	Digests []string `json:"digests,omitempty"`
 	// Also lists other paths under dependencies the component owns.
 	Also []string `json:"also,omitempty"`
 }
@@ -209,8 +217,9 @@ func install(ctx context.Context, c Component, deps string, opts Options) error 
 	}
 	r := receipt{Component: c.ID, Version: c.Version, Platform: platform, InstalledAt: time.Now().UTC()}
 	switch c.ID {
-	case "node", "ffmpeg", "browser":
-		pins := map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins}[c.ID]
+	case "node", "ffmpeg", "browser", "bonedry", "sculta", "hullyeah":
+		pins := map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins,
+			"bonedry": bonedryPins, "sculta": scultaPins, "hullyeah": hullyeahPins}[c.ID]
 		for _, d := range pins[platform] {
 			file, err := fetch(ctx, d, downloads, opts)
 			if err != nil {
@@ -220,6 +229,7 @@ func install(ctx context.Context, c Component, deps string, opts Options) error 
 				return err
 			}
 			r.Sources = append(r.Sources, d.URL)
+			r.Digests = append(r.Digests, d.SHA256)
 		}
 	case "remotion":
 		if err := writeComposer(tree); err != nil {
@@ -381,6 +391,25 @@ func Remove(ids []string, opts Options) error {
 	return nil
 }
 
+// npmBeside finds npm's own script beside node: the npm-cli.js in
+// node_modules/npm/bin under node's folder, or under lib/ beside it (the
+// layout a system Node.js ships). A PATH-visible npm does not count: the
+// renderers run npm with this node, so npm must belong to it.
+func npmBeside(node string) (string, bool) {
+	for _, n := range []string{node, evalSymlinks(node)} {
+		dir := filepath.Dir(n)
+		for _, c := range []string{
+			filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
+			filepath.Join(filepath.Dir(dir), "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+		} {
+			if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+				return c, true
+			}
+		}
+	}
+	return "", false
+}
+
 // nodeAndNPM returns the node a component's packages install with, and npm's
 // own script beside it.
 func nodeAndNPM() (string, string, error) {
@@ -388,17 +417,8 @@ func nodeAndNPM() (string, string, error) {
 	if err != nil {
 		return "", "", errors.New("Node.js is missing; install the node component first")
 	}
-	var candidates []string
-	for _, n := range []string{node, evalSymlinks(node)} {
-		dir := filepath.Dir(n)
-		candidates = append(candidates,
-			filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
-			filepath.Join(filepath.Dir(dir), "lib", "node_modules", "npm", "bin", "npm-cli.js"))
-	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
-			return node, c, nil
-		}
+	if npm, ok := npmBeside(node); ok {
+		return node, npm, nil
 	}
 	return "", "", fmt.Errorf("npm is not beside %s; reinstall Node.js with npm, or install Facet's node component", node)
 }
@@ -420,7 +440,14 @@ func npmCI(ctx context.Context, dir string, opts Options) error {
 	opts.logf("  Installing npm packages with Node.js %s (npm ci; this can take a few minutes)", strings.TrimPrefix(firstLine(node, "--version"), "v"))
 	cmd := exec.CommandContext(ctx, node, npm, "ci", "--no-audit", "--no-fund", "--loglevel=error")
 	cmd.Dir = dir
-	cmd.Env = append(withPath(os.Environ(), filepath.Dir(node)), "npm_config_update_notifier=false")
+	env := append(withPath(os.Environ(), filepath.Dir(node)), "npm_config_update_notifier=false")
+	if os.Getenv("ONNXRUNTIME_NODE_INSTALL_CUDA") == "" {
+		// onnxruntime-node (pulled in by HyperFrames) tries to download a CUDA
+		// GPU archive on Linux x64 even without nvcc, and older upstream
+		// release assets can 404. Default to CPU unless the caller opts in.
+		env = append(env, "ONNXRUNTIME_NODE_INSTALL_CUDA=skip")
+	}
+	cmd.Env = env
 	started := time.Now()
 	done := make(chan struct{})
 	defer close(done)

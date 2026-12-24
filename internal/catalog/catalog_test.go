@@ -59,3 +59,25 @@ func TestLoadRefusesAnUnknownPipeline(t *testing.T) {
 		t.Fatal("an unknown pipeline loaded")
 	}
 }
+
+func TestParseAutonomyModeDefaultsToStudio(t *testing.T) {
+	for _, in := range []string{"", "studio"} {
+		if got, err := ParseAutonomyMode(in); err != nil || got != DefaultAutonomyMode {
+			t.Errorf("ParseAutonomyMode(%q) = %q, %v; want %q", in, got, err, DefaultAutonomyMode)
+		}
+	}
+	if got, err := ParseAutonomyMode("fast"); err != nil || got != "fast" {
+		t.Errorf("ParseAutonomyMode(%q) = %q, %v; want fast", "fast", got, err)
+	}
+	if DefaultAutonomyMode != "studio" {
+		t.Errorf("DefaultAutonomyMode = %q; want studio", DefaultAutonomyMode)
+	}
+}
+
+func TestParseAutonomyModeRejectsUnknownModes(t *testing.T) {
+	for _, in := range []string{"turbo", "Studio", "FAST", "run", "stages", "fast-studio"} {
+		if got, err := ParseAutonomyMode(in); err == nil || !strings.Contains(err.Error(), "studio, fast") {
+			t.Errorf("ParseAutonomyMode(%q) = %q, %v; want rejection naming studio, fast", in, got, err)
+		}
+	}
+}

@@ -1,0 +1,185 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "baseline",
+  "contract": {
+    "digest": "5a10487cbf5503710a6b925a2eb4eba37db19acbbfe8f19c614eb579b767e0c3"
+  },
+  "authoring_provenance": {
+    "status": "established",
+    "path": ".release-harness/drafts/facet-cli-core.record.json",
+    "digest": "1811b7a98dbc75a80494ca71ea2c594215760da7a272d4ee67d5090cbe559a30"
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "status": "established",
+      "repository_identity": "https://github.com/kayiik/facet.git",
+      "head_commit": "9db5ceab113dfa7b4aed5c199273105201fe3574",
+      "head_tree": "a7732192c00159fd569556a1cae49b6f9c287fe5",
+      "reviewed_source_digest": "eb4906582dc8ef432cf84ce00e11511dedbca5e5d5ef7d6171d6f0c1dc8bcc9f",
+      "changed_paths": []
+    }
+  ],
+  "facts": [
+    {
+      "id": "source-diff",
+      "claim": "The product source diff from the previous review head bc30a00 to 9db5cea adds only docs/releases/v0.0.4-uat.md, the independent v0.0.4 UAT verdict; no command, probe, render, app or release code changes.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status bc30a00..9db5cea"
+      }
+    },
+    {
+      "id": "verdict-record",
+      "claim": "docs/releases/v0.0.4-uat.md records the four certifying PASS runs against candidate 2ae8915 and artifact SHA256SUMS 12ab3952…, with the Tester as non-author and a real-agent acceptance; it is evidence about the release, not executable product behaviour.",
+      "status": "observed",
+      "evidence": {
+        "source": "docs/releases/v0.0.4-uat.md"
+      }
+    },
+    {
+      "id": "agents-instructions",
+      "claim": "AGENTS.md is unchanged by this diff; at 9db5cea it still contains the release-harness managed block that tells an agent to load the release-harness capability and perform change-impact review before claiming release readiness.",
+      "status": "observed",
+      "evidence": {
+        "source": "AGENTS.md"
+      }
+    },
+    {
+      "id": "ci-harness-job",
+      "claim": "The release-harness job and every other CI job in .github/workflows/ci.yml are unchanged by this diff.",
+      "status": "observed",
+      "evidence": {
+        "source": ".github/workflows/ci.yml"
+      }
+    },
+    {
+      "id": "package-marketplace-version",
+      "claim": "package.json, package-lock.json and the three marketplace manifests are unchanged by this diff and still report version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "package.json, package-lock.json, .agents/plugins/marketplace.json, .claude-plugin/marketplace.json, .github/plugin/marketplace.json"
+      }
+    },
+    {
+      "id": "plugin-bundles",
+      "claim": "The claude, codex and copilot plugin manifests and bundles are unchanged by this diff and still report facet_version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "plugins/claude, plugins/codex, plugins/copilot"
+      }
+    }
+  ],
+  "impact": {
+    "assertions": [
+      {
+        "id": "version",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "help",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "doctor",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "components",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "dependency-missing",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "pin-mismatch",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "invalid-render",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "invalid-output-review",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      }
+    ],
+    "requires": [],
+    "possible_binding_changes": []
+  },
+  "questions": [],
+  "conclusion": {
+    "action": "reuse_contract",
+    "summary": "The accepted proposition remains appropriate for source 9db5cea: the only change since bc30a00 is the recorded UAT verdict document, which states evidence about the same candidate and artifact and changes no command, probe, render, app or verdict behaviour."
+  },
+  "proposed": {
+    "by": "Builder (agent-4c060d5d-7c5a-4816-8e05-4868a8c4a674)",
+    "at": "2026-12-06T22:57:49.272Z"
+  },
+  "digest": "c0cbf7b719fc35e6379b4bdf2742a9b8610de58d898a9deaca1947fc4bc0dd12"
+}

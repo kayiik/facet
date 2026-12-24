@@ -10,6 +10,7 @@ import {
   validateExplainer,
 } from "../dist/contract.js";
 import { THEMES } from "../dist/themes.js";
+import { kpiDisplayValue } from "../dist/components/charts/KPIGrid.js";
 
 const textCut = { id: "intro", type: "text_card", text: "Facet explains", in_seconds: 0, out_seconds: 2 };
 
@@ -44,6 +45,32 @@ test("every cut type has a valid example", () => {
     const shape = validateExplainer({ cuts: [{ id: type, type, in_seconds: 0, out_seconds: 2, ...fields }] });
     assert.equal(shape.durationInFrames, 60, type);
   }
+});
+
+test("kpi_grid accepts the L1 string values and renders them verbatim, never NaN", () => {
+  // The L1 film's metrics are strings, not numbers; the contract must not
+  // reject them, and the grid must print them as written.
+  validateExplainer({
+    cuts: [
+      {
+        id: "kpi",
+        type: "kpi_grid",
+        in_seconds: 0,
+        out_seconds: 2,
+        chartData: [
+          { label: "Views", value: "5,400" },
+          { label: "Frame rate", value: "30 fps" },
+          { label: "Status", value: "fixed" },
+        ],
+      },
+    ],
+  });
+  for (const value of ["5,400", "30 fps", "fixed"]) {
+    assert.equal(kpiDisplayValue(value, 1), value);
+    assert.ok(!kpiDisplayValue(value, 0.5).includes("NaN"), value);
+  }
+  assert.equal(kpiDisplayValue(5400, 1), "5.4K");
+  assert.ok(!kpiDisplayValue(5400, 0.5).includes("NaN"));
 });
 
 test("explicit profile gives an exact frame count", () => {
@@ -103,6 +130,88 @@ test("checks transitions, camera moves, captions and audio", () => {
   assert.throws(() => validateExplainer({ cuts: [textCut], audio: { music: { src: "bed.mp3", duck: { ranges: [[2, 1]] } } } }), /must end after it starts/);
 });
 
+test("captions accept a safe-area bottom and reject out-of-range values", () => {
+  validateExplainer({
+    cuts: [textCut],
+    captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], position: "bottom", safeAreaBottom: 0.8 },
+  });
+  assert.throws(
+    () => validateExplainer({ cuts: [textCut], captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], safeAreaBottom: 1.5 } }),
+    /captions\.safeAreaBottom must be at most 1/,
+  );
+  assert.throws(
+    () => validateExplainer({ cuts: [textCut], captions: { words: [{ word: "Hi", startMs: 0, endMs: 300 }], safeAreaBottom: 0 } }),
+    /captions\.safeAreaBottom must be at least 0.05/,
+  );
+});
+
+test("cues map and pace validate, and cuts resolve through them", () => {
+  const cued = {
+    fps: 10,
+    cues: { second: { start_sec: 0.4, end_sec: 0.8, anchor_word: "Second", confidence: 1 } },
+    cuts: [
+      { id: "first", type: "text_card", text: "First", in_seconds: 0, out_seconds: 0.4 },
+      { id: "second", type: "text_card", text: "Second", cue: "second", in_seconds: 0, out_seconds: 2 },
+    ],
+  };
+  // The second cut renders at its cue's 0.4–0.8, not its 0–2 fallback.
+  assert.deepEqual(validateExplainer(cued), { ...DEFAULT_COMPOSITION, fps: 10, durationInFrames: 8 });
+  // At pace 1.25 the cue lands at 0.5–1.0, so the video is 10 frames.
+  assert.deepEqual(validateExplainer({ ...cued, pace: 1.25 }), { ...DEFAULT_COMPOSITION, fps: 10, durationInFrames: 10 });
+  // A cut naming a cue the map does not have falls back to its own seconds.
+  assert.deepEqual(
+    validateExplainer({
+      fps: 10,
+      cues: {},
+      cuts: [{ id: "only", type: "text_card", text: "Only", cue: "missing", in_seconds: 0, out_seconds: 1 }],
+    }),
+    { ...DEFAULT_COMPOSITION, fps: 10, durationInFrames: 10 },
+  );
+  // Pace stretches authored fallbacks too, so the whole timeline stays in step.
+  assert.deepEqual(
+    validateExplainer({ fps: 10, pace: 1.25, cuts: [{ ...textCut, in_seconds: 0, out_seconds: 2 }] }),
+    { ...DEFAULT_COMPOSITION, fps: 10, durationInFrames: 25 },
+  );
+  // Overlap is judged on the times that render: a cue landing inside the
+  // previous cut is an overlap even when the authored fallback is not.
+  assert.throws(
+    () =>
+      validateExplainer({
+        cues: { second: { start_sec: 0.5, end_sec: 1.5 } },
+        cuts: [
+          { id: "first", type: "text_card", text: "First", in_seconds: 0, out_seconds: 1 },
+          { id: "second", type: "text_card", text: "Second", cue: "second", in_seconds: 1, out_seconds: 2 },
+        ],
+      }),
+    /overlaps the previous cut/,
+  );
+  // An explicit duration must cover the effective end, not just the fallback.
+  assert.throws(
+    () =>
+      validateExplainer({
+        duration_seconds: 1,
+        cues: { second: { start_sec: 0.5, end_sec: 1.5 } },
+        cuts: [
+          { id: "first", type: "text_card", text: "First", in_seconds: 0, out_seconds: 0.5 },
+          { id: "second", type: "text_card", text: "Second", cue: "second", in_seconds: 0.5, out_seconds: 1 },
+        ],
+      }),
+    /shorter than the last cut/,
+  );
+  // Bad cues and paces fail naming the field.
+  assert.throws(() => validateExplainer({ cues: { a: { start_sec: 1, end_sec: 0.5 } }, cuts: [textCut] }), /cues\.a\.end_sec must not be before start_sec/);
+  assert.throws(() => validateExplainer({ cues: { a: { start_sec: 0, end_sec: 1, confidence: 2 } }, cuts: [textCut] }), /cues\.a\.confidence must be at most 1/);
+  assert.throws(() => validateExplainer({ cues: { a: { start_sec: 0, end_sec: 1, glow: 1 } }, cuts: [textCut] }), /cues\.a\.glow is not a known field/);
+  assert.throws(() => validateExplainer({ cues: { a: { id: "b", start_sec: 0, end_sec: 1 } }, cuts: [textCut] }), /cues\.a\.id must match its key/);
+  assert.throws(() => validateExplainer({ pace: 0, cuts: [textCut] }), /pace must be greater than 0/);
+  assert.throws(() => validateExplainer({ pace: 5, cuts: [textCut] }), /pace must be at most 4/);
+  assert.throws(() => validateExplainer({ pace: "fast", cuts: [textCut] }), /pace must be a finite number/);
+  assert.throws(() => validateExplainer({ cuts: [{ ...textCut, cue: "  " }] }), /cue must be a non-blank string/);
+  // Other compositions accept cues and pace too.
+  validateComposition("HeroTitle", { title: "Facet", cues: { t: { start_sec: 0, end_sec: 1 } }, pace: 1.25 });
+  assert.throws(() => validateComposition("HeroTitle", { title: "Facet", pace: 0 }), /pace must be greater than 0/);
+});
+
 test("every composition validates its own props", () => {
   const samples = {
     Explainer: { cuts: [textCut] },
@@ -126,4 +235,14 @@ test("every composition validates its own props", () => {
   assert.throws(() => validateComposition("TalkingHead", { videoSrc: "a.mp4", captions: [] }), /duration_seconds is required for TalkingHead/);
   assert.throws(() => validateComposition("HeroTitle", { title: "x", sub: "y" }), /props\.sub is not a known field/);
   assert.throws(() => validateComposition("Slideshow", {}), /composition must be one of/);
+});
+
+test("shape variants supply real composition viewport dimensions", () => {
+  for (const [aspect, width, height] of [
+    ["16:9", 1920, 1080], ["9:16", 1080, 1920], ["1:1", 1080, 1080], ["4:5", 1080, 1350],
+  ]) {
+    const shape = validateExplainer({cuts: [textCut], layout_aspect: aspect});
+    assert.deepEqual([shape.width, shape.height], [width, height]);
+  }
+  assert.throws(() => validateExplainer({cuts: [textCut], layout_aspect: "2:3"}), /layout_aspect/);
 });

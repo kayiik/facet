@@ -1,0 +1,47 @@
+{
+  "version": "1.0",
+  "cues": [
+    {
+      "id": "documents",
+      "anchor_word": "documents",
+      "start_sec": 0.45,
+      "end_sec": 0.7,
+      "confidence": 1
+    },
+    {
+      "id": "chunking",
+      "anchor_word": "Chunking",
+      "start_sec": 2.4,
+      "end_sec": 2.743,
+      "confidence": 1
+    },
+    {
+      "id": "passages",
+      "anchor_word": "passages.",
+      "start_sec": 4.457,
+      "end_sec": 4.8,
+      "confidence": 1
+    },
+    {
+      "id": "label",
+      "anchor_word": "Label",
+      "start_sec": 5,
+      "end_sec": 5.343,
+      "confidence": 1
+    },
+    {
+      "id": "chunk",
+      "anchor_word": "chunk",
+      "start_sec": 6.371,
+      "end_sec": 6.714,
+      "confidence": 1
+    },
+    {
+      "id": "index",
+      "anchor_word": "Index",
+      "start_sec": 7.6,
+      "end_sec": 8.04,
+      "confidence": 1
+    }
+  ]
+}

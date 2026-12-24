@@ -10,9 +10,11 @@ Facet never calls a model.
 
 | Part | What it is |
 |---|---|
-| **The `facet` command** | 35 media tools that probe, edit, narrate, compose, caption, generate and review video; 12 production pipelines with their stage guides; and an MCP server, `facet mcp`. |
-| **The bundle** | What `facet wire` puts in your agent's CLI: the `facet` skill (the guide) and the MCP server, everywhere; the role agents (researcher, critic, reference analyst) in Claude Code, Copilot CLI and OpenCode, with the `facet` producer agent you can select in Copilot CLI and OpenCode; and an ask before each of the 8 tools that may charge. |
+| **The `facet` command** | Media tools that probe, edit, narrate, compose, caption, generate and review video; 12 production pipelines with their stage guides; and an MCP server, `facet mcp`. |
+| **The bundle** | What `facet wire` puts in your agent's CLI: the `facet` skill (the guide) and the MCP server, everywhere; the role agents (researcher, critic, reference analyst) in Claude Code, Copilot CLI and OpenCode, with the `facet` producer agent you can select in Copilot CLI and OpenCode; and a request for approval before any tool that may charge. |
 | **The App** | Facet in its own window, a page in your browser, for people who don't work in a terminal agent. It runs a private [Compa](https://github.com/kayiik/compa) kernel with Facet wired in, and tools that may charge always ask in the window first. |
+
+[Make a two-second clip with sound](docs/quickstart.md) using only local tools.
 
 ## Install
 
@@ -61,13 +63,16 @@ are not code-signed, so Windows may warn that the publisher is unknown.
 Facet's tools run on programs that `facet` installs beside itself, pinned and
 checked against their SHA-256: FFmpeg, Node.js, a browser (the Chrome headless
 shell), Remotion and HyperFrames by default, and Piper with an English voice
-when you ask for it (it needs Python 3.9 or newer). A supported copy already on
+when you ask for it (it needs Python 3.9 or newer). The optional 3D authoring
+tools BoneDry, Sculta (Linux only; its executable is `forma`) and Hullyeah
+install the same way, each on its own; a base install works with all three
+absent, and nothing downloads them except `facet install <tool>`. A supported copy already on
 your computer is used instead. The installer ends with `facet setup`, which
 asks; later:
 
 ```sh
 facet components          # what is installed, on this computer, or missing
-facet install hyperframes # or ffmpeg, node, browser, remotion, piper, defaults, all
+facet install hyperframes # or ffmpeg, node, browser, remotion, piper, bonedry, sculta, hullyeah, defaults, all
 facet remove piper
 ```
 
@@ -83,12 +88,32 @@ OpenCode, choose the `facet` agent) and ask:
 
 > Make a 45-second animated explainer about why the sky is blue.
 
-Facet's guide has your agent work like a studio: it picks a production
-pipeline, works through the brief, research, concepts and a proposal, writes
-and tests the story, plans every scene, and stops for your approval at each of
-the pipeline's approval points. It announces every paid call before making it,
-with its credit note, for example "uses your OpenAI API credits", and a
-complete free path always exists.
+The agent can go straight to a specific edit, make a first draft, or work
+through a staged production with you. Pipelines provide craft guidance.
+Ask for the checkpoints you want. Facet asks before each paid tool call.
+Your harness controls its own model and billing.
+
+### Try a local recipe
+
+With Node.js, Chrome headless shell and FFmpeg available, save this as
+`walk.json` in a new folder. The pack downloads once.
+
+```json
+{"operation":"render","recipe":"ink-walker-scene","width":1280,"height":720,"duration":6,"props":{"palette":"night"},"output_path":"walk.mp4"}
+```
+
+```sh
+facet recipes install art-motion
+facet tools run canvas_compose --input walk.json
+```
+
+Change `night` to `day` and the filename to `day.mp4`. Render again offline.
+`facet capabilities` lists installed recipe IDs. Use `facet recipes list --json`
+for pack paths and `facet recipes remove art-motion` to remove this pack.
+A project recipe folder still works through `recipe_dir`. For canvas-frame
+renders, per-frame hashes are now opt-in with `"determinism_check": true`.
+
+### Agent integration
 
 `facet wire` installs the skill and agents, registers the `facet` MCP server,
 and adds a rule to ask before each tool that may charge (Claude Code, Codex,
@@ -106,6 +131,23 @@ copilot plugin marketplace add kayiik/facet && copilot plugin install facet@face
 
 Use the plugin or `facet wire` for a CLI, not both.
 
+Free models behind a local llm-gateway extension or gateway can be
+detected without spending anything, in the App's model setup screen or:
+
+```sh
+facet-app models --endpoint http://127.0.0.1:18888            # list, free first
+facet-app models --endpoint http://127.0.0.1:18888 --test mimo-v2.6-flash-free
+```
+
+Only models the catalog marks free can be test-called; a rate limit comes
+back as `rate_limited` with the upstream detail (a listed free model can
+still be limit-blocked). Direct extension callers: the catalog is
+`GET /extension/v1/opencode_zen_anonymous/models` and inference is
+`POST /extension/v1/opencode_zen_anonymous/invoke` with `X-Model` and
+`X-Surface: chat_completions` headers and an OpenAI chat body. To run the
+App's agent on a free model, point its endpoint at your gateway's
+OpenAI-compatible address; the extension surface is detection/test only.
+
 People and scripts can run the same tools directly:
 
 ```sh
@@ -116,6 +158,8 @@ facet tools run video_compose --input request.json
 
 ## Development
 
+See [Contributing](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and [private reporting guidance](SECURITY.md).
+
 Go 1.26, Node.js and Python 3.12. FFmpeg for the tool tests.
 
 ```sh
@@ -125,10 +169,17 @@ node --test "bin/*.test.js" "scripts/*.test.mjs"
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` into
-`build/dev`, laid out like an installed runtime: the composer is linked to
-this checkout and HyperFrames is installed with `facet install`. They wire the
-build into Claude Code and OpenCode unless you pass `-NoWire` (`NO_WIRE=1`).
+`scripts/dev.ps1` (Windows) and `scripts/dev.sh` build `facet` and
+`facet-app` into `build/dev`, laid out like an installed runtime
+(`bin/facet`, `bin/facet-app`, `kernel/compa-kernel`): the composer is
+linked to this checkout and HyperFrames is installed with `facet install`.
+This repo does not build Compa, so the dev scripts fetch the pinned
+`compa-kernel` the release ships (SHA-256 verified, see
+`scripts/fetch-compa-kernel.py`; run it alone with
+`python3 scripts/fetch-compa-kernel.py --out build/dev`, or set
+`FACET_APP_KERNEL` to your own). Then `build/dev/bin/facet-app --no-browser`
+starts the App. They wire the build into Claude Code and OpenCode unless
+you pass `-NoWire` (`NO_WIRE=1`).
 
 The App is `cmd/facet-app`, with its packages in `internal/app`: `kernel`
 (the agent engine, implemented with Compa's web channel and a stdio hook),

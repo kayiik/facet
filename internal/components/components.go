@@ -1,7 +1,8 @@
 // Package components installs the programs Facet's tools run beside the
 // facet executable, under <runtime>/dependencies: FFmpeg, Node.js, the
 // browser the renderers draw with, Remotion and HyperFrames, and Piper with a
-// voice. Every download is pinned and checked against its SHA-256 before
+// voice, plus the optional 3D authoring tools BoneDry, Sculta and Hullyeah,
+// which only ever download on an explicit `facet install <tool>`. Every download is pinned and checked against its SHA-256 before
 // anything is unpacked; a supported copy already on the computer is used
 // instead, and left alone.
 //
@@ -16,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -101,6 +101,12 @@ func All() []Component {
 			Size: "about 300 MB of npm packages", Default: true, Needs: []string{"node", "browser", "ffmpeg"}, Version: hyperframesVersion, Dir: "hyperframes"},
 		{ID: "piper", Name: "Piper", Enables: "Offline narration with an English voice (piper_tts)",
 			Size: "about 125 MB, and needs Python 3.9 or newer", Needs: []string{"ffmpeg"}, Version: piperVersion, Dir: "piper"},
+		{ID: "bonedry", Name: "BoneDry", Enables: "Optional 3D authoring: rigging, kinematics and motion baking",
+			Size: "about 1 MB to download", Version: bonedryVersion, Dir: "bonedry"},
+		{ID: "sculta", Name: "Sculta", Enables: "Optional 3D authoring: prop creation (the forma executable; Linux only)",
+			Size: "about 1.5 MB to download", Version: scultaVersion, Dir: "sculta"},
+		{ID: "hullyeah", Name: "Hullyeah", Enables: "Optional 3D authoring: mesh inspection and conditioning",
+			Size: "about 1.3 MB to download", Version: hullyeahVersion, Dir: "hullyeah"},
 	}
 }
 
@@ -136,6 +142,9 @@ func Statuses() []Status {
 // what they run.
 func StatusOf(c Component) Status {
 	s := Status{Component: c}
+	if tool, ok := lookupOptionalTool(c.ID); ok {
+		return optionalToolStatus(c, tool)
+	}
 	if !supported(c.ID) {
 		s.State, s.Detail = Unavailable, "Facet has no "+c.Name+" for "+platform
 		return s
@@ -158,8 +167,18 @@ func StatusOf(c Component) Status {
 		}
 		version := strings.TrimPrefix(firstLine(node, "--version"), "v")
 		s.Path, s.Found = node, version
-		if major(version) < nodeMinimumMajor {
-			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s is older than %d", version, nodeMinimumMajor)
+		if !versionAtLeast(version, nodeMinimumVersion) {
+			// Missing, not System: Plan then installs Facet's pinned node
+			// instead of leaving a system node HyperFrames refuses.
+			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s is older than %s, which HyperFrames %s requires; upgrade Node.js to %s or newer, or run `facet install node` to install Facet's Node.js %s", version, nodeMinimumVersion, hyperframesVersion, nodeMinimumVersion, nodeVersion)
+			break
+		}
+		// The renderers install their packages with the npm beside this
+		// node; a node without one cannot run them, so it is Missing and
+		// Plan installs Facet's node instead of leaving a system node
+		// that `facet install node` then calls already installed.
+		if _, ok := npmBeside(node); !ok {
+			s.State, s.Detail = Missing, fmt.Sprintf("Node.js %s has no npm beside it; install Facet's node component", version)
 			break
 		}
 		s.State = origin(c, node)
@@ -208,12 +227,15 @@ func StatusOf(c Component) Status {
 
 // origin tells a copy Facet installed from one already on the computer.
 func origin(c Component, path string) State {
-	dir := toolbox.RuntimeDependency(c.Dir)
-	if dir == "" {
-		return System
-	}
-	if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return Installed
+	// This facet's own runtime, and the installed runtime under Facet's
+	// home a loose binary resolves components from: both are Facet's.
+	for _, dir := range []string{toolbox.RuntimeDependency(c.Dir), toolbox.RuntimeDependencyLookup(c.Dir)} {
+		if dir == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return Installed
+		}
 	}
 	return System
 }
@@ -229,6 +251,9 @@ func supported(id string) bool {
 	case "piper":
 		// piper-tts publishes no wheels for Windows on Arm.
 		return platform != "windows/arm64"
+	case "bonedry", "sculta", "hullyeah":
+		tool, _ := lookupOptionalTool(id)
+		return len(tool.pins[platform]) != 0
 	}
 	return true
 }
@@ -244,8 +269,6 @@ func firstLine(program string, args ...string) string {
 	return strings.TrimSpace(line)
 }
 
-var leadingNumber = regexp.MustCompile(`^\d+`)
-
 // ffmpegVersionOf returns the version `ffmpeg -version` prints first.
 func ffmpegVersionOf(ffmpeg string) string {
 	fields := strings.Fields(firstLine(ffmpeg, "-version"))
@@ -255,9 +278,52 @@ func ffmpegVersionOf(ffmpeg string) string {
 	return strings.Join(fields, " ")
 }
 
-func major(version string) int {
-	n, _ := strconv.Atoi(leadingNumber.FindString(version))
-	return n
+// versionAtLeast reports whether version (such as Node's "22.19.0") is at
+// least minimum, comparing numeric components left to right; a missing
+// component counts as 0 and any suffix after a component is ignored. A
+// version with no numeric first component is not at least anything, so an
+// unrecognisable Node.js is rejected with the recovery instructions above
+// rather than accepted on a guess.
+func versionAtLeast(version, minimum string) bool {
+	parse := func(v string) ([]int, bool) {
+		var parts []int
+		for _, field := range strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".") {
+			digits := field
+			for i, r := range field {
+				if r < '0' || r > '9' {
+					digits = field[:i]
+					break
+				}
+			}
+			if digits == "" {
+				return nil, false
+			}
+			n, err := strconv.Atoi(digits)
+			if err != nil {
+				return nil, false
+			}
+			parts = append(parts, n)
+		}
+		return parts, len(parts) > 0
+	}
+	got, ok := parse(version)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range want {
+		have := 0
+		if i < len(got) {
+			have = got[i]
+		}
+		if have != want[i] {
+			return have > want[i]
+		}
+	}
+	return true
 }
 
 func packageVersion(dir string) string {
@@ -286,6 +352,12 @@ func ForDependency(name string) string {
 		return "hyperframes"
 	case "piper":
 		return "piper"
+	case "bonedry":
+		return "bonedry"
+	case "forma", "sculta":
+		return "sculta"
+	case "hullyeah":
+		return "hullyeah"
 	}
 	return ""
 }

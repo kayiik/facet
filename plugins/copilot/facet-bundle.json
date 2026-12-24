@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.2",
+  "facet_version": "0.1.0",
   "adapter_version": "3",
   "target": "copilot",
   "scope": "plugin",
@@ -16,6 +16,7 @@
   "tools": [
     "audio_mix",
     "audio_probe",
+    "canvas_compose",
     "color_grade",
     "direct_clip_search",
     "edge_tts",
@@ -23,6 +24,7 @@
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
+    "gflow_audio",
     "gflow_image",
     "gflow_video",
     "hyperframes_compose",
@@ -33,12 +35,25 @@
     "openai_image",
     "openai_tts",
     "output_review",
+    "page_capture",
     "pexels_video",
     "piper_tts",
     "pixabay_video",
     "plan_check",
+    "prop_create",
+    "prop_inspect",
+    "recipe_describe",
+    "recipe_install",
+    "recipe_search",
+    "reference_analyze",
+    "scene3d_contact",
+    "scene3d_inspect",
+    "scene3d_prepare",
+    "scene3d_replay",
     "scene_detect",
     "script_check",
+    "sfx_generate",
+    "sfx_search",
     "silence_cutter",
     "sora_video",
     "source_edit",
@@ -59,8 +74,8 @@
     },
     {
       "path": "agents/facet-critic.agent.md",
-      "bytes": 4889,
-      "digest": "sha256:c91e007031742df9d7d76426652a3f8b75f869917c9a83cbb1347e225e962f08",
+      "bytes": 5526,
+      "digest": "sha256:adb03b046a7fa83d9c759909fd5ad34740730bfc62b62b2e3330d5be00dc2c35",
       "kind": "agent"
     },
     {
@@ -77,22 +92,22 @@
     },
     {
       "path": "agents/facet.agent.md",
-      "bytes": 10764,
-      "digest": "sha256:d4b85911825654f34e95b4b9f96b6e0ae1824e5021cc25186a1b20a1592888d4",
+      "bytes": 5753,
+      "digest": "sha256:ab61f0b112bec9ac3d73aaf77b12efc483a68f26187eb2329e332ecce65041c3",
       "kind": "agent"
     },
     {
       "path": "plugin.json",
       "bytes": 793,
-      "digest": "sha256:5a30cb942f00c8022ea3dd120ea305c9edc79244903070f6f39bedb159d6b29e",
+      "digest": "sha256:343977132461152b06409fb510224e2ca2abcf107567f1d849de623bb0bc3182",
       "kind": "plugin"
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 11052,
-      "digest": "sha256:d0563043adabd3fef15a33edc1d1113edc5c202163b566277fe7fefbd30a6fd4",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:55fde351f600e85b3a222d58871a3d4f088f8f0c7232073e797ab0e2c8e3458e"
+  "bundle_digest": "sha256:97dbac14ae570d00536344abd6b47897d265abf5272b29ad79cd080342c4772c"
 }

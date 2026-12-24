@@ -84,3 +84,9 @@ After approval, never change the voice, provider, model or speed without a new s
 - Names, terms and numbers said correctly; captions spelled correctly.
 - Voice settings unchanged since the approved sample.
 - No clipped line starts or ends, no clicks between lines, no level jumps between lines.
+
+For Edge TTS behind an HTTP proxy, set `HTTPS_PROXY` and, where needed,
+`NO_PROXY`. Set `FACET_EDGE_TTS_CA_FILE` to a PEM bundle to add proxy CA
+certificates to the system trust store used by Edge TTS. Run
+`facet doctor --check-edge-tts` to verify the WebSocket handshake without
+sending synthesis text.

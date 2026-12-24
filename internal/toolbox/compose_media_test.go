@@ -215,7 +215,7 @@ func TestRemotionLocalMediaOfflineRender(t *testing.T) {
 	composeDeliveryMedia(t, filepath.Join(workspace, "clip.mp4"), false)
 	composeDeliveryMedia(t, filepath.Join(workspace, "tone.wav"), true)
 	props := map[string]any{
-		"cuts":  []any{map[string]any{"id": "local-video", "type": "media", "source": "clip.mp4", "media_kind": "video", "in_seconds": 0, "out_seconds": 0.2}},
+		"cuts":  []any{map[string]any{"id": "local-video", "type": "video", "source": "clip.mp4", "media_kind": "video", "in_seconds": 0, "out_seconds": 0.2}},
 		"audio": map[string]any{"narration": map[string]any{"src": composeMediaFileURL(filepath.Join(workspace, "tone.wav"))}},
 	}
 	props["timeout_seconds"] = 120

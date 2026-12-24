@@ -27,11 +27,17 @@ var (
 	Categories = []string{"generated", "animation", "cinematic", "documentary", "footage", "screen", "avatar", "localization", "hybrid", "repurpose"}
 	StartsFrom = []string{"topic", "product", "website", "footage", "audio", "track", "reference", "script", "brief"}
 	// Capabilities are what tools provide and what pipeline stages need.
-	Capabilities     = []string{"voice", "image_stock", "image_generation", "video_stock", "video_generation", "music", "sfx", "transcription", "capture", "avatar", "composition", "editing", "audio", "captions", "analysis", "review", "studio_checks"}
+	Capabilities     = []string{"voice", "image_stock", "image_generation", "video_stock", "video_generation", "music", "sfx", "transcription", "capture", "avatar", "composition", "editing", "audio", "captions", "analysis", "review", "studio_checks", "recipes", "props"}
 	RendererFamilies = []string{"explainer-data", "explainer-teacher", "product-reveal", "screen-demo", "animation-first", "cinematic-trailer", "documentary-montage", "presenter"}
-	Runtimes         = []string{"remotion", "hyperframes", "ffmpeg"}
+	Runtimes         = []string{"remotion", "hyperframes", "canvas-frame", "ffmpeg"}
 	Modes            = []string{"templated", "atelier"}
-	DeliveryPromises = []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}
+	// AutonomyModes describe collaboration for formal briefs. Studio uses
+	// agreed checkpoints and fast goes straight to a draft. Paid consent
+	// applies in both modes.
+	AutonomyModes = []string{"studio", "fast"}
+	// DefaultAutonomyMode is the mode when intake records none.
+	DefaultAutonomyMode = "studio"
+	DeliveryPromises    = []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}
 	// SceneTypes are the composer's Explainer cut types (see
 	// remotion-composer/src/contract.ts).
 	SceneTypes = []string{"text_card", "hero_title", "section_title", "callout", "stat_card", "stat_reveal", "kpi_grid", "progress_bar", "comparison", "bar_chart", "line_chart", "pie_chart", "terminal_scene", "screenshot_scene", "anime_scene", "provider_chip", "image", "video"}
@@ -237,6 +243,19 @@ func Validate(p Pipeline, file string) error {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// ParseAutonomyMode returns the autonomy mode, defaulting an empty value
+// to "studio". Any other name is rejected: intake must record one of the
+// closed vocabulary, never an invented mode.
+func ParseAutonomyMode(value string) (string, error) {
+	if value == "" {
+		return DefaultAutonomyMode, nil
+	}
+	if contains(AutonomyModes, value) {
+		return value, nil
+	}
+	return "", fmt.Errorf("autonomy_mode %q is not one of %s", value, strings.Join(AutonomyModes, ", "))
 }
 
 // StageGuide returns the shared guide for a stage.

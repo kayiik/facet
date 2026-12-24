@@ -1,0 +1,55 @@
+{
+  "assertions": [
+    {
+      "description": "With FACET_RENDER=1 and a media runtime present, one fresh-HOME render produces renders/final.mp4 and the receipt carries its SHA-256, duration, dimensions, frame rate and audio presence.",
+      "expect": {
+        "args": "--positive",
+        "exit_code": 0,
+        "stdout_contains": "PASS render-matrix"
+      },
+      "id": "render-positive",
+      "kind": "cli",
+      "target": "render"
+    },
+    {
+      "description": "A component whose bytes do not match its embedded pin is refused; the paired negative control for render-positive.",
+      "expect": {
+        "args": "--negative-pin",
+        "exit_code": 0,
+        "stdout_contains": "PASS negative-pin"
+      },
+      "id": "render-negative-pin",
+      "kind": "cli",
+      "target": "render"
+    },
+    {
+      "description": "An empty composition is refused before a renderer starts; the paired negative control for composition validity.",
+      "expect": {
+        "args": "--negative-render",
+        "exit_code": 0,
+        "stdout_contains": "PASS negative-render"
+      },
+      "id": "render-negative-composition",
+      "kind": "cli",
+      "target": "render"
+    },
+    {
+      "description": "output_review fails a file that is not a video; the paired negative control for the review gate.",
+      "expect": {
+        "args": "--negative-review",
+        "exit_code": 0,
+        "stdout_contains": "PASS negative-review"
+      },
+      "id": "render-negative-review",
+      "kind": "cli",
+      "target": "render"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "subject": {
+    "description": "A fresh HOME renders the same two-second composition offline, reports its MP4 SHA-256, duration, frame size and frame rate, and refuses a mismatched pin, an invalid composition and a non-video review input.",
+    "id": "facet-offline-render-matrix",
+    "name": "Offline render matrix"
+  },
+  "digest": "dea952cb202edfb4bd72bd7a65862c36706ee86ffbf1398036f95596df0c2ef3"
+}

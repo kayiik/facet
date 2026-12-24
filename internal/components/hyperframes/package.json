@@ -1,13 +1,14 @@
 {
   "name": "facet-hyperframes",
   "private": true,
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
-    "hyperframes": "0.8.46"
+    "gsap": "3.15.1",
+    "hyperframes": "0.10.40"
   },
   "allowScripts": {
-    "@google/genai@1.52.0": true,
-    "esbuild@0.25.12": true,
-    "onnxruntime-node@1.21.1": true,
-    "protobufjs@7.6.6": true
+    "esbuild@0.28.2": true
   }
 }

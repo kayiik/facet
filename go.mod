@@ -19,3 +19,6 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
 )
+
+// Local patch for proxy-aware Edge TTS WebSocket connections.
+replace github.com/kolonist/edgetts => ./third_party/edgetts

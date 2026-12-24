@@ -2,6 +2,7 @@ package journeys
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -73,6 +74,26 @@ func resolvePathAllowMissing(path string) (string, error) {
 		}
 		current = parent
 	}
+}
+
+// plainError is an error whose message is plain words for the person, while
+// still wrapping the sentinel that classifies it, so errors.Is keeps
+// working. It exists because fmt.Errorf("%w: ...", ErrNotFound, ...) puts
+// the sentinel's own text ("not found") in front of the message, and the
+// person then reads a developer string ("not found: directory does not
+// exist: /path") instead of the message itself.
+type plainError struct {
+	msg  string
+	code error
+}
+
+func (e plainError) Error() string { return e.msg }
+func (e plainError) Unwrap() error { return e.code }
+
+// plainErrorf reports code in plain words: the message, never the
+// sentinel's own text.
+func plainErrorf(code error, format string, args ...any) error {
+	return plainError{msg: fmt.Sprintf(format, args...), code: code}
 }
 
 // missing reports whether err means the path does not exist, including a

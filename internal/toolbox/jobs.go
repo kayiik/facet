@@ -20,6 +20,12 @@ import (
 type Progress struct {
 	Tool    string `json:"tool"`
 	Message string `json:"message"`
+	// Stage, Done and Total describe render progress when the milestone
+	// is one: the stage running ("render", "validate pass 1") and frames
+	// done of total (Total 0 when the count is not known yet).
+	Stage string `json:"stage,omitempty"`
+	Done  int    `json:"done,omitempty"`
+	Total int    `json:"total,omitempty"`
 	// ProviderJobID is set when the milestone is a provider job the call
 	// submitted or resumed.
 	ProviderJobID string `json:"provider_job_id,omitempty"`

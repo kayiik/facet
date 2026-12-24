@@ -1,16 +1,13 @@
 name: character-animation
 title: Character animation
 summary: >-
-  Short pieces carried by one or two reusable cartoon characters who act: a
-  mascot explainer, a small story, a music-led scene. Characters are built as
-  rigged SVG with authored timing in HyperFrames or a bespoke Remotion
-  composition.
+  Direct a supplied animated GLB or stage a character with SVG and authored motion.
 category: animation
 starts_from: [topic, script, brief, reference, track]
 stance: animation
 delivery_promises: [motion_led]
 renderer_families: [animation-first]
-runtimes: [hyperframes, remotion]
+runtimes: [canvas-frame, hyperframes, remotion]
 modes: [atelier]
 styles:
   recommended: [flat-motion-graphics]
@@ -100,12 +97,9 @@ stages:
     success:
       - brief written and restated to the operator
     notes: |
-      Use this pipeline when the video depends on reusable characters who act: cartoon shorts, mascot
-      explainers, music-led character scenes, dialogue between simple characters. One-off motion
-      graphics with no acting belong in `animation`; a presenter with lip sync belongs in
-      `avatar-spokesperson`. Facet has no character rigging tools yet: characters are authored by
-      hand as SVG rigs animated with GSAP in HyperFrames, or in a bespoke Remotion composition. Say so
-      and set the expectation: local rigged motion, not frame-by-frame traditional animation.
+      Start with the performance. For a supplied GLB, inspect the animation names
+      and use the scene-player recipe to direct the take. A static mesh still
+      needs motion. For illustrated characters consider SVG, GSAP or Remotion.
 
   - id: research
     role: researcher
@@ -115,13 +109,13 @@ stages:
     needs: []
     review_focus:
       - The reference style and technique are researched when a reference exists
-      - At least 3 comparable examples or techniques summarised
+      - Research addresses the actual technique or reference
       - Rigged local animation is separated from frame-by-frame traditional animation
     success:
       - research_brief with technique notes, reusable motions and feasibility
     notes: |
       Identify what the reference actually uses: rigged animation, frame-by-frame drawing, generated
-      video, moving stills, or a mix. Research 3 to 5 examples or techniques. List the reusable
+      video, moving stills, or a mix. List the reusable
       motions the story needs (walk cycle, blink, head turn, reach, wing flap, squash and stretch,
       camera pan and parallax, particles or weather) and separate what can be built locally from what
       needs manual illustration or a larger asset library. When the reference is hand-drawn frame by
@@ -136,7 +130,7 @@ stages:
     review_focus:
       - Concepts differ and none copies a reference
       - Character count, action complexity and reuse strategy are explicit
-      - Both runtimes were presented when both are installed
+      - The rendering approach fits the brief and available tools
       - Real motion is kept; no still-image or FFmpeg-only fallback for acting
       - A sample is planned before full production
     success:
@@ -146,14 +140,8 @@ stages:
       - Each concept states its characters and roles, visual style, action complexity, rig reuse
         strategy, audio architecture (music only, narrator, character dialogue, narrator plus
         character sounds), music plan, runtime and an honest limitation note.
-      - Engine: HyperFrames when the scene is SVG and GSAP heavy and benefits from web-native
-        authoring with lint and validate; Remotion when the final needs React-rendered scenes,
-        captions and audio in one pass. FFmpeg is never the main runtime for character acting. The
-        mode is atelier.
-      - Sample first: 10 to 15 seconds with one main character, one expression change, one body
-        action, one camera or background treatment and one audio cue, approved before any further
-        assets.
-      - Rendering costs nothing; authoring is the cost. Say how much hand-building the concept needs.
+      - Choose the least work that preserves the performance. A supplied take may
+        only need framing and timing. Use a short sample to settle uncertain motion.
 
   - id: script
     role: writer
@@ -189,7 +177,7 @@ stages:
       - scene_plan records the character designs, the rig plan and the scenes
       - The operator approved the characters, the rig plan and the scenes
     notes: |
-      This stage carries the character design and the rig plan before the scenes.
+      Reuse supplied rigs and motion. For a new character, consider the following.
       - Characters: one or two is the sweet spot. For each: id, role, body type, silhouette, style
         anchors, the minimum emotional range and action list the story needs, the views needed (keep
         to one or two; each view multiplies the work), props worn or carried.
@@ -216,7 +204,8 @@ stages:
       - asset_manifest lists every part the rig needs, each existing on disk
       - The approved sample exists
     notes: |
-      Produce only the parts the rig plan needs, each moving part separate on a transparent
+      For 3D, keep the model and animation together and preview the chosen take.
+      For illustrated rigs produce the parts the rig needs, each moving part on a transparent
       background, organised per character (parts, poses, previews) under `assets/images/`. Record
       prompts, seeds and providers. Build the small preview (the sample) before expanding.
 
@@ -242,14 +231,16 @@ stages:
     consumes: [edit_decisions, asset_manifest, narration_timing]
     produces: [render_report]
     approval: false
-    needs: [composition, audio, captions]
+    needs: [composition, recipes, audio, captions]
     review_focus:
-      - The runtime used is the runtime locked at the proposal
+      - The result honors any explicit runtime requirement
       - HyperFrames work passes lint and validate before the render
       - No silent downgrade to still-image motion
     success:
       - render_report with the output path, profile and duration
     notes: |
+      For a rigged GLB, use the scene-player recipe. Choose the take, camera and timing.
+      Use canvas_compose for the recipe or bring its rendered clip into the final timeline.
       Before the full render, check frames at the opening, middle and end: characters visible, motion
       present between frames, no rig breaks (detached limbs, wrong layer order, parts popping).
 
@@ -282,6 +273,6 @@ stages:
       - publish_log records the delivery package
       - The operator accepted the delivery
     notes: |
-      Describe the actual treatment (rigged character animation rendered with HyperFrames or Remotion).
+      Describe the actual treatment, including any supplied motion and how it was directed.
       Label a sample as a sample. A reference-inspired piece describes its inspiration without
       claiming to duplicate it.

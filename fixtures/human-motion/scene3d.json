@@ -1,0 +1,119 @@
+{
+  "version": "1.0",
+  "id": "human-motion-fixture",
+  "units": "meters",
+  "axes": "right_handed_y_up",
+  "assets": [
+    {
+      "id": "hero-rig",
+      "kind": "rig",
+      "path": "fixtures/human-motion/hero.gltf",
+      "sha256": "40746ca6c8ebc6560137ca7a31e486df5f2faba0dd7ad31e113e91706ea3d0a8"
+    },
+    {
+      "id": "partner-rig",
+      "kind": "rig",
+      "path": "fixtures/human-motion/partner.gltf",
+      "sha256": "0c960100dce81c0aa0947acf1347b16d8a0a39713567eb226619b0d9c3e259e4"
+    },
+    {
+      "id": "ball",
+      "kind": "mesh",
+      "path": "fixtures/human-motion/ball.gltf",
+      "sha256": "13992b47976b4719a3b1751e6db3d26b2aba959b9e63a3d6ecd7e4de07660b74"
+    }
+  ],
+  "actors": [
+    {
+      "id": "hero",
+      "asset_id": "hero-rig"
+    },
+    {
+      "id": "partner",
+      "asset_id": "partner-rig"
+    },
+    {
+      "id": "ball-actor",
+      "asset_id": "ball"
+    }
+  ],
+  "clips": [
+    {
+      "id": "run-clip",
+      "actor_id": "hero",
+      "asset_id": "hero-rig",
+      "take": "run",
+      "start_frame": 0,
+      "end_frame": 24
+    },
+    {
+      "id": "plant-clip",
+      "actor_id": "hero",
+      "asset_id": "hero-rig",
+      "take": "plant",
+      "start_frame": 24,
+      "end_frame": 39
+    },
+    {
+      "id": "kick-clip",
+      "actor_id": "hero",
+      "asset_id": "hero-rig",
+      "take": "kick",
+      "start_frame": 39,
+      "end_frame": 69
+    },
+    {
+      "id": "partner-idle",
+      "actor_id": "partner",
+      "asset_id": "partner-rig",
+      "take": "plant",
+      "start_frame": 0,
+      "end_frame": 15
+    }
+  ],
+  "contacts": [
+    {
+      "id": "plant-foot",
+      "actor_id": "hero",
+      "other_actor_id": "ball-actor",
+      "joint": "foot_L",
+      "start_frame": 24,
+      "end_frame": 69
+    },
+    {
+      "id": "kick-contact",
+      "actor_id": "hero",
+      "other_actor_id": "ball-actor",
+      "joint": "foot_R",
+      "start_frame": 49,
+      "end_frame": 55
+    }
+  ],
+  "cameras": [
+    {
+      "id": "cam-a",
+      "focal_length_mm": 35,
+      "look_at_actor_id": "hero"
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-1",
+      "camera_id": "cam-a",
+      "clip_ids": [
+        "run-clip",
+        "plant-clip",
+        "kick-clip"
+      ],
+      "start_frame": 0,
+      "end_frame": 69
+    }
+  ],
+  "delivery": {
+    "fps": 30,
+    "width": 1920,
+    "height": 1080,
+    "start_frame": 0,
+    "end_frame": 69
+  }
+}

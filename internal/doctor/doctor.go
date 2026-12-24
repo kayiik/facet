@@ -25,6 +25,7 @@ import (
 
 	"github.com/kayiik/facet/internal/toolbox"
 	"github.com/kayiik/facet/internal/wire"
+	"github.com/kolonist/edgetts"
 )
 
 // CheckStatus represents the health/discovery status of a component.
@@ -132,7 +133,12 @@ func EnvProbes() []string {
 
 // Run executes every check and prints the formatted report to w.
 func Run(w io.Writer) (*DoctorReport, error) {
-	report := Generate()
+	return RunWithEdgeTTSProbe(w, false)
+}
+
+// RunWithEdgeTTSProbe optionally checks the synthesis WebSocket.
+func RunWithEdgeTTSProbe(w io.Writer, checkEdgeTTS bool) (*DoctorReport, error) {
+	report := generate(checkEdgeTTS)
 	formatDoctorReport(report, w)
 	return report, nil
 }
@@ -140,6 +146,10 @@ func Run(w io.Writer) (*DoctorReport, error) {
 // Generate inspects the environment and produces a structured report.
 // It only reads: nothing is installed, wired, or repaired.
 func Generate() *DoctorReport {
+	return generate(false)
+}
+
+func generate(checkEdgeTTS bool) *DoctorReport {
 	report := &DoctorReport{
 		Wiring:   make([]WiringCheck, 0),
 		Legacy:   make([]LegacyCheck, 0),
@@ -163,7 +173,17 @@ func Generate() *DoctorReport {
 	report.Runtimes = append(report.Runtimes, probeProgram("FFprobe", "ffprobe", "-version"))
 	report.Runtimes = append(report.Runtimes, probeProgram("Node", "node", "-v"))
 	report.Runtimes = append(report.Runtimes, probeRemotionComposer())
-	report.Runtimes = append(report.Runtimes, probeEdgeTTS())
+	report.Runtimes = append(report.Runtimes, probeCanvasRenderer())
+	// Optional 3D authoring tools: reported when present, never required,
+	// and probing them downloads nothing.
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("BoneDry", "bonedry", "bonedry"))
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("Sculta", "forma", "sculta"))
+	report.Runtimes = append(report.Runtimes, probeOptionalTool("Hullyeah", "hullyeah", "hullyeah"))
+	edge := probeEdgeTTS()
+	if checkEdgeTTS {
+		edge = probeEdgeTTSHandshake(edgetts.Probe)
+	}
+	report.Runtimes = append(report.Runtimes, edge)
 
 	// 2. Agentic CLIs, found on PATH as facet wire finds them.
 	report.CLIs = append(report.CLIs, probeAgentCLI("Claude Code", "claude"))
@@ -348,6 +368,18 @@ func probeProgram(name, program, versionArg string) RuntimeCheck {
 	return RuntimeCheck{Name: name, Status: StatusOK, Path: target, Version: versionStr, Available: true}
 }
 
+// probeOptionalTool reports an optional authoring tool (facet#123): the
+// program Facet would run for it, or its absence with the install command.
+// Absence is not a fault — a base install works without all three — and
+// probing never downloads anything.
+func probeOptionalTool(name, program, component string) RuntimeCheck {
+	check := probeProgram(name, program, "--version")
+	if !check.Available {
+		check.Details = "optional; not installed (facet install " + component + " adds it)"
+	}
+	return check
+}
+
 // probeRemotionComposer reports the composer video_compose renders with.
 func probeRemotionComposer() RuntimeCheck {
 	dir, usable, err := toolbox.ComposerStatus()
@@ -381,6 +413,20 @@ func probeEdgeTTS() RuntimeCheck {
 		Details:   "built-in keyless network client ready; service reachability not tested",
 		Available: true,
 	}
+}
+
+func probeEdgeTTSHandshake(probe func(context.Context) error) RuntimeCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	check := probeEdgeTTS()
+	if err := probe(ctx); err != nil {
+		check.Status = StatusWarning
+		check.Available = false
+		check.Details = "service handshake failed; check HTTPS_PROXY, NO_PROXY, and trusted CA certificates"
+	} else {
+		check.Details = "service WebSocket handshake succeeded"
+	}
+	return check
 }
 
 // probeAgentCLI finds an agentic CLI on PATH, where facet wire runs it.
@@ -530,4 +576,19 @@ func (r *DoctorReport) JSON() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// probeCanvasRenderer reports the trusted canvas runner's verified
+// software WebGL2 backend (facet#119) for doctor/App surfaces.
+func probeCanvasRenderer() RuntimeCheck {
+	renderer, err := toolbox.ProbeCanvasRenderer(context.Background())
+	path, _ := renderer["browser_path"].(string)
+	version, _ := renderer["browser_version"].(string)
+	if err != nil {
+		detail, _ := renderer["error"].(string)
+		return RuntimeCheck{Name: "Chromium WebGL2 (CPU)", Status: StatusWarning, Path: path, Version: version, Available: false, Details: detail}
+	}
+	detail := fmt.Sprintf("backend=%v renderer=%v capability=%v free_scratch_bytes=%v scratch=%v",
+		renderer["backend"], renderer["renderer"], renderer["capability"], renderer["free_scratch_bytes"], renderer["scratch_dir"])
+	return RuntimeCheck{Name: "Chromium WebGL2 (CPU)", Status: StatusOK, Path: path, Version: version, Available: true, Details: detail}
 }

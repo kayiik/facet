@@ -99,7 +99,7 @@ func serve(t *testing.T, bodies map[string][]byte) *httptest.Server {
 
 func allPins() map[string][]download {
 	all := map[string][]download{"voice": voicePins}
-	for component, pins := range map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins} {
+	for component, pins := range map[string]map[string][]download{"node": nodePins, "ffmpeg": ffmpegPins, "browser": browserPins, "bonedry": bonedryPins, "sculta": scultaPins, "hullyeah": hullyeahPins} {
 		for p, ds := range pins {
 			all[component+" "+p] = ds
 		}
@@ -140,38 +140,156 @@ func TestPinsAreCompleteAndChecked(t *testing.T) {
 	}
 }
 
-// The HyperFrames files pin the version Facet reports, in the package and
-// its lockfile alike.
+// The HyperFrames files pin the versions Facet reports — HyperFrames, the
+// GSAP staged beside it, and the Node.js floor both declare — in the
+// package and its lockfile alike. These are the exact files `facet install
+// hyperframes` stages and runs `npm ci` on, so a drift here is a drift in
+// what renders.
 func TestHyperFramesPinMatchesItsFiles(t *testing.T) {
 	var pkg struct {
 		Dependencies map[string]string `json:"dependencies"`
+		Engines      map[string]string `json:"engines"`
 		AllowScripts map[string]bool   `json:"allowScripts"`
 	}
 	data, _ := hyperframesFiles.ReadFile("hyperframes/package.json")
 	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Dependencies["hyperframes"] != hyperframesVersion {
 		t.Fatalf("package.json pins hyperframes %q (%v), want %s", pkg.Dependencies["hyperframes"], err, hyperframesVersion)
 	}
+	if pkg.Dependencies["gsap"] != gsapVersion {
+		t.Fatalf("package.json pins gsap %q, want %s", pkg.Dependencies["gsap"], gsapVersion)
+	}
+	if want := ">=" + nodeMinimumVersion; pkg.Engines["node"] != want {
+		t.Fatalf("package.json engines.node = %q, want %q", pkg.Engines["node"], want)
+	}
 	var lock struct {
 		Packages map[string]struct {
-			Version          string `json:"version"`
-			HasInstallScript bool   `json:"hasInstallScript"`
+			Version          string            `json:"version"`
+			Dependencies     map[string]string `json:"dependencies"`
+			Engines          map[string]string `json:"engines"`
+			HasInstallScript bool              `json:"hasInstallScript"`
 		} `json:"packages"`
 	}
 	data, _ = hyperframesFiles.ReadFile("hyperframes/package-lock.json")
 	if err := json.Unmarshal(data, &lock); err != nil || lock.Packages["node_modules/hyperframes"].Version != hyperframesVersion {
 		t.Fatalf("the lockfile does not pin hyperframes %s: %v", hyperframesVersion, err)
 	}
+	if got := lock.Packages["node_modules/gsap"].Version; got != gsapVersion {
+		t.Fatalf("the lockfile pins gsap %q, want %s", got, gsapVersion)
+	}
+	// The lockfile root is what `npm ci` checks the staged package.json
+	// against; it must carry the same pins and floor.
+	root := lock.Packages[""]
+	if root.Dependencies["hyperframes"] != hyperframesVersion || root.Dependencies["gsap"] != gsapVersion {
+		t.Fatalf("the lockfile root pins %v, want hyperframes %s and gsap %s", root.Dependencies, hyperframesVersion, gsapVersion)
+	}
+	if want := ">=" + nodeMinimumVersion; root.Engines["node"] != want {
+		t.Fatalf("the lockfile root engines.node = %q, want %q", root.Engines["node"], want)
+	}
+	// The floor Facet enforces is the one the pinned HyperFrames itself
+	// declares, not a number Facet invented beside it.
+	if want := ">=" + nodeMinimumVersion; lock.Packages["node_modules/hyperframes"].Engines["node"] != want {
+		t.Fatalf("hyperframes %s declares engines.node %q, want %q (nodeMinimumVersion)", hyperframesVersion, lock.Packages["node_modules/hyperframes"].Engines["node"], want)
+	}
+	if !versionAtLeast(nodeVersion, nodeMinimumVersion) {
+		t.Fatalf("Facet's pinned Node.js %s is below its own minimum %s", nodeVersion, nodeMinimumVersion)
+	}
 	// Every package with an install script is approved by name and version,
-	// so a future npm that blocks unreviewed scripts installs the same tree.
+	// so a future npm that blocks unreviewed scripts installs the same tree,
+	// and no approval outlives the package it approved.
+	approved := map[string]bool{}
 	for name, p := range lock.Packages {
 		if p.HasInstallScript {
 			key := path.Base(name)
 			if scope := path.Base(path.Dir(name)); strings.HasPrefix(scope, "@") {
 				key = scope + "/" + key
 			}
+			approved[key+"@"+p.Version] = true
 			if !pkg.AllowScripts[key+"@"+p.Version] {
 				t.Errorf("%s@%s runs an install script that allowScripts does not approve", key, p.Version)
 			}
+		}
+	}
+	for key := range pkg.AllowScripts {
+		if !approved[key] {
+			t.Errorf("allowScripts approves %s, which no locked package with an install script matches", key)
+		}
+	}
+}
+
+// The M1.3 chosen stack (facet#125, docs/testing/m1-chosen-stack.md):
+// the adopted candidates move together or not at all. Every browser pin
+// is the same Chrome for Testing version on every platform (no
+// per-platform exception), and every Remotion package in the composer —
+// direct and transitive, package.json and lockfile alike — is one
+// version, so a partial bump cannot render with a mixed stack.
+func TestChosenStackPinsTogether(t *testing.T) {
+	for platform, ds := range browserPins {
+		for _, d := range ds {
+			if !strings.Contains(d.Name, browserVersion) || !strings.Contains(d.URL, "/"+browserVersion+"/") {
+				t.Errorf("browser %s pin %s (%s) is not Chrome %s", platform, d.Name, d.URL, browserVersion)
+			}
+		}
+	}
+	if len(browserVersions) != 0 {
+		t.Errorf("browserVersions = %v, want no per-platform exception in the chosen stack", browserVersions)
+	}
+	if piperVersion == "" {
+		t.Error("the chosen stack names no Piper version")
+	}
+	var pkg struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	data, err := composerFile("package.json")
+	if err != nil || json.Unmarshal(data, &pkg) != nil {
+		t.Fatalf("read composer package.json: %v", err)
+	}
+	remotion := pkg.Dependencies["remotion"]
+	if remotion == "" {
+		t.Fatal("the composer pins no remotion version")
+	}
+	for name, version := range pkg.Dependencies {
+		if name == "remotion" || strings.HasPrefix(name, "@remotion/") {
+			if version != remotion {
+				t.Errorf("composer package.json pins %s %s, want remotion %s (all packages together)", name, version, remotion)
+			}
+		}
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	data, err = composerFile("package-lock.json")
+	if err != nil || json.Unmarshal(data, &lock) != nil {
+		t.Fatalf("read composer package-lock.json: %v", err)
+	}
+	seen := 0
+	for name, p := range lock.Packages {
+		base := path.Base(name)
+		if base == "remotion" || strings.Contains(name, "node_modules/@remotion/") {
+			seen++
+			if p.Version != remotion {
+				t.Errorf("composer lockfile pins %s %s, want %s (all packages together)", name, p.Version, remotion)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("the composer lockfile holds no Remotion packages")
+	}
+}
+
+func TestVersionAtLeast(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{
+		{"22.19.0", true}, {"22.19", true}, {"22.19.1", true},
+		{"22.20.0", true}, {"23.0.0", true}, {"24.24.0", true},
+		{"22.18.0", false}, {"22.18.9", false}, {"22.0.0", false},
+		{"21.99.99", false}, {"", false}, {"garbage", false},
+	} {
+		if got := versionAtLeast(c.version, nodeMinimumVersion); got != c.want {
+			t.Errorf("versionAtLeast(%q, %q) = %v, want %v", c.version, nodeMinimumVersion, got, c.want)
 		}
 	}
 }
@@ -418,6 +536,145 @@ func TestPlanAddsMissingNeedsInOrder(t *testing.T) {
 	}
 }
 
+// A system Node.js without npm beside it is Missing, so Plan installs
+// Facet's node instead of leaving a node the renderers cannot use
+// (F-C6-1): npm ci runs with the npm beside the node it runs with, and a
+// PATH-visible npm does not count.
+func TestNodeWithoutNpmBesideItIsMissing(t *testing.T) {
+	fakeRuntime(t)
+	bin := t.TempDir()
+	node := filepath.Join(bin, "node")
+	content := "#!/bin/sh\necho v24.24.0\n"
+	if runtime.GOOS == "windows" {
+		// Windows only executes node through PATHEXT (.exe/.cmd); a bare
+		// shell script is invisible to LookPath.
+		node += ".cmd"
+		content = "@echo v24.24.0\n"
+	}
+	if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	c, _ := Lookup("node")
+	if s := StatusOf(c); s.State != Missing {
+		t.Fatalf("node without npm beside it: %+v", s)
+	}
+	plan, err := Plan([]string{"remotion"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := false
+	for _, s := range plan {
+		if s.ID == "node" {
+			planned = true
+		}
+	}
+	if !planned {
+		t.Fatalf("plan for remotion does not include node: %v", plan)
+	}
+	// With npm beside the node, the system node counts again, and Plan
+	// leaves it alone.
+	npmDir := filepath.Join(bin, "node_modules", "npm", "bin")
+	if err := os.MkdirAll(npmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(npmDir, "npm-cli.js"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := StatusOf(c); s.State != System {
+		t.Fatalf("node with npm beside it: %+v", s)
+	}
+	plan, err = Plan([]string{"remotion"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range plan {
+		if s.ID == "node" {
+			t.Fatalf("plan for remotion still includes a usable system node: %v", plan)
+		}
+	}
+}
+
+// A system Node.js below the HyperFrames floor is rejected even when its
+// major version matches and npm sits beside it — 22.18 would pass a
+// major-only check and then fail inside HyperFrames — with recovery
+// instructions, and Plan installs Facet's pinned node instead. At the
+// floor exactly, the system node counts.
+func TestSystemNodeBelowHyperFramesFloorIsRejected(t *testing.T) {
+	fakeRuntime(t)
+	bin := t.TempDir()
+	node := filepath.Join(bin, "node")
+	if runtime.GOOS == "windows" {
+		node += ".cmd"
+	}
+	writeNode := func(version string) {
+		t.Helper()
+		content := "#!/bin/sh\necho v" + version + "\n"
+		if runtime.GOOS == "windows" {
+			content = "@echo v" + version + "\n"
+		}
+		if err := os.WriteFile(node, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	npmDir := filepath.Join(bin, "node_modules", "npm", "bin")
+	if err := os.MkdirAll(npmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(npmDir, "npm-cli.js"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	c, _ := Lookup("node")
+
+	writeNode("22.18.0")
+	s := StatusOf(c)
+	if s.State != Missing || s.Found != "22.18.0" {
+		t.Fatalf("node 22.18.0: %+v, want Missing", s)
+	}
+	for _, want := range []string{"22.18.0", nodeMinimumVersion, "HyperFrames " + hyperframesVersion, "facet install node", nodeVersion} {
+		if !strings.Contains(s.Detail, want) {
+			t.Errorf("rejection detail %q does not mention %q (recovery instructions)", s.Detail, want)
+		}
+	}
+	plan, err := Plan([]string{"hyperframes"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := false
+	for _, p := range plan {
+		if p.ID == "node" {
+			planned = true
+		}
+	}
+	if !planned {
+		t.Fatalf("plan for hyperframes does not install Facet's node over the rejected system node: %v", plan)
+	}
+
+	writeNode(nodeMinimumVersion)
+	if s := StatusOf(c); s.State != System || s.Found != nodeMinimumVersion {
+		t.Fatalf("node at the floor %s: %+v, want System", nodeMinimumVersion, s)
+	}
+}
+
+// `facet verify` fails while a required component is missing, and names
+// what to install (F-C6-2).
+func TestVerifyFailsWhenRequiredComponentsAreMissing(t *testing.T) {
+	fakeRuntime(t)
+	var out bytes.Buffer
+	if code := Verify(&out); code == 0 {
+		t.Fatalf("verify passed with nothing installed:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "facet install") {
+		t.Fatalf("verify does not say how to install what is missing:\n%s", out.String())
+	}
+	for _, id := range []string{"ffmpeg", "node", "browser", "remotion", "hyperframes"} {
+		if !strings.Contains(out.String(), id) {
+			t.Errorf("verify does not report %s:\n%s", id, out.String())
+		}
+	}
+}
+
 func TestDependenciesNameTheirComponents(t *testing.T) {
 	for dep, want := range map[string]string{"ffprobe": "ffmpeg", "node": "node", "remotion-composer": "remotion", "hyperframes": "hyperframes", "piper": "piper", "OPENAI_API_KEY": "", "gflow": ""} {
 		if got := ForDependency(dep); got != want {
@@ -463,4 +720,69 @@ func TestCLI(t *testing.T) {
 	if code := CLI([]string{"setup"}, strings.NewReader(""), &out, &errOut, "test"); code == 0 || !strings.Contains(errOut.String(), "--yes") {
 		t.Fatalf("setup without a terminal: %d %s", code, errOut.String())
 	}
+}
+
+// The components hint names every missing component, including ffmpeg and
+// the browser, which the short form used to drop (v0.0.3-uat caveat 4).
+// What is missing depends on the machine — a runner with a system browser
+// has no browser to install — so the expectation is built from the same
+// Statuses the hint is built from, never from a fixed list. Both worlds
+// are checked: no browser here, and a browser via CHROME_PATH.
+func TestComponentsHintNamesEveryMissingComponent(t *testing.T) {
+	fakeRuntime(t)
+	check := func(t *testing.T) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := CLI([]string{"components"}, nil, &out, &errOut, "test"); code != 0 {
+			t.Fatalf("components exited %d: %s", code, errOut.String())
+		}
+		hint := out.String()
+		var missing []string
+		for _, s := range Statuses() {
+			if s.State == Missing {
+				missing = append(missing, s.ID)
+			}
+		}
+		if len(missing) == 0 {
+			t.Fatal("no component is missing in the test runtime")
+		}
+		var listed []string
+		for _, line := range strings.Split(hint, "\n") {
+			if rest, ok := strings.CutPrefix(line, "Install what is missing with: facet install "); ok {
+				listed = strings.Fields(rest)
+			}
+		}
+		if strings.Join(listed, " ") != strings.Join(missing, " ") {
+			t.Errorf("components hint lists %v, want every missing component %v:\n%s", listed, missing, hint)
+		}
+		has := func(id string) bool {
+			for _, listedID := range listed {
+				if listedID == id {
+					return true
+				}
+			}
+			return false
+		}
+		// ffmpeg is missing in the test runtime (PATH holds nothing), and
+		// the old short form dropped it: it must be named.
+		if !has("ffmpeg") {
+			t.Errorf("components hint does not name ffmpeg:\n%s", hint)
+		}
+		// Likewise the browser, when no browser resolves on this machine.
+		if toolbox.BrowserExecutable() == "" && !has("browser") {
+			t.Errorf("components hint does not name the browser:\n%s", hint)
+		}
+		for _, want := range []string{"facet setup", "facet install defaults"} {
+			if !strings.Contains(hint, want) {
+				t.Errorf("components hint does not contain %q:\n%s", want, hint)
+			}
+		}
+	}
+	check(t)
+	chrome := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHROME_PATH", chrome)
+	check(t)
 }

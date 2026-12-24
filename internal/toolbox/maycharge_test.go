@@ -22,7 +22,7 @@ func TestChargeabilityHasOneSource(t *testing.T) {
 	// These eight reach a billing provider. That is a fact about the world,
 	// not about this file, so it is the right thing to pin.
 	for _, tool := range []string{
-		"gflow_video", "gflow_image", "openai_image", "flux_image",
+		"gflow_audio", "gflow_video", "gflow_image", "openai_image", "flux_image",
 		"kling_video", "sora_video", "openai_tts", "elevenlabs_tts",
 	} {
 		if !MayCharge(tool) {

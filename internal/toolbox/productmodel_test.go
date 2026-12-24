@@ -82,13 +82,21 @@ func TestRequirementsNameToolProvidersNotConversationModels(t *testing.T) {
 
 	var checked int
 	for _, tool := range Names() {
-		for _, r := range v2RequirementsFor(tool) {
+		// The canonical requirement declarations, read directly: the v2
+		// projection that used to wrap them is gone.
+		raw, _ := summary(tool)["dependencies"].([]any)
+		for _, d := range raw {
+			declared, ok := d.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := declared["name"].(string)
 			checked++
 			for _, c := range conversational {
-				if strings.EqualFold(r.Name, c) {
+				if strings.EqualFold(name, c) {
 					t.Errorf("tool %q requires %q -- that is a conversation model credential, "+
 						"which belongs to the reasoning driver. Facet declares providers its "+
-						"TOOLS need, never the model powering the conversation.", tool, r.Name)
+						"TOOLS need, never the model powering the conversation.", tool, name)
 				}
 			}
 		}

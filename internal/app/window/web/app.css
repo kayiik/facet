@@ -125,3 +125,28 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .tag.paid { background: #fef3c7; color: var(--paid); font-weight: 600; }
 
 @media (max-width: 640px) { #composer { flex-wrap: wrap; } .model { margin-left: 0; } }
+
+/* Review Room */
+.video-wrap { position: relative; }
+.video-wrap video { width: 100%; }
+#pin-layer { position: absolute; inset: 0; display: none; cursor: crosshair; touch-action: none; z-index: 2; }
+#pin-layer.armed { display: block; }
+#pin-box { position: absolute; border: 2px solid #dc2626; background: rgba(220, 38, 38, .15); z-index: 3; pointer-events: none; }
+.room-frame { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+.room-frame .inline-label { margin-bottom: 0; }
+.room-frame input[type="number"] { width: 5rem; }
+#pin-form { margin-top: .75rem; }
+#pin-form .actions { justify-content: flex-start; }
+.room-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+.room-controls .inline-label { margin-bottom: 0; }
+.compare-side { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.compare-side figure { margin: 0; }
+.compare-side video, .compare-wipe video { display: block; width: 100%; background: var(--ink); border-radius: .5rem; }
+.compare-wipe { position: relative; }
+.compare-wipe video { aspect-ratio: 16 / 9; object-fit: contain; }
+#wipe-b-video { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+#wipe-slider { width: 100%; margin-top: .5rem; }
+#knobs-pane { max-width: 28rem; }
+#knobs-pane .tp-rotv { border-radius: .5rem; }
+#slice-video { display: block; width: 100%; max-width: 28rem; margin-top: .5rem; background: var(--ink); border-radius: .5rem; }
+.pin-crop { width: 6rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .3rem; background: #f1f5f9; }

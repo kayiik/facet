@@ -1,7 +1,7 @@
 {
   "schema": "kayiik.facet.bundle/v2",
   "capability_id": "kayiik.facet",
-  "facet_version": "0.0.2",
+  "facet_version": "0.1.0",
   "adapter_version": "3",
   "target": "claude",
   "scope": "plugin",
@@ -16,6 +16,7 @@
   "tools": [
     "audio_mix",
     "audio_probe",
+    "canvas_compose",
     "color_grade",
     "direct_clip_search",
     "edge_tts",
@@ -23,6 +24,7 @@
     "ffmpeg_caption_burn",
     "flux_image",
     "frame_sample",
+    "gflow_audio",
     "gflow_image",
     "gflow_video",
     "hyperframes_compose",
@@ -33,12 +35,25 @@
     "openai_image",
     "openai_tts",
     "output_review",
+    "page_capture",
     "pexels_video",
     "piper_tts",
     "pixabay_video",
     "plan_check",
+    "prop_create",
+    "prop_inspect",
+    "recipe_describe",
+    "recipe_install",
+    "recipe_search",
+    "reference_analyze",
+    "scene3d_contact",
+    "scene3d_inspect",
+    "scene3d_prepare",
+    "scene3d_replay",
     "scene_detect",
     "script_check",
+    "sfx_generate",
+    "sfx_search",
     "silence_cutter",
     "sora_video",
     "source_edit",
@@ -54,7 +69,7 @@
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 569,
-      "digest": "sha256:9ccdec4bbb904c1c51021632fefb6af9f158e8d21990e067244717e795dbf00f",
+      "digest": "sha256:15cedc86ab185b579bf014958d5eef39973de1c034524022c805afe694247899",
       "kind": "plugin"
     },
     {
@@ -65,8 +80,8 @@
     },
     {
       "path": "agents/facet-critic.md",
-      "bytes": 4889,
-      "digest": "sha256:c91e007031742df9d7d76426652a3f8b75f869917c9a83cbb1347e225e962f08",
+      "bytes": 5526,
+      "digest": "sha256:adb03b046a7fa83d9c759909fd5ad34740730bfc62b62b2e3330d5be00dc2c35",
       "kind": "agent"
     },
     {
@@ -83,16 +98,16 @@
     },
     {
       "path": "hooks/hooks.json",
-      "bytes": 836,
-      "digest": "sha256:e980becc6699d4041d1fb64a4670b54f35f4e01d4f6fbbd0642f21dc365b640c",
+      "bytes": 897,
+      "digest": "sha256:818f1abe3b7e42775bf2610291217a9d459b7ca01edaa9df5ca93e5b6c03ac4a",
       "kind": "hook"
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 11052,
-      "digest": "sha256:d0563043adabd3fef15a33edc1d1113edc5c202163b566277fe7fefbd30a6fd4",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:2a5a8debd24569633e4d7d1f6d75a27b0c50b4afb324e835a1a5d29767742bad"
+  "bundle_digest": "sha256:60257f4ea692adea0aaedd2f5121d29353a3c28298c75264054de776409884ed"
 }

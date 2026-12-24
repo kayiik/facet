@@ -102,6 +102,7 @@
         "enum": [
           "remotion",
           "hyperframes",
+          "canvas-frame",
           "ffmpeg"
         ]
       }
@@ -273,7 +274,9 @@
         "captions",
         "analysis",
         "review",
-        "studio_checks"
+        "studio_checks",
+        "recipes",
+        "props"
       ]
     },
     "sceneType": {

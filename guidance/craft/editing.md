@@ -5,7 +5,7 @@ Editing decides what the viewer sees and hears, in what order and for how long. 
 ## Know the material first
 
 - **`media_probe`** every source: size, frame rate, length, audio streams, rotation. Phone and screen recordings often have variable frame rates; everything is normalised to one format before it is joined.
-- **`scene_detect`** lists the shots in long footage. Lower `min_scene_length_seconds` (0.3 to 0.5) for fast-cut material; `method: "adaptive"` for dissolves.
+- **`scene_detect`** lists the shots in long footage, with per-cut confidence and frame times plus a keyframe, accent colours and editable subject/contact annotations per scene. Lower `min_scene_length_seconds` (0.3 to 0.5) for fast-cut material. The default threshold method cuts wherever the scene score exceeds `threshold`; `method: "adaptive"` selects local outliers instead, which rejects single-frame flashes and finds dark edits or dissolves a fixed threshold misses.
 - **`frame_sample`** shows you the material before you cut it: one frame a shot (`strategy` type `scenes`), or frames at candidate in and out points (`timestamps`).
 - **`silence_cutter`** with `mode: "mark"` maps speech and pauses without cutting anything; joins belong in those pauses. When the edit depends on what is said, ask the operator for a transcript: `capabilities` reports `transcription` as unavailable.
 
@@ -45,7 +45,7 @@ Short-form keeps every transition at 0.3 to 0.5 s.
 
 ## Which tool
 
-- **`video_trimmer`:** one clip. `operation` `cut` (`start_seconds`, `end_seconds`), `speed` (`speed_factor`) or `concat`. Its `codec` defaults to stream copy, which is fast but starts the cut on the nearest keyframe; pass `codec: "libx264"` for a frame-accurate cut.
+- **`video_trimmer`:** one clip. `operation` `cut` (`start_seconds`, `end_seconds`), `speed` (`speed_factor`) or `concat`. Its `codec` defaults to `libx264`, which re-encodes for a frame-accurate cut that keeps its pixel format; pass `codec: "copy"` for a fast stream copy, which starts the cut on the nearest keyframe and can drop the video stream.
 - **`source_edit`:** selects from one or more recordings into one file in one format. Give `segments` (`input`, `start`, `end`) and a `target` (size, fps, `fit`). `fit: "contain"` pads; `fit: "cover"` crops to fill, with `position` or `focal_point` keeping the subject in frame, which is how landscape footage is reframed for vertical. Inputs without sound get silence; `replacement_audio` lays one new track (a cleaned voice, a mix) under the whole edit.
 - **`silence_cutter`:** dead air, as above.
 - **`video_stitch`:** joins finished clips. `validate` reports mismatched size, frame rate or audio; `preview_stitch` makes a quick, rough draft; `stitch` makes the final, normalising every clip to `target_resolution`, `target_fps` and one audio format, with `transition` `cut`, `crossfade` (a dissolve) or `fade` (through black) and `transition_duration`. Each crossfade overlaps the clips and shortens the total by its length.

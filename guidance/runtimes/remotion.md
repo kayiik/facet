@@ -16,6 +16,7 @@ Remotion renders React compositions frame by frame in a headless browser. In Fac
 
 - the locked settings: `render_runtime`, `composition_mode` (`templated`), `renderer_family`, `delivery_promise`;
 - `cuts` (or `scenes` for `CinematicRenderer`). Each cut has an `id` and either a scene `type` with its fields or a `source` (a media cut, `image` or `video`). Time it with `in_seconds` and `out_seconds`, or with `lines` that follow narration lines in the `timing_path`;
+- **Cues and pace:** a cut can name an audio-marker `cue` (a beat id from `cues.json`, usually a scene_plan scene id) instead of hardcoding its seconds: it renders at the cue's `start_sec`–`end_sec`, scaled by the top-level `pace` (default `1.0`), falling back to its authored `in_seconds`/`out_seconds` when the cue is missing. `subtitle_gen` writes `cues.json` from `beats` (`[{id, anchor_word}]`); `video_compose` loads it with `cues_path` (or takes inline `cues`). Pace is the factor the audio timeline was stretched by — at `1.25` a cue at 2 s lands at 2.5 s — so re-timing the narration needs only the scalar, not new frame timings. The contract checks the times that actually render, so a cue landing inside the previous cut is an overlap.
 - `captions`, `audio`, `theme` (a style id), `width`, `height` (even numbers, 1920×1080 by default) and `fps` (30 by default).
 
 An `Explainer` video ends at the last cut unless `duration_seconds` says otherwise. Fields of every composition and scene type are in `guidance/runtimes/scene-types.md`; how the editor builds the cuts is in `guidance/stages/edit.md`.
@@ -45,6 +46,7 @@ For hero work, write the composition for this piece; the method is in `guidance/
 
    `describe` with `video_compose` gives the exact `bespoke` fields.
 3. Captions: draw them from the `words` file `subtitle_gen` writes, or burn them afterwards with `ffmpeg_caption_burn`.
+4. Choreography: when annotations and camera moves must stay attached to narration words across re-timing, drive the scene from a choreography plan (`guidance/craft/choreography.md`).
 
 Engine mechanics that bite:
 

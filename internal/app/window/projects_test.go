@@ -99,6 +99,16 @@ func (f *fakeFacet) exec(_ context.Context, dir string, args ...string) ([]byte,
 				"gates":        []any{map[string]any{"name": "profile", "status": "pass"}, map[string]any{"name": "duration", "status": "pass"}},
 				"samples":      []any{map[string]any{"path": frame, "timestamp": 1.0, "width": 320, "height": 240}},
 				"output_facts": map[string]any{"input": req["input"]}}
+		case "video_trimmer":
+			// video_trimmer cuts the slice the request names.
+			if err := os.MkdirAll(filepath.Dir(req["output_path"].(string)), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(req["output_path"].(string), []byte("slice bytes"), 0o644); err != nil {
+				return nil, err
+			}
+			result = map[string]any{"operation": "cut", "input": req["input_path"], "output": req["output_path"],
+				"start_seconds": req["start_seconds"], "end_seconds": req["end_seconds"]}
 		default:
 			return nil, fmt.Errorf("unexpected tool %s", args[2])
 		}
@@ -136,6 +146,12 @@ type fixture struct {
 const uploadLimit = 64
 
 func startProjects(t *testing.T, list string) *fixture {
+	return startProjectsModel(t, list, "app/test-model")
+}
+
+// startProjectsModel is startProjects with the named model configured; ""
+// is an app with no model, where the kernel cannot have heard a pin.
+func startProjectsModel(t *testing.T, list, model string) *fixture {
 	t.Helper()
 	data := t.TempDir()
 	workspace := filepath.Join(data, "compa", "workspace")
@@ -159,7 +175,7 @@ func startProjects(t *testing.T, list string) *fixture {
 	journeys.Toolkit = tk
 	t.Cleanup(func() { journeys.Toolkit = previous })
 
-	s := New(&fakeHost{k: &fakeKernel{}}, tk, testToken)
+	s := New(&fakeHost{k: &fakeKernel{}, model: model}, tk, testToken)
 	s.Projects = Projects{
 		Options: journeys.Options{
 			Workspace:       workspace,
@@ -427,6 +443,20 @@ func TestProjectsListCreateAndOpen(t *testing.T) {
 	cat, err := journeys.LoadCatalog(journeys.Options{CatalogPath: filepath.Join(f.data, "catalog.json")})
 	if err != nil || len(cat.Projects) != 2 {
 		t.Fatalf("catalog after refused opens: %+v, %v", cat, err)
+	}
+}
+
+// Opening a missing folder reports it in plain words, with the 404 the
+// screen already mapped it to (v0.0.3-uat caveat 1).
+func TestOpenProjectMissingFolderMessageIsPlain(t *testing.T) {
+	f := startProjects(t, fakeToolsList)
+	missing := filepath.Join(f.outside, "missing")
+	code, out := jsonCall(t, "POST", f.base+"/api/projects/open", map[string]string{"path": missing})
+	if code != http.StatusNotFound {
+		t.Fatalf("open missing: %d %v, want 404", code, out)
+	}
+	if want := "Directory does not exist: " + missing; get(out, "error") != want {
+		t.Fatalf("error = %q, want %q", get(out, "error"), want)
 	}
 }
 

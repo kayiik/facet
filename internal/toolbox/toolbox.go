@@ -28,6 +28,7 @@ const maxDiagnostic = 8192
 var names = []string{
 	"audio_mix",
 	"audio_probe",
+	"canvas_compose",
 	"color_grade",
 	"direct_clip_search",
 	"edge_tts",
@@ -35,6 +36,7 @@ var names = []string{
 	"ffmpeg_caption_burn",
 	"flux_image",
 	"frame_sample",
+	"gflow_audio",
 	"gflow_image",
 	"gflow_video",
 	"hyperframes_compose",
@@ -45,12 +47,25 @@ var names = []string{
 	"openai_image",
 	"openai_tts",
 	"output_review",
+	"page_capture",
 	"pexels_video",
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"prop_create",
+	"prop_inspect",
+	"recipe_describe",
+	"recipe_install",
+	"recipe_search",
+	"reference_analyze",
+	"scene3d_contact",
+	"scene3d_inspect",
+	"scene3d_prepare",
+	"scene3d_replay",
 	"scene_detect",
 	"script_check",
+	"sfx_generate",
+	"sfx_search",
 	"silence_cutter",
 	"sora_video",
 	"source_edit",
@@ -137,6 +152,12 @@ func executionFor(tool string) Execution {
 	provider := "local"
 	network := false
 	switch tool {
+	case "page_capture":
+		provider = "chrome"
+		network = true
+	case "sfx_search":
+		provider = "freesound"
+		network = true
 	case "media_probe", "audio_probe":
 		provider = "ffprobe"
 	case "color_grade":
@@ -172,6 +193,15 @@ func executionFor(tool string) Execution {
 	case "pixabay_video":
 		provider = "pixabay"
 		network = true
+	case "recipe_search", "recipe_describe", "recipe_install":
+		provider = "facet_recipes"
+		network = true
+	case "prop_create":
+		provider = "forma"
+	case "prop_inspect":
+		// Measured locally through internal/props; Hullyeah runs only
+		// when the request asks for it.
+		provider = "local"
 	case "piper_tts":
 		provider = "piper"
 	case "ffmpeg_caption_burn":
@@ -193,8 +223,8 @@ func executionFor(tool string) Execution {
 		// though it runs a local binary.
 		provider = "hyperframes"
 		network = true
-	case "gflow_video", "gflow_image":
-		provider = "google_flow"
+	case "gflow_audio", "gflow_video", "gflow_image":
+		provider = "gflow"
 		network = true
 	}
 	zero := 0.0
@@ -215,6 +245,7 @@ func executionFor(tool string) Execution {
 // amount is known. Every surface — the listing, describe, the envelope and
 // EffectsFor — derives it from this set rather than restating it.
 var chargeableTools = map[string]bool{
+	"gflow_audio":    true,
 	"gflow_video":    true,
 	"gflow_image":    true,
 	"openai_image":   true,
@@ -267,15 +298,20 @@ func MayCharge(tool string) bool { return chargeableTools[tool] }
 // to be non-deterministic; it is simply unproven, and claiming a guarantee
 // nobody measured is how the false documentation in this repo got written.
 var deterministicTools = map[string]bool{
-	"video_trimmer": true,
-	"color_grade":   true,
-	"subtitle_gen":  true,
-	"video_compose": true,
-	"media_probe":   true,
-	"audio_probe":   true,
-	"scene_detect":  true,
-	"frame_sample":  true,
-	"script_check":  true,
+	"video_trimmer":   true,
+	"color_grade":     true,
+	"subtitle_gen":    true,
+	"canvas_compose":  true,
+	"video_compose":   true,
+	"media_probe":     true,
+	"audio_probe":     true,
+	"scene_detect":    true,
+	"scene3d_contact": true,
+	"scene3d_inspect": true,
+	"scene3d_prepare": true,
+	"scene3d_replay":  true,
+	"frame_sample":    true,
+	"script_check":    true,
 }
 
 // Deterministic reports whether this Operation is a proven deterministic
@@ -322,7 +358,8 @@ func ChargeableTools() []string {
 var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true,
+	"script_check": true, "plan_check": true, "scene3d_contact": true, "scene3d_inspect": true,
+	"recipe_search": true, "recipe_describe": true,
 }
 
 // externalWriteFor reports whether an operation can write outside the process.
@@ -621,6 +658,18 @@ func dependency(name string) map[string]any {
 	}
 }
 
+// browserDependency reports whether a browser is available for the
+// renderers to draw frames with: the browser component Facet installed, or
+// a desktop browser the render resolves. There is no binary named
+// "browser" to look up, so this resolves it the way a render does.
+func browserDependency() map[string]any {
+	path := BrowserExecutable()
+	return map[string]any{
+		"name": "browser", "available": path != "", "path": path, "type": "runtime",
+		"resolution": resolutionOf(path != "", "runtime"),
+	}
+}
+
 // composerDependency reports whether the Remotion composer can actually
 // render, not merely whether its directory exists.
 //
@@ -669,6 +718,14 @@ func envAnyDependency(names ...string) map[string]any {
 func summary(name string) map[string]any {
 	deps := []any{}
 	switch name {
+	case "sfx_search":
+		deps = append(deps, envDependency("FREESOUND_API_KEY"))
+	case "sfx_generate":
+		deps = append(deps, dependency("node"))
+	case "reference_analyze":
+		deps = append(deps, dependency("node"), dependency("ffmpeg"), dependency("ffprobe"))
+	case "page_capture":
+		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
 	case "media_probe", "audio_probe":
 		deps = append(deps, dependency("ffprobe"))
 	case "frame_sample", "scene_detect", "visual_qa", "output_review", "source_edit", "video_trimmer", "video_stitch", "silence_cutter", "audio_mix":
@@ -682,13 +739,26 @@ func summary(name string) map[string]any {
 		// listing only ffmpeg, and the next render failed with
 		// dependency_missing because the composer had no node_modules. A tool
 		// that cannot render must not report itself ready.
-		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency())
+		//
+		// The browser is one too: the composer draws every frame with it,
+		// and a Readiness screen that never names it leaves a user who
+		// followed the install hint still unable to render (v0.0.3-uat
+		// caveat 4).
+		deps = append(deps, dependency("ffmpeg"), dependency("node"), composerDependency(), browserDependency())
 	case "ffmpeg_caption_burn":
-		deps = append(deps, dependency("ffmpeg"))
+		// ffprobe reads the frame size the caption style is resolved
+		// against, so font_size is pixels at the output height.
+		deps = append(deps, dependency("ffmpeg"), dependency("ffprobe"))
+	case "canvas_compose":
+		deps = append(deps, dependency("node"), browserDependency(), dependency("ffmpeg"))
 	case "hyperframes_compose":
 		// HyperFrames runs from the pinned install under the runtime's
 		// dependencies with node; there is no unpinned npx fallback.
-		deps = append(deps, dependency("node"), hyperframesDependency(), dependency("ffmpeg"))
+		//
+		// It draws frames with the browser, like video_compose: a Readiness
+		// screen that never names it leaves a user who followed the install
+		// hint still unable to render (v0.0.3-uat caveat 4).
+		deps = append(deps, dependency("node"), hyperframesDependency(), dependency("ffmpeg"), browserDependency())
 	case "music_library":
 		// optional ffprobe
 		deps = append(deps, dependency("ffprobe"))
@@ -706,11 +776,28 @@ func summary(name string) map[string]any {
 		deps = append(deps, envAnyDependency("FAL_KEY", "FLUX_API_KEY"))
 	case "kling_video":
 		deps = append(deps, envAnyDependency("FAL_KEY", "KLING_API_KEY"))
+	case "prop_create":
+		// Sculta creation needs forma; Hullyeah inspection is opt-in
+		// per request and never gates creation.
+		deps = append(deps, dependency("forma"))
+	case "prop_inspect":
+		// Hullyeah is optional: inspection and welding run locally
+		// without it, so it is listed but does not gate configured.
+		deps = append(deps, dependency("hullyeah"))
 	case "piper_tts":
 		deps = append(deps, dependency("piper"))
-	case "gflow_video", "gflow_image":
-		deps = append(deps, dependency("gflow"))
-	case "edge_tts", "subtitle_gen", "wikimedia", "image_selector", "video_selector":
+	case "gflow_audio", "gflow_video", "gflow_image":
+		if name != "gflow_audio" && os.Getenv("FACET_GFLOW_URL") != "" {
+			deps = append(deps, envDependency("FLOW_API_TOKEN"))
+		} else {
+			deps = append(deps, dependency("gflow"))
+		}
+	case "recipe_install":
+		// Installing a pack runs npm ci with Facet's Node when the pack
+		// ships a package.json; a pack without one installs without it,
+		// but the tool cannot promise that until it has read the pack.
+		deps = append(deps, dependency("node"))
+	case "edge_tts", "subtitle_gen", "wikimedia", "image_selector", "video_selector", "recipe_search", "recipe_describe":
 		// pure go / public api / selector logic
 	}
 
@@ -719,6 +806,8 @@ func summary(name string) map[string]any {
 		configured = true
 	} else if name == "direct_clip_search" {
 		configured = true // Wikimedia always available
+	} else if name == "prop_inspect" {
+		configured = true // hullyeah optional, see above
 	} else if name == "image_selector" || name == "video_selector" {
 		configured = true
 	}
@@ -780,6 +869,10 @@ func dependenciesAvailable(deps []any) bool {
 }
 
 var capabilities = map[string]string{
+	"sfx_search":          "Find and download attributed Freesound previews",
+	"sfx_generate":        "Synthesize offline procedural foley",
+	"reference_analyze":   "Analyze a reference clip and build a contact sheet",
+	"page_capture":        "Capture a page screenshot or scripted WebM locally",
 	"audio_mix":           "audio mixing",
 	"audio_probe":         "audio metadata inspection",
 	"color_grade":         "FFmpeg LUT and color grading tool",
@@ -788,9 +881,11 @@ var capabilities = map[string]string{
 	"elevenlabs_tts":      "cloud text-to-speech synthesis",
 	"flux_image":          "cloud AI image generation via FLUX",
 	"frame_sample":        "review frame extraction",
-	"gflow_image":         "Google Flow Imagen 4 / Nano Banana 2 image generation",
-	"gflow_video":         "Google Flow Veo 3.1 cinematic video generation and 4K upsampling",
+	"gflow_audio":         "Music generation with the selected gflow adapter",
+	"gflow_image":         "Image generation with the selected gflow adapter",
+	"gflow_video":         "Video generation with the selected gflow adapter",
 	"hyperframes_compose": "HTML/CSS/GSAP video composition",
+	"canvas_compose":      "Render a recipe by installed ID or local folder using canvas-frame (including Three.js), Remotion or HyperFrames",
 	"image_selector":      "image provider discovery, facts, and explainable ranking",
 	"kling_video":         "cloud AI video generation via Kling",
 	"media_probe":         "media inspection",
@@ -803,6 +898,10 @@ var capabilities = map[string]string{
 	"pixabay_video":       "stock video search and download",
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
+	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
+	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record (out_path, or the draft in place), proven by the inspection report (verified, playback_ready); never overwrites a referenced asset or any existing file other than the draft itself",
+	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
+	"scene3d_replay":      "portable offline 3D package replay: verify embedded manifest, asset digests, attribution, tool receipts and reusable references; replay deterministic poses, contact timing and prop inspection; optionally stage the installed native player recipe plus verified assets only after all checks pass; corrupt assets refuse at their named field path before staging or rendering",
 	"silence_cutter":      "silence detection and jump cut editing",
 	"sora_video":          "cloud AI video generation via Sora",
 	"source_edit":         "supplied-footage editing",
@@ -815,6 +914,11 @@ var capabilities = map[string]string{
 	"wikimedia":           "Wikimedia Commons stock search and download",
 	"script_check":        "script check: words against duration, the hook, caption-length lines, section shares",
 	"plan_check":          "scene plan check: timeline gaps, variety, slideshow risk, narration coverage, provider feasibility",
+	"recipe_search":       "recipe marketplace search: find curated motion recipes by words, contract or tags without downloading a pack",
+	"recipe_describe":     "Read an installed recipe's local manifest and props first, otherwise consult the recipe catalogue",
+	"prop_create":         "create a static prop GLB with pinned Sculta (forma); optional Hullyeah inspection",
+	"prop_inspect":        "inspect a prop GLB or mesh record (vertices, boundary edges, volume); opt-in weld preserving seams/normals, optional Hullyeah inspection",
+	"recipe_install":      "recipe marketplace install: download a SHA-256-verified recipe pack into ~/.facet/recipes",
 }
 
 func description(name string) map[string]any {
@@ -834,6 +938,10 @@ func description(name string) map[string]any {
 }
 
 var schemas = map[string]any{
+	"reference_analyze": objectSchema([]string{"input"}, map[string]any{"input": nonBlankStringSchema(), "output_dir": stringSchema()}),
+	"sfx_generate":      objectSchema([]string{"kind"}, map[string]any{"kind": enumSchema(foleyKinds...), "duration_seconds": map[string]any{"type": "number", "minimum": 0.02, "maximum": 10}, "seed": map[string]any{"type": "integer", "minimum": 0, "maximum": 4294967295}, "output_path": stringSchema()}),
+	"sfx_search":        objectSchema([]string{"query"}, map[string]any{"query": nonBlankStringSchema(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 25}, "output_path": describedSchema(stringSchema(), "Save the first eligible MP3 preview and its attribution JSON.")}),
+	"page_capture":      objectSchema([]string{"url"}, map[string]any{"url": nonBlankStringSchema(), "format": enumSchema("png", "webm"), "width": map[string]any{"type": "integer", "minimum": 32, "maximum": 2560}, "height": map[string]any{"type": "integer", "minimum": 32, "maximum": 2160}, "output_path": stringSchema(), "actions": objectArraySchema([]string{"type"}, map[string]any{"type": enumSchema("scroll", "click"), "selector": stringSchema(), "y": integerSchema(), "wait_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 5000}})}),
 	"media_probe": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"input"}}, map[string]any{"required": []string{"input_path"}}}, "properties": map[string]any{
 		"input": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 30},
 	}},
@@ -849,16 +957,38 @@ var schemas = map[string]any{
 		}},
 		"image_format": map[string]any{"enum": []string{"jpg", "png"}, "default": "jpg"}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 60},
 	}},
+	"scene3d_contact": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "take", "fps", "support_joint", "support_start_frame", "support_end_frame", "foot_joint", "ball_joint", "foot_radius", "ball_radius", "impact_frame", "tolerance"}, "properties": map[string]any{
+		"input_path": map[string]any{"type": "string", "minLength": 1}, "take": map[string]any{"type": "string", "minLength": 1},
+		"fps":           map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"support_joint": map[string]any{"type": "string", "minLength": 1}, "support_start_frame": map[string]any{"type": "integer", "minimum": 0}, "support_end_frame": map[string]any{"type": "integer", "minimum": 0},
+		"foot_joint": map[string]any{"type": "string", "minLength": 1}, "ball_joint": map[string]any{"type": "string", "minLength": 1},
+		"foot_radius": map[string]any{"type": "number", "minimum": 0}, "ball_radius": map[string]any{"type": "number", "minimum": 0},
+		"impact_frame": map[string]any{"type": "integer", "minimum": 0}, "tolerance": map[string]any{"type": "number", "exclusiveMinimum": 0},
+	}},
+	"scene3d_inspect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scene_path"}, "properties": map[string]any{
+		"scene_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
+	}},
+	"scene3d_prepare": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"draft_path"}, "properties": map[string]any{
+		"draft_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"), "out_path": describedSchema(stringSchema(), "where the prepared scene record is written; defaults to draft_path (in-place preparation)"),
+	}},
+	"scene3d_replay": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"package_path"}, "properties": map[string]any{
+		"package_path": nonBlankStringSchema(),
+		"project_dir":  describedSchema(stringSchema(), "directory package-relative scene and asset paths are resolved against; defaults to the package manifest's directory"),
+		"recipe_dir":   describedSchema(stringSchema(), "installed native player recipe directory to copy when stage_dir is given; must match the package's player reference id/version"),
+		"stage_dir":    describedSchema(stringSchema(), "fresh directory to receive the staged player recipe and verified assets; created only after every verification and replay check passes"),
+	}},
 	"scene_detect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
-		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"},
-		"threshold": map[string]any{"type": "number", "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"},
+		"input_path": map[string]any{"type": "string", "minLength": 1}, "method": describedSchema(map[string]any{"enum": []string{"content", "threshold", "adaptive"}, "default": "content"}, "content/threshold: cut where the ffmpeg scene score exceeds threshold (historical behaviour). adaptive: cut where the score is a local outlier against its neighbourhood and the new content persists, which rejects single-frame flashes and finds dark edits under a fixed threshold."),
+		"threshold": map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.3}, "min_scene_length_seconds": map[string]any{"type": "number", "default": 1.0}, "output_path": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
 	}},
 	"visual_qa": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
+		"objective": objectiveReviewSchema(),
 		"operation": map[string]any{"enum": []string{"review", "probe", "audio_levels"}}, "input_path": map[string]any{"type": "string", "minLength": 1},
 		"timestamps": map[string]any{"type": "array", "items": map[string]any{"type": "number"}}, "output_dir": map[string]any{"type": "string"}, "expected": map[string]any{"type": "object"},
 	}},
 	"output_review": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"input": map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
+		"objective": objectiveReviewSchema(),
+		"input":     map[string]any{"type": "string", "minLength": 1}, "rendered_file": map[string]any{"type": "string", "minLength": 1}, "input_path": map[string]any{"type": "string", "minLength": 1}, "sample_count": map[string]any{"type": "integer", "minimum": 1},
 		"profile": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"width", "height", "fps"}, "properties": map[string]any{"width": map[string]any{"type": "integer", "minimum": 1}, "height": map[string]any{"type": "integer", "minimum": 1}, "fps": map[string]any{"type": "number", "exclusiveMinimum": 0}}},
 		"checks":  map[string]any{"type": "object", "additionalProperties": false, "required": []string{"duration", "video_codec", "pixel_format", "audio"}, "properties": map[string]any{"duration": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"expected", "tolerance"}, "properties": map[string]any{"expected": map[string]any{"type": "number", "exclusiveMinimum": 0}, "tolerance": map[string]any{"type": "number", "minimum": 0}}}, "video_codec": map[string]any{"type": "string", "minLength": 1}, "pixel_format": map[string]any{"type": "string", "minLength": 1}, "audio": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"required", "codec", "sample_rate", "channels"}, "properties": map[string]any{"required": map[string]any{"type": "boolean"}, "codec": map[string]any{"type": "string", "minLength": 1}, "sample_rate": map[string]any{"type": "integer", "minimum": 1}, "channels": map[string]any{"type": "integer", "minimum": 1}}}}},
 		"samples": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"type": map[string]any{"const": "uniform"}, "count": map[string]any{"type": "integer", "minimum": 1}}}, "evidence_dir": map[string]any{"type": "string", "minLength": 1}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 90}, "contact_sheet": map[string]any{"type": "object", "additionalProperties": false, "description": "tile evenly spaced frames into evidence_dir/contact-sheet.jpg", "properties": map[string]any{"count": map[string]any{"type": "integer", "minimum": 4, "maximum": 24, "default": 12}, "columns": map[string]any{"type": "integer", "minimum": 1, "maximum": 8, "default": 4}}}, "coverage": map[string]any{"type": "object", "additionalProperties": false, "description": "check narration and captions against the video, and measure integrated loudness", "properties": map[string]any{"timing_path": stringSchema(), "captions_path": stringSchema()}},
@@ -870,7 +1000,7 @@ var schemas = map[string]any{
 	}},
 	"video_trimmer": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "input_path"}, "properties": map[string]any{
 		"operation": map[string]any{"enum": []string{"cut", "speed", "concat"}}, "input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"},
-		"start_seconds": map[string]any{"type": "number"}, "end_seconds": map[string]any{"type": "number"}, "speed_factor": map[string]any{"type": "number"}, "codec": map[string]any{"type": "string", "default": "copy"},
+		"start_seconds": map[string]any{"type": "number"}, "end_seconds": map[string]any{"type": "number"}, "speed_factor": map[string]any{"type": "number"}, "codec": map[string]any{"type": "string", "default": "libx264", "description": "Video encoder for a cut. Defaults to libx264 with yuv420p, so the cut is frame-accurate and keeps its pixel format. Pass \"copy\" for a fast stream copy, which starts on the nearest keyframe and can drop the video stream."},
 	}},
 	"video_stitch": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation", "clips"}, "properties": map[string]any{
 		"operation":           map[string]any{"type": "string", "enum": []string{"validate", "stitch", "preview_stitch", "spatial"}},
@@ -891,7 +1021,15 @@ var schemas = map[string]any{
 		"timeout_seconds":     map[string]any{"type": "integer", "minimum": 1, "default": 300},
 	}},
 	"video_compose": map[string]any{"type": "object", "additionalProperties": false, "description": "Render a video. Composer props: cuts (or scenes) for the Explainer, or composition / renderer_family for another composition, with width, height, fps, duration_seconds, theme, captions, audio and overlays; the composer checks every field before rendering (guidance/runtimes/scene-types.md). timing_path lets cuts name narration lines, captions come from the narration's word timings, and music duck under the narration. edit_decisions with render_runtime remotion render the same way; composition_mode atelier with bespoke {entry, composition_id, props_path} renders the project's own Remotion composition. Audio is normalised to loudness_target (default -14 LUFS). An operation envelope (compose, burn_subtitles, overlay, encode) runs FFmpeg.", "properties": map[string]any{
-		"operation": map[string]any{"enum": []string{"compose", "render", "remotion_render", "burn_subtitles", "overlay", "encode"}}, "input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"},
+		"from_seconds":       describedSchema(numberSchema(), "Inclusive start in seconds, on a frame boundary."),
+		"to_seconds":         describedSchema(numberSchema(), "Exclusive end in seconds, on a frame boundary."),
+		"from_frame":         describedSchema(integerSchema(), "Inclusive start frame. Use either a frame pair or a seconds pair."),
+		"to_frame":           describedSchema(integerSchema(), "Exclusive end frame."),
+		"poster_frame":       describedSchema(integerSchema(), "Absolute composition frame used as the opening poster."),
+		"poster_fade_frames": describedSchema(integerSchema(), "Frames to dissolve from the poster into the opening. Defaults to 6."),
+		"shapes":             describedSchema(map[string]any{"type": "array", "uniqueItems": true, "items": enumSchema("16:9", "9:16", "1:1", "4:5")}, "Render separately laid out aspect-ratio variants."),
+		"delivery_mode":      describedSchema(booleanSchema(), "Reject a render that opens on a blank frame."),
+		"operation":          map[string]any{"enum": []string{"compose", "render", "remotion_render", "burn_subtitles", "overlay", "encode"}}, "input_path": map[string]any{"type": "string", "description": "Source file for the operation. On the FFmpeg compose/render path it is the default source for edit_decisions.cuts entries that omit source."}, "output_path": map[string]any{"type": "string"},
 		"edit_decisions": map[string]any{"type": "object"}, "asset_manifest": map[string]any{"type": "object"}, "audio_path": map[string]any{"type": "string"}, "subtitle_path": map[string]any{"type": "string"},
 		"output":           stringSchema(),
 		"composition":      map[string]any{"enum": []string{"Explainer", "CinematicRenderer", "TalkingHead", "TitledVideo", "ProductReveal", "ProductRevealVertical", "CollageBurst", "LyricOverlay", "EndTag", "EndTagOverlay", "CaptionOverlayOnly", "HeroTitle"}},
@@ -904,6 +1042,9 @@ var schemas = map[string]any{
 		"theme":            map[string]any{"enum": []string{"clean-professional", "flat-motion-graphics", "minimalist-diagram", "premium-minimalist", "anime-ghibli"}},
 		"themeConfig":      map[string]any{"type": "object"},
 		"timing_path":      map[string]any{"type": "string", "description": "a voice tool's narration timing record"},
+		"cues_path":        map[string]any{"type": "string", "description": "a cues.json document to load into the composer's top-level cues map"},
+		"cues":             map[string]any{"type": "object", "description": "audio-marker cues by beat id: {id: {start_sec, end_sec, anchor_word, confidence}}; cannot be combined with cues_path"},
+		"pace":             map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times"},
 		"loudness_target":  map[string]any{"type": "number", "minimum": -40, "maximum": -5, "default": -14},
 		"width":            map[string]any{"type": "integer", "minimum": 2, "multipleOf": 2},
 		"height":           map[string]any{"type": "integer", "minimum": 2, "multipleOf": 2},
@@ -913,7 +1054,7 @@ var schemas = map[string]any{
 		"scenes":           map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}, "description": "a scene plan (start_seconds/end_seconds), or CinematicRenderer scenes with composition CinematicRenderer"},
 		"audio":            explainerAudioSchema(),
 		"overlays":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-		"captions":         map[string]any{"type": "object", "description": "{timing_path or words, words_per_page, highlight_color, position: bottom|center|top, font_size}"},
+		"captions":         map[string]any{"type": "object", "description": "{timing_path or words, words_per_page, highlight_color, position: bottom|center|top, font_size, safe_area_bottom: lowest edge a bottom caption may reach as a share of frame height, default 0.75 on vertical frames and 0.95 on landscape}"},
 		"subtitle_style":   map[string]any{"type": "object"},
 		"codec":            stringSchema(), "crf": map[string]any{"type": "integer"}, "preset": stringSchema(), "profile": stringSchema(), "remotion_timeout_ms": map[string]any{"type": "integer"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"videoSrc": stringSchema(), "titleFontSize": numberSchema(), "titleWidth": numberSchema(), "signalLineCount": numberSchema(), "soundtrack": map[string]any{"type": "object"}, "music": map[string]any{"type": "object"},
@@ -930,27 +1071,79 @@ var schemas = map[string]any{
 		"segments": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"text": stringSchema(), "start": map[string]any{"type": "number", "description": "Start time in seconds"}, "end": map[string]any{"type": "number", "description": "End time in seconds"}, "words": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"word": stringSchema(), "start": map[string]any{"type": "number"}, "end": map[string]any{"type": "number"}, "startMs": map[string]any{"type": "integer"}, "endMs": map[string]any{"type": "integer"}}}}}}}, "format": map[string]any{"enum": []string{"srt", "vtt", "json"}, "default": "srt"},
 		"output_path": map[string]any{"type": "string"}, "max_chars_per_line": map[string]any{"type": "integer", "default": 42}, "max_words_per_cue": map[string]any{"type": "integer", "default": 8},
 		"highlight_style": map[string]any{"enum": []string{"none", "word_by_word", "karaoke"}, "default": "none"}, "corrections": map[string]any{"type": "object"},
+		"beats":     map[string]any{"type": "array", "description": "visual beats to pin to narration words: [{id, anchor_word}]; writes cues.json", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "anchor_word"}, "properties": map[string]any{"id": stringSchema(), "anchor_word": stringSchema()}}},
+		"cues_path": map[string]any{"type": "string", "description": "where to write cues.json (default: cues.json beside the subtitle output)"},
 	}},
 	"ffmpeg_caption_burn": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "output_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "segments": map[string]any{"type": "array"}, "timing_path": map[string]any{"type": "string", "description": "a voice tool's narration timing record"},
-		"srt_path": map[string]any{"type": "string"}, "words_per_page": map[string]any{"type": "integer", "default": 4}, "font_size": map[string]any{"type": "integer", "default": 52},
-		"highlight_color": map[string]any{"type": "string", "default": "#22D3EE"},
+		"srt_path": map[string]any{"type": "string"}, "words_per_page": map[string]any{"type": "integer", "default": 4},
+		"font_size":        map[string]any{"type": "integer", "minimum": 8, "description": "rendered font size in pixels at the input video's height (about 4% of height reads well: 43 at 1080, 77 at 1920); default about 4% of frame height"},
+		"position":         map[string]any{"enum": []string{"bottom", "top", "center"}, "default": "bottom", "description": "caption placement, as in the composition captions API"},
+		"margin_bottom":    map[string]any{"type": "integer", "minimum": 0, "description": "pixels from the bottom edge for bottom captions; default keeps the lowest edge at safe_area_bottom"},
+		"margin_top":       map[string]any{"type": "integer", "minimum": 0, "description": "pixels from the top edge for top captions; default 5% of frame height"},
+		"safe_area_bottom": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "lowest edge a bottom caption may reach as a share of frame height, as in the composition captions API; default 0.75 on vertical frames, 0.95 on landscape"},
+		"max_width":        map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "caption line width cap: a share of frame width up to 1, or pixels above 1; default 0.9 landscape, 0.72 vertical"},
+		"font_file":        map[string]any{"type": "string", "description": "path to a .ttf/.otf/.ttc face for the captions; default a system sans"},
+		"highlight_color":  map[string]any{"type": "string", "default": "#22D3EE"},
 	}},
 	"silence_cutter": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path"}, "properties": map[string]any{
 		"input_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "mode": map[string]any{"enum": []string{"remove", "speed_up", "mark"}, "default": "remove"},
 		"silence_threshold_db": map[string]any{"type": "number", "default": -35}, "min_silence_duration": map[string]any{"type": "number", "default": 0.5}, "padding_seconds": map[string]any{"type": "number", "default": 0.08},
 	}},
+	"canvas_compose": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
+		"operation":         map[string]any{"enum": []string{"doctor", "validate", "render"}},
+		"recipe":            describedSchema(nonBlankStringSchema(), "Installed recipe ID from capabilities, for example ink-walker-scene. No download. Omit recipe_dir and entry."),
+		"recipe_dir":        describedSchema(stringSchema(), "Alternative to recipe: local folder containing recipe.json or recipe.mjs. For installed packs use <dir>/<recipe-id>."),
+		"entry":             map[string]any{"type": "string"},
+		"output_path":       map[string]any{"type": "string"},
+		"audio_path":        map[string]any{"type": "string", "description": "Supplied soundtrack for render, honoured on every route (canvas-frame, remotion, hyperframes). Validated before rendering: it must decode to an audio stream. Shorter than the picture it is padded with silence, longer it is truncated; on a sliced canvas-frame render it is seeked to the slice's first frame."},
+		"audio_mode":        map[string]any{"enum": []string{"preserve", "replace", "mix"}, "description": "preserve: keep the recipe's embedded sound, no audio_path. replace: audio_path replaces embedded sound (default when audio_path is set). mix: audio_path is summed with embedded sound; unsupported on canvas-frame, which embeds no sound. Contradictory or unsupported combinations are rejected before rendering."},
+		"width":             map[string]any{"type": "integer", "minimum": 1},
+		"height":            map[string]any{"type": "integer", "minimum": 1},
+		"fps":               map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"duration":          map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "Total length in seconds; stretches the recipe animation, never loops. Overrides props.duration."},
+		"seed":              map[string]any{"type": "string", "description": "Canvas-frame: seeded per-frame RNG. Remotion/hyperframes: delivered as props.seed for the recipe to use."},
+		"props":             map[string]any{"type": "object", "description": "Recipe props, validated against the recipe props_schema. Standard long-form props on every recipe: duration/durationSeconds (seconds, stretches), title/subtitle (aliases headline/subline), beats (content lines sequenced across the duration), footer (opt-in label)."},
+		"cues":              map[string]any{"type": "array", "description": "Canvas-frame: injected into every frame. Remotion/hyperframes: delivered as props.cues for the recipe to use."},
+		"from_frame":        map[string]any{"type": "integer", "minimum": 0, "description": "Slice start frame, inclusive. Canvas-frame only; rejected before rendering on remotion/hyperframes."},
+		"to_frame":          map[string]any{"type": "integer", "minimum": 0, "description": "Slice end frame, inclusive. Canvas-frame only; rejected before rendering on remotion/hyperframes."},
+		"determinism_check": map[string]any{"type": "boolean", "description": "Re-render sample frames and compare them. Include full frame_hashes on render. Canvas-frame only; rejected before rendering on remotion/hyperframes."},
+		"timeout_seconds":   map[string]any{"type": "integer", "minimum": 1},
+	}},
 	"hyperframes_compose": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"operation"}, "properties": map[string]any{
-		"operation":      map[string]any{"enum": []string{"doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"}},
-		"workspace_path": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "block_name": map[string]any{"type": "string"},
+		"from_seconds":       describedSchema(numberSchema(), "Inclusive start in seconds, on a frame boundary."),
+		"to_seconds":         describedSchema(numberSchema(), "Exclusive end in seconds, on a frame boundary."),
+		"from_frame":         describedSchema(integerSchema(), "Inclusive start frame. Use either a frame pair or a seconds pair."),
+		"to_frame":           describedSchema(integerSchema(), "Exclusive end frame."),
+		"poster_frame":       describedSchema(integerSchema(), "Absolute composition frame used as the opening poster."),
+		"poster_fade_frames": describedSchema(integerSchema(), "Frames to dissolve from the poster into the opening. Defaults to 6."),
+		"shapes":             describedSchema(map[string]any{"type": "array", "uniqueItems": true, "items": enumSchema("16:9", "9:16", "1:1", "4:5")}, "Render separately laid out aspect-ratio variants."),
+		"delivery_mode":      describedSchema(booleanSchema(), "Reject a render that opens on a blank frame."),
+		"operation":          map[string]any{"enum": []string{"doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"}},
+		"workspace_path":     map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "block_name": map[string]any{"type": "string"},
+		"cues_path":        map[string]any{"type": "string", "description": "a cues.json document to inject into the workspace (scaffold_workspace)"},
+		"pace":             map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 4, "default": 1, "description": "multiplier applied to cue times (scaffold_workspace)"},
+		"width":            map[string]any{"type": "integer", "minimum": 16, "default": 1920, "description": "scaffold_workspace: composition width in pixels"},
+		"height":           map[string]any{"type": "integer", "minimum": 16, "default": 1080, "description": "scaffold_workspace: composition height in pixels"},
+		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "scaffold_workspace: composition duration in seconds"},
+		"fps":              map[string]any{"type": "integer", "minimum": 1, "default": 30, "description": "render/render_existing: frames per second"},
+		"quality":          map[string]any{"type": "string", "default": "standard", "description": "render/render_existing: HyperFrames render quality"},
+		"skip_contrast":    map[string]any{"type": "boolean", "default": false, "description": "lint/validate/inspect/check: skip the contrast check"},
+		"edit_decisions":   map[string]any{"type": "object", "description": "scaffold_workspace: the edit decisions record; its cuts are counted in the result"},
+		"timeout_seconds":  map[string]any{"type": "integer", "minimum": 1, "default": 1800},
 	}},
-	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"video", "duration", "output"}, "properties": map[string]any{
-		"video": map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
-		"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
-		"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
-	}},
-	"music_library": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"library_dir": map[string]any{"type": "string"},
+	"audio_mix": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output"},
+		"description": "Mix audio onto an existing video, or mix timed local audio tracks into an independent soundtrack for a recipe's audio_path.",
+		"oneOf":       []any{map[string]any{"required": []string{"video", "duration"}}, map[string]any{"required": []string{"tracks", "duration_seconds"}}},
+		"properties": map[string]any{
+			"tracks":           describedSchema(map[string]any{"type": "array", "minItems": 1, "items": objectSchema([]string{"src", "at_seconds"}, map[string]any{"src": stringSchema(), "at_seconds": map[string]any{"type": "number", "minimum": 0}, "gain_db": numberSchema()})}, "Audio-only mode: local input files, placed at seconds from start, with optional gain in dB. Do not combine with video, source, music, or duration."),
+			"duration_seconds": describedSchema(map[string]any{"type": "number", "exclusiveMinimum": 0}, "Audio-only duration; silence pads gaps and audio beyond the end is trimmed. Output WAV, FLAC, M4A or MP3."),
+			"video":            map[string]any{"type": "string", "minLength": 1}, "source": audioOperationSchema(false), "music": audioOperationSchema(true),
+			"loudness": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"enabled"}, "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "integrated_lufs": map[string]any{"type": "number", "minimum": -70, "maximum": -5}, "true_peak_db": map[string]any{"type": "number", "minimum": -9, "maximum": 0}}},
+			"duration": map[string]any{"const": "video"}, "output": map[string]any{"type": "string", "minLength": 1}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
+		}},
+	"music_library": map[string]any{"type": "object", "additionalProperties": false, "description": "Index the operator's local music library. Facet ships no music: an empty result carries guidance on where tracks come from.", "properties": map[string]any{
+		"library_dir": map[string]any{"type": "string", "description": "Folder of audio files; default MUSIC_LIBRARY_DIR, else ./music_library"},
 	}},
 	"direct_clip_search": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output_dir", "queries"}, "properties": map[string]any{
 		"output_dir": map[string]any{"type": "string"}, "queries": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string"}, "slot_id": map[string]any{"type": "string"}, "kind": map[string]any{"enum": []string{"video", "image", "any"}}}}},
@@ -1009,14 +1202,15 @@ var schemas = map[string]any{
 		"output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 		"resume_job_id": resumeJobIDSchema,
 	}},
+	"gflow_audio": objectSchema([]string{"prompt"}, map[string]any{"prompt": nonBlankStringSchema(), "provider": stringSchema(), "output_path": stringSchema(), "timeout_seconds": integerSchema()}),
 	"gflow_video": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"prompt"}, "properties": map[string]any{
-		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": map[string]any{"const": "veo-3.1", "default": "veo-3.1"},
+		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": stringSchema(), "provider": stringSchema(),
 		"duration": map[string]any{"enum": []int{4, 6, 8, 10}, "default": 6}, "aspect_ratio": map[string]any{"enum": []string{"landscape", "portrait", "square"}, "default": "landscape"},
 		"resolution": map[string]any{"enum": []string{"720p", "1080p", "4k"}, "default": "1080p"}, "start_frame": map[string]any{"type": "string"}, "end_frame": map[string]any{"type": "string"},
 		"output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 300},
 	}},
 	"gflow_image": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"prompt"}, "properties": map[string]any{
-		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": map[string]any{"enum": []string{"narwhal", "harbor_seal", "gem_pix_2"}, "default": "narwhal"},
+		"prompt": map[string]any{"type": "string", "minLength": 1}, "model": stringSchema(), "provider": stringSchema(),
 		"aspect_ratio": map[string]any{"enum": []string{"landscape", "portrait", "square", "4:3", "3:4"}, "default": "landscape"}, "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "default": 1},
 		"reference_image": map[string]any{"type": "string"}, "output_path": map[string]any{"type": "string"}, "mock": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 180},
 	}},
@@ -1040,16 +1234,64 @@ var schemas = map[string]any{
 		"source_type": map[string]any{"enum": []string{"text_to_video", "image_to_video", "stock", "any"}}, "require_audio": map[string]any{"type": "boolean"},
 	}},
 	"script_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"script_path"}}, map[string]any{"required": []string{"script"}}}, "properties": map[string]any{
-		"script_path": stringSchema(), "script": map[string]any{"type": "object", "description": "a script record (schemas/artifacts/script.schema.json)"},
+		"script_path": stringSchema(), "script": scriptRecordSchema(),
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0}, "words_per_minute": map[string]any{"type": "number", "minimum": 60, "maximum": 260, "default": 150},
 		"hook_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0, "default": 5}, "max_line_chars": map[string]any{"type": "integer", "minimum": 10, "default": 42},
-		"structure": map[string]any{"type": "object", "description": "the pipeline structure's beats: {beats: [{id, share}]}"},
+		"structure": structureBeatsSchema(),
 	}},
 	"plan_check": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"scene_plan_path"}}, map[string]any{"required": []string{"scene_plan"}}}, "properties": map[string]any{
-		"scene_plan_path": stringSchema(), "scene_plan": map[string]any{"type": "object", "description": "a scene_plan record"}, "timing_path": stringSchema(),
+		"scene_plan_path": stringSchema(), "scene_plan": scenePlanRecordSchema(), "timing_path": stringSchema(),
 		"delivery_promise": map[string]any{"enum": []string{"motion_led", "source_led", "data_explainer", "teacher_explainer", "screen_demo", "avatar_presenter", "hybrid", "localization"}},
 		"duration_seconds": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
+	"prop_create": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"output_path"}, "anyOf": []any{map[string]any{"required": []string{"program"}}, map[string]any{"required": []string{"source_path"}}}, "properties": map[string]any{
+		"program":     describedSchema(nonBlankStringSchema(), "an inline forma program, e.g. cube = box(1,1,1); run with --no-fs; not a path"),
+		"source_path": stringSchema(), "output_path": describedSchema(nonBlankStringSchema(), "the .glb file to write"),
+		"name": stringSchema(), "overwrite": booleanSchema(),
+		"inspect":         describedSchema(booleanSchema(), "also run the optional pinned Hullyeah inspector over the export; creation does not need it"),
+		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
+	}},
+	"prop_inspect": map[string]any{"type": "object", "additionalProperties": false, "anyOf": []any{map[string]any{"required": []string{"input_path"}}, map[string]any{"required": []string{"mesh"}}, map[string]any{"required": []string{"mesh_path"}}}, "properties": map[string]any{
+		"input_path":      describedSchema(stringSchema(), "a GLB prop to measure; only read, never modified"),
+		"mesh":            describedSchema(map[string]any{"type": "object"}, "a mesh record {name, skinned, positions, triangles}"),
+		"mesh_path":       stringSchema(),
+		"weld":            describedSchema(booleanSchema(), "explicitly select this static mesh for welding coincident positions; default false preserves the split mesh exactly; a skinned actor is refused"),
+		"tolerance":       map[string]any{"type": "number", "minimum": 0},
+		"output_path":     describedSchema(stringSchema(), "write the result here: a .glb path gets a downstream-usable GLB with split corner attributes preserved as render vertices, any other path gets the mesh record JSON carrying welded topology; must differ from the input"),
+		"overwrite":       booleanSchema(),
+		"inspect":         describedSchema(booleanSchema(), "also run the optional pinned Hullyeah inspector over input_path"),
+		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 120},
+	}},
+	"recipe_search": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"query": map[string]any{"type": "string"}, "contract": map[string]any{"enum": []string{"remotion", "hyperframes", "canvas-frame"}},
+		"tags": map[string]any{"type": "array", "items": stringSchema()}, "limit": map[string]any{"type": "integer"},
+	}},
+	"recipe_describe": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id"}, "properties": map[string]any{
+		"id": map[string]any{"type": "string", "minLength": 1},
+	}},
+	"recipe_install": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"pack"}, "properties": map[string]any{
+		"pack": map[string]any{"type": "string", "minLength": 1}, "version": map[string]any{"type": "string", "minLength": 1},
+	}},
+}
+
+// recipeSummarySchema is one compact recipe record, as recipe_search
+// returns and recipe_describe embeds for a pack.
+func recipeSummarySchema() map[string]any {
+	return objectSchema([]string{"id", "pack", "version", "title", "summary", "contract", "license"}, map[string]any{
+		"id": stringSchema(), "pack": stringSchema(), "version": stringSchema(), "title": stringSchema(),
+		"summary": stringSchema(), "contract": enumSchema("remotion", "hyperframes", "canvas-frame"),
+		"tags": stringArraySchema(), "shapes": stringArraySchema(), "default_fps": integerSchema(),
+		"license": stringSchema(), "preview": recipePreviewSchema(),
+	})
+}
+
+// recipePreviewSchema is a recipe's preview: kind is a plain string because
+// a recipe without a preview reports an empty one.
+func recipePreviewSchema() map[string]any {
+	return objectSchema(nil, map[string]any{
+		"kind": stringSchema(), "url": stringSchema(),
+		"width": integerSchema(), "height": integerSchema(),
+	})
 }
 
 // resultSchemas describe each tool's successful result exactly: every
@@ -1057,8 +1299,49 @@ var schemas = map[string]any{
 // are audited against the real results by TestRunResultsConformToSchemas,
 // which runs every tool offline and validates what it returns.
 var resultSchemas = map[string]any{
-	"script_check": objectSchema([]string{"operation", "words", "spoken_seconds", "fit", "hook", "sections", "findings"}, map[string]any{"operation": stringSchema(), "words": integerSchema(), "words_per_minute": numberSchema(), "spoken_seconds": numberSchema(), "target_seconds": numberSchema(), "fit": stringSchema(), "hook": map[string]any{"type": "object"}, "sections": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
-	"plan_check":   objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	"reference_analyze": generatedMediaSchema(),
+	"sfx_generate":      generatedMediaSchema(),
+	"page_capture":      generatedMediaSchema(),
+	"sfx_search":        objectSchema([]string{"sounds"}, map[string]any{"sounds": objectArraySchema([]string{"id", "name", "author", "license", "source_url", "preview_url"}, map[string]any{"id": integerSchema(), "name": stringSchema(), "author": stringSchema(), "license": stringSchema(), "source_url": stringSchema(), "preview_url": stringSchema()}), "files": stringArraySchema()}),
+	"script_check":      objectSchema([]string{"operation", "words", "spoken_seconds", "fit", "hook", "sections", "findings"}, map[string]any{"operation": stringSchema(), "words": integerSchema(), "words_per_minute": numberSchema(), "spoken_seconds": numberSchema(), "target_seconds": numberSchema(), "fit": stringSchema(), "hook": map[string]any{"type": "object"}, "sections": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	"plan_check":        objectSchema([]string{"operation", "scenes", "motion_share", "slideshow_risk", "findings"}, map[string]any{"operation": stringSchema(), "scenes": integerSchema(), "scene_types": integerSchema(), "motion_share": numberSchema(), "slideshow_risk": stringSchema(), "ends_at": numberSchema(), "coverage": map[string]any{"type": "object"}, "unavailable": map[string]any{"type": "array"}, "findings": map[string]any{"type": "array"}}),
+	// One object for both kinds recipe_describe returns: a recipe carries
+	// the recipe fields, a pack carries recipes; only kind is required.
+	"prop_create": objectSchema([]string{"operation", "provider", "program", "version", "output", "sha256", "size_bytes", "mesh", "forma"}, map[string]any{
+		"operation": map[string]any{"const": "create"}, "provider": map[string]any{"const": "sculta"},
+		"program": map[string]any{"const": "forma"}, "version": stringSchema(), "output": stringSchema(),
+		"sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "size_bytes": integerSchema(),
+		"mesh": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}), "forma": describedSchema(map[string]any{"type": "object"}, "forma's own JSON report"),
+		"hullyeah":         describedSchema(map[string]any{"type": "object"}, "inspect:true only: Hullyeah's JSON report"),
+		"hullyeah_version": describedSchema(stringSchema(), "inspect:true only"), "hullyeah_scope": describedSchema(stringSchema(), "inspect:true only: Hullyeah measured the original input, not the welded topology"),
+	}),
+	"prop_inspect": objectSchema([]string{"operation", "input", "before", "after", "welded", "corners_preserved"}, map[string]any{
+		"operation": map[string]any{"const": "inspect"}, "input": stringSchema(),
+		"before": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}), "after": objectSchema([]string{"name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{"name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(), "vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(), "triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema()}),
+		"welded": booleanSchema(), "corners_preserved": describedSchema(booleanSchema(), "every corner kept its UV, normal and seam flag, in order"),
+		"input_sha256": describedSchema(stringSchema(), "file inputs only"), "input_unchanged": describedSchema(booleanSchema(), "file inputs only: digest after the run equals the digest before"),
+		"output": describedSchema(stringSchema(), "the prop written, when output_path was given"), "output_format": describedSchema(stringSchema(), "glb or mesh_record, when output_path was given"),
+		"hullyeah":         describedSchema(map[string]any{"type": "object"}, "inspect:true only: Hullyeah's JSON report"),
+		"hullyeah_version": describedSchema(stringSchema(), "inspect:true only"), "hullyeah_scope": describedSchema(stringSchema(), "inspect:true only: Hullyeah measured the original input, not the welded topology"),
+	}),
+	"recipe_search": objectSchema([]string{"query", "count", "recipes"}, map[string]any{
+		"query": stringSchema(), "count": integerSchema(),
+		"recipes": map[string]any{"type": "array", "items": recipeSummarySchema()},
+	}),
+	"recipe_describe": objectSchema([]string{"kind"}, map[string]any{
+		"kind": enumSchema("recipe", "pack"), "id": stringSchema(), "pack": stringSchema(), "version": stringSchema(),
+		"title": stringSchema(), "summary": stringSchema(), "contract": enumSchema("remotion", "hyperframes", "canvas-frame"),
+		"entry": stringSchema(), "tags": stringArraySchema(), "shapes": stringArraySchema(), "default_fps": integerSchema(),
+		"deps": map[string]any{"type": "object"}, "props_schema": map[string]any{"type": "object"},
+		"preview": recipePreviewSchema(), "license": stringSchema(), "attribution": stringSchema(),
+		"installed": booleanSchema(), "install_dir": stringSchema(),
+		"archive_url": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(),
+		"recipes": map[string]any{"type": "array", "items": recipeSummarySchema()},
+	}),
+	"recipe_install": objectSchema([]string{"pack", "version", "installed", "already_installed", "dir", "recipes", "sha256"}, map[string]any{
+		"pack": stringSchema(), "version": stringSchema(), "installed": booleanSchema(),
+		"already_installed": booleanSchema(), "dir": stringSchema(), "recipes": stringArraySchema(), "sha256": stringSchema(),
+	}),
 	"media_probe": objectSchema([]string{"input", "sha256", "format", "video_streams", "audio_streams", "warnings"}, map[string]any{
 		"input": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "format": map[string]any{"type": "object", "required": []string{"duration", "format_name", "size", "bit_rate"}}, "video": map[string]any{"type": "object"}, "video_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "width", "height", "pixel_format", "fps", "reported_frame_rate", "rotation"}}}, "audio": map[string]any{"type": "array"}, "audio_streams": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"index", "codec", "sample_rate", "channels", "channel_layout"}}}, "warnings": stringArraySchema(),
 	}),
@@ -1068,19 +1351,125 @@ var resultSchemas = map[string]any{
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
 	}),
-	"scene_detect": objectSchema([]string{"scene_count", "scenes", "method"}, map[string]any{
+	"scene3d_contact": objectSchema([]string{"take", "fps", "support_joint", "support_start_frame", "support_end_frame", "support_samples", "support_max_drift_m", "foot_joint", "ball_joint", "foot_radius_m", "ball_radius_m", "impact_frame", "centre_distance_m", "surface_gap_m", "tolerance_m", "clean", "problems"}, map[string]any{
+		"take": stringSchema(), "fps": numberSchema(), "support_joint": stringSchema(), "support_start_frame": integerSchema(), "support_end_frame": integerSchema(),
+		"support_samples": integerSchema(), "support_max_drift_m": numberSchema(), "foot_joint": stringSchema(), "ball_joint": stringSchema(),
+		"foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(), "impact_frame": integerSchema(), "centre_distance_m": numberSchema(),
+		"surface_gap_m": numberSchema(), "tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
+	}),
+	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
+		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
+		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
+	}),
+	"scene3d_prepare": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready", "scene_path", "prepared"}, map[string]any{
+		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
+		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
+		"clips":    objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(), "motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(), "motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema()}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema()}),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(),
+		"scene_path": stringSchema(), "prepared": booleanSchema(),
+	}),
+	"scene3d_replay": objectSchema([]string{
+		"package_id", "version", "manifest_path", "scene_path", "scene_sha256",
+		"scene_id", "scene_version", "scene_units", "scene_axes", "verified", "playback_ready", "replay_deterministic",
+		"assets", "attribution", "tool_receipts", "references", "clips", "delivery", "poses", "contact", "props",
+		"staged", "stage_dir", "recipe_dir", "renders",
+	}, map[string]any{
+		"package_id": stringSchema(), "version": stringSchema(), "manifest_path": stringSchema(), "scene_path": stringSchema(), "scene_sha256": stringSchema(),
+		"scene_id": stringSchema(), "scene_version": stringSchema(), "scene_units": stringSchema(), "scene_axes": stringSchema(),
+		"verified": booleanSchema(), "playback_ready": booleanSchema(), "replay_deterministic": booleanSchema(),
+		"assets": objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "license", "attribution"}, map[string]any{
+			"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(),
+			"size_bytes": integerSchema(), "license": stringSchema(), "attribution": stringSchema(),
+		}),
+		"attribution": objectSchema([]string{"license", "creator", "sources"}, map[string]any{
+			"license": stringSchema(), "creator": stringSchema(),
+			"sources": objectArraySchema([]string{"asset_id", "work", "origin", "license"}, map[string]any{
+				"asset_id": stringSchema(), "work": stringSchema(), "origin": stringSchema(), "license": stringSchema(),
+			}),
+		}),
+		"tool_receipts": objectArraySchema([]string{"tool", "version", "operation", "inputs", "outputs"}, map[string]any{
+			"tool": stringSchema(), "version": stringSchema(), "operation": stringSchema(),
+			"inputs":  objectArraySchema([]string{"path", "sha256"}, map[string]any{"path": stringSchema(), "sha256": stringSchema()}),
+			"outputs": objectArraySchema([]string{"path", "sha256"}, map[string]any{"path": stringSchema(), "sha256": stringSchema()}),
+		}),
+		"references": objectArraySchema([]string{"id", "kind", "ref", "version", "sha256"}, map[string]any{
+			"id": stringSchema(), "kind": stringSchema(), "ref": stringSchema(), "version": stringSchema(), "sha256": stringSchema(),
+		}),
+		"clips": objectArraySchema([]string{"id", "actor_id", "asset_id", "take", "start_frame", "end_frame", "motion_clips", "motion_joints", "motion_duration_seconds", "playback_ready"}, map[string]any{
+			"id": stringSchema(), "actor_id": stringSchema(), "asset_id": stringSchema(), "take": stringSchema(),
+			"start_frame": integerSchema(), "end_frame": integerSchema(),
+			"motion_clips": stringArraySchema(), "motion_joints": stringArraySchema(),
+			"motion_duration_seconds": numberSchema(), "playback_ready": booleanSchema(),
+		}),
+		"delivery": objectSchema([]string{"fps", "width", "height", "start_frame", "end_frame"}, map[string]any{
+			"fps": numberSchema(), "width": integerSchema(), "height": integerSchema(), "start_frame": integerSchema(), "end_frame": integerSchema(),
+		}),
+		"poses": objectArraySchema([]string{"asset_id", "take", "fps", "frame", "joint", "position", "expected_position", "error_m", "deterministic"}, map[string]any{
+			"asset_id": stringSchema(), "take": stringSchema(), "fps": numberSchema(), "frame": integerSchema(), "joint": stringSchema(),
+			"position": numberArraySchema(), "expected_position": numberArraySchema(), "error_m": numberSchema(), "deterministic": booleanSchema(),
+		}),
+		"contact": objectSchema([]string{
+			"asset_id", "deterministic", "take", "fps", "support_joint", "support_start_frame", "support_end_frame", "support_samples",
+			"support_max_drift_m", "foot_joint", "ball_joint", "foot_radius_m", "ball_radius_m", "impact_frame",
+			"centre_distance_m", "surface_gap_m", "tolerance_m", "clean", "problems",
+		}, map[string]any{
+			"asset_id": stringSchema(), "deterministic": booleanSchema(), "take": stringSchema(), "fps": numberSchema(),
+			"support_joint": stringSchema(), "support_start_frame": integerSchema(), "support_end_frame": integerSchema(),
+			"support_samples": integerSchema(), "support_max_drift_m": numberSchema(),
+			"foot_joint": stringSchema(), "ball_joint": stringSchema(), "foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(),
+			"impact_frame": integerSchema(), "centre_distance_m": numberSchema(), "surface_gap_m": numberSchema(),
+			"tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
+		}),
+		"props": objectArraySchema([]string{"asset_id", "deterministic", "name", "skinned", "deforming", "vertices", "topology_vertices", "render_vertices", "corners", "triangles", "boundary_edges", "seam_corners", "volume"}, map[string]any{
+			"asset_id": stringSchema(), "deterministic": booleanSchema(), "name": stringSchema(), "skinned": booleanSchema(), "deforming": booleanSchema(),
+			"vertices": integerSchema(), "topology_vertices": integerSchema(), "render_vertices": integerSchema(), "corners": integerSchema(),
+			"triangles": integerSchema(), "boundary_edges": integerSchema(), "seam_corners": integerSchema(), "volume": numberSchema(),
+		}),
+		"staged": booleanSchema(), "stage_dir": stringSchema(), "recipe_dir": stringSchema(),
+		"renders": objectArraySchema([]string{"reference_id", "kind", "asset_id", "model", "props", "width", "height", "fps", "duration"}, map[string]any{
+			"reference_id": stringSchema(), "kind": stringSchema(), "asset_id": stringSchema(), "model": stringSchema(),
+			"props": objectSchema([]string{"model", "scale", "look"}, map[string]any{
+				"model": stringSchema(), "clip": stringSchema(), "scale": stringSchema(), "look": stringSchema(),
+			}),
+			"width": integerSchema(), "height": integerSchema(), "fps": numberSchema(), "duration": numberSchema(),
+		}),
+	}),
+	"scene_detect": objectSchema([]string{"scene_count", "scenes", "cuts", "mode", "method"}, map[string]any{
 		"scene_count": integerSchema(),
-		"scenes":      objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds"}, map[string]any{"index": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "duration_seconds": numberSchema()}),
-		"method":      stringSchema(),
-		"output":      describedSchema(stringSchema(), "the scene list JSON file written when output_path was given; empty otherwise"),
+		"scenes": objectArraySchema([]string{"index", "start_seconds", "end_seconds", "duration_seconds", "start_frame", "end_frame", "keyframe", "accent_colours", "annotations"}, map[string]any{
+			"index": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(), "duration_seconds": numberSchema(),
+			"start_frame": integerSchema(), "end_frame": describedSchema(integerSchema(), "exclusive"),
+			"cut":            describedSchema(objectSchema([]string{"frame", "time_seconds", "score", "confidence"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema(), "score": numberSchema(), "confidence": numberSchema()}), "the cut that opens this scene; absent on the first scene"),
+			"keyframe":       describedSchema(objectSchema([]string{"frame", "time_seconds"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema()}), "middle frame of the scene, for frame_sample or an editor to extract"),
+			"accent_colours": describedSchema(stringArraySchema(), "dominant colours measured from the keyframe, most frequent first"),
+			"annotations": describedSchema(objectArraySchema([]string{"id", "kind", "label", "editable", "source", "start_frame", "end_frame", "start_seconds", "end_seconds", "keyframe_frame"}, map[string]any{
+				"id": stringSchema(), "kind": enumSchema("subject", "contact"), "label": stringSchema(), "editable": booleanSchema(),
+				"source":      describedSchema(stringSchema(), "template: an editable landmark anchored to the scene, not a detected subject"),
+				"start_frame": integerSchema(), "end_frame": integerSchema(), "start_seconds": numberSchema(), "end_seconds": numberSchema(),
+				"keyframe_frame": integerSchema(),
+				"region":         describedSchema(objectSchema([]string{"x", "y", "width", "height"}, map[string]any{"x": numberSchema(), "y": numberSchema(), "width": numberSchema(), "height": numberSchema()}), "subject only: normalized frame region"),
+				"point":          describedSchema(objectSchema([]string{"x", "y"}, map[string]any{"x": numberSchema(), "y": numberSchema()}), "contact only: normalized frame point"),
+			}), "editable subject and contact annotation templates for this scene"),
+		}),
+		"cuts":             describedSchema(objectArraySchema([]string{"frame", "time_seconds", "score", "confidence"}, map[string]any{"frame": integerSchema(), "time_seconds": numberSchema(), "score": numberSchema(), "confidence": numberSchema()}), "accepted cuts; confidence is 0.5 at the selection boundary and rises toward 1"),
+		"mode":             enumSchema("threshold", "adaptive"),
+		"method":           stringSchema(),
+		"fps":              numberSchema(),
+		"duration_seconds": numberSchema(),
+		"output":           describedSchema(stringSchema(), "the scene list JSON file written when output_path was given; empty otherwise"),
 	}),
 	// One object for all three operations; each property names the operation
 	// that produces it.
 	"visual_qa": objectSchema([]string{"operation", "input"}, map[string]any{
 		"operation": enumSchema("review", "probe", "audio_levels"), "input": stringSchema(),
-		"frame_count": describedSchema(integerSchema(), "review"),
-		"frames":      describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
-		"duration":    describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
+		"frame_count":   describedSchema(integerSchema(), "review"),
+		"review_status": enumSchema("pass", "pass_with_assumptions", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}},
+		"frames":   describedSchema(objectArraySchema([]string{"timestamp", "path"}, map[string]any{"timestamp": numberSchema(), "path": stringSchema()}), "review: the extracted frames"),
+		"duration": describedSchema(numberSchema(), "probe"), "file_size_mb": describedSchema(numberSchema(), "probe"), "has_audio": describedSchema(booleanSchema(), "probe"),
 		"width": describedSchema(integerSchema(), "probe"), "height": describedSchema(integerSchema(), "probe"), "pixel_format": describedSchema(stringSchema(), "probe"),
 		"video_codec": describedSchema(stringSchema(), "probe"), "fps": describedSchema(numberSchema(), "probe"), "audio_codec": describedSchema(stringSchema(), "probe"),
 		"sample_rate": describedSchema(integerSchema(), "probe"), "channels": describedSchema(integerSchema(), "probe"),
@@ -1088,7 +1477,7 @@ var resultSchemas = map[string]any{
 		"levels": describedSchema(objectArraySchema([]string{"timestamp"}, map[string]any{"timestamp": numberSchema(), "mean_volume_db": stringSchema(), "max_volume_db": stringSchema(), "error": stringSchema()}), "audio_levels"),
 	}),
 	"output_review": objectSchema([]string{"execution_status", "review_status", "gates", "samples", "volume", "output_facts"}, map[string]any{
-		"execution_status": map[string]any{"const": "succeeded"}, "review_status": enumSchema("pass", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}}, "samples": map[string]any{"type": "array"}, "volume": map[string]any{"type": "object"}, "output_facts": map[string]any{"type": "object"}, "contact_sheet": map[string]any{"type": "object"}, "coverage": map[string]any{"type": "object"},
+		"execution_status": map[string]any{"const": "succeeded"}, "review_status": enumSchema("pass", "pass_with_assumptions", "warn", "fail"), "gates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"name", "status"}}}, "samples": map[string]any{"type": "array"}, "volume": map[string]any{"type": "object"}, "output_facts": map[string]any{"type": "object"}, "contact_sheet": map[string]any{"type": "object"}, "coverage": map[string]any{"type": "object"},
 	}),
 	"source_edit": mediaOutputResultSchema([]string{"realized_segments", "silent_inputs_filled"}),
 	"video_trimmer": objectSchema([]string{"operation", "output"}, map[string]any{
@@ -1105,6 +1494,7 @@ var resultSchemas = map[string]any{
 		"output": describedSchema(stringSchema(), "every operation except validate"),
 	}),
 	"video_compose": objectSchema([]string{"operation", "output"}, map[string]any{
+		"outputs":   describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "Output files keyed by layout aspect when shapes are requested."),
 		"operation": enumSchema("compose", "remotion_render", "burn_subtitles", "overlay", "encode"), "output": stringSchema(),
 		"composition_id": describedSchema(stringSchema(), "remotion_render"), "output_facts": describedSchema(map[string]any{"type": "object"}, "remotion_render: media_probe facts of the published file"),
 		"input": describedSchema(stringSchema(), "burn_subtitles, overlay and encode"), "subtitles": describedSchema(stringSchema(), "burn_subtitles"),
@@ -1113,10 +1503,13 @@ var resultSchemas = map[string]any{
 	}),
 	"subtitle_gen": objectSchema([]string{"format", "cue_count", "output"}, map[string]any{
 		"format": enumSchema("srt", "vtt", "json"), "cue_count": integerSchema(), "output": stringSchema(),
+		"cues_output": describedSchema(stringSchema(), "beats: the cues.json written"), "audio_cue_count": describedSchema(integerSchema(), "beats: cues written"),
 	}),
 	"ffmpeg_caption_burn": objectSchema([]string{"method", "output", "caption_count", "word_count"}, map[string]any{
 		"method": map[string]any{"const": "ffmpeg"}, "output": stringSchema(),
 		"caption_count": describedSchema(integerSchema(), "captions burned in"), "word_count": describedSchema(integerSchema(), "words across all captions"),
+		"font_size": describedSchema(integerSchema(), "rendered font size in pixels at the frame height"), "position": enumSchema("bottom", "top", "center"),
+		"width": describedSchema(integerSchema(), "input frame width"), "height": describedSchema(integerSchema(), "input frame height"),
 	}),
 	"silence_cutter": objectSchema([]string{"mode", "input", "output"}, map[string]any{
 		"mode": enumSchema("remove", "speed_up", "mark"), "input": stringSchema(),
@@ -1130,21 +1523,56 @@ var resultSchemas = map[string]any{
 		"total_duration":           describedSchema(numberSchema(), "mark"),
 		"silence_duration_seconds": describedSchema(numberSchema(), "mark"),
 	}),
+	"canvas_compose": objectSchema([]string{"operation"}, map[string]any{
+		"operation":         enumSchema("doctor", "validate", "render"),
+		"ok":                booleanSchema(),
+		"runtime_check":     describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
+		"routes":            describedSchema(map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "doctor: per-route support declaration (audio modes, validation, seed, cues, slices, determinism)"),
+		"renderer":          describedSchema(map[string]any{"type": "object"}, "doctor: verified software WebGL2 renderer report (mode, backend, vendor/renderer, browser path/version, frames, readback, free scratch, capability)"),
+		"route_support":     describedSchema(map[string]any{"type": "object"}, "validate: the resolved route's support declaration"),
+		"contract":          describedSchema(stringSchema(), "validate and render: the recipe contract that rendered (canvas-frame, remotion or hyperframes)"),
+		"recipe":            describedSchema(stringSchema(), "validate and render: the recipe id"),
+		"entry":             describedSchema(stringSchema(), "validate and render: the recipe entry that rendered"),
+		"composition_id":    describedSchema(stringSchema(), "remotion validate and render: the composition id"),
+		"audio_mode":        describedSchema(enumSchema("preserve", "replace", "mix"), "validate and render: the effective supplied-sound mode"),
+		"output":            describedSchema(stringSchema(), "render: the rendered video"),
+		"output_facts":      describedSchema(map[string]any{"type": "object"}, "remotion render: probe facts of the published output"),
+		"warnings":          describedSchema(map[string]any{"type": "array", "items": stringSchema()}, "validate and render: non-fatal warnings"),
+		"poster_check":      describedSchema(map[string]any{"type": "object"}, "canvas-frame validate and render: frame 0 poster check"),
+		"width":             integerSchema(),
+		"height":            integerSchema(),
+		"fps":               numberSchema(),
+		"duration":          numberSchema(),
+		"total_frames":      integerSchema(),
+		"from_frame":        integerSchema(),
+		"to_frame":          integerSchema(),
+		"rendered_frames":   integerSchema(),
+		"frame_hashes":      describedSchema(objectArraySchema([]string{"frame", "sha256", "md5"}, map[string]any{"frame": integerSchema(), "sha256": stringSchema(), "md5": stringSchema()}), "render with determinism_check only: per-frame SHA-256 and MD5 receipts"),
+		"determinism_check": describedSchema(map[string]any{"type": "object"}, "validate and render with determinism_check: pass/fail and frame comparisons"),
+		"progress_events":   describedSchema(integerSchema(), "validate and render: progress milestones reported while running (frames done/total with ETA, via CLI stderr or MCP progress)"),
+	}),
 	"hyperframes_compose": objectSchema([]string{"operation"}, map[string]any{
-		"operation":     enumSchema("doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"),
-		"runtime_check": describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
-		"workspace":     describedSchema(stringSchema(), "scaffold_workspace, render and render_existing"),
-		"cut_count":     describedSchema(integerSchema(), "scaffold_workspace"),
-		"files":         describedSchema(stringArraySchema(), "scaffold_workspace: the files written"),
-		"report":        describedSchema(map[string]any{}, "lint, validate, inspect, check and add_block: the HyperFrames CLI's own JSON report"),
-		"raw":           describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
-		"block_name":    describedSchema(stringSchema(), "add_block"),
-		"output":        describedSchema(stringSchema(), "render and render_existing: the rendered video"),
+		"outputs":          describedSchema(map[string]any{"type": "object", "additionalProperties": stringSchema()}, "Output files keyed by layout aspect when shapes are requested."),
+		"operation":        enumSchema("doctor", "scaffold_workspace", "lint", "validate", "inspect", "check", "render", "render_existing", "add_block"),
+		"runtime_check":    describedSchema(map[string]any{"type": "object"}, "doctor: which runtime pieces resolved, and where"),
+		"workspace":        describedSchema(stringSchema(), "scaffold_workspace, render and render_existing"),
+		"cut_count":        describedSchema(integerSchema(), "scaffold_workspace"),
+		"width":            describedSchema(integerSchema(), "scaffold_workspace: composition width written"),
+		"height":           describedSchema(integerSchema(), "scaffold_workspace: composition height written"),
+		"duration_seconds": describedSchema(numberSchema(), "scaffold_workspace: composition duration written"),
+		"gsap_vendored":    describedSchema(booleanSchema(), "scaffold_workspace: whether assets/vendor/gsap.min.js was copied from the local install (offline rendering needs it)"),
+		"files":            describedSchema(stringArraySchema(), "scaffold_workspace: the files written"),
+		"report":           describedSchema(map[string]any{}, "lint, validate, inspect, check and add_block: the HyperFrames CLI's own JSON report"),
+		"raw":              describedSchema(stringSchema(), "lint, validate, inspect, check and add_block: CLI output that was not JSON"),
+		"block_name":       describedSchema(stringSchema(), "add_block"),
+		"output":           describedSchema(stringSchema(), "render and render_existing: the rendered video"),
+		"progress_events":  describedSchema(integerSchema(), "lint, validate, inspect, check, render and render_existing: progress milestones reported while running (via CLI stderr or MCP progress)"),
 	}),
 	"audio_mix": mediaOutputResultSchema([]string{"loudnorm"}),
 	"music_library": objectSchema([]string{"library_dir", "exists", "track_count", "tracks"}, map[string]any{
 		"library_dir": stringSchema(), "exists": booleanSchema(), "track_count": integerSchema(), "total_duration_seconds": numberSchema(),
-		"tracks": objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
+		"guidance": describedSchema(stringSchema(), "when the library is missing or empty: where tracks come from"),
+		"tracks":   objectArraySchema([]string{"name", "path", "size_bytes", "duration_seconds"}, map[string]any{"name": stringSchema(), "path": stringSchema(), "size_bytes": integerSchema(), "duration_seconds": numberSchema()}),
 	}),
 	"direct_clip_search": objectSchema([]string{"output_dir", "clips_downloaded", "total_clips", "clips"}, map[string]any{
 		"output_dir": stringSchema(), "clips_downloaded": integerSchema(), "total_clips": integerSchema(),
@@ -1160,7 +1588,7 @@ var resultSchemas = map[string]any{
 		"query": stringSchema(), "output": stringSchema(), "total_results": integerSchema(), "results_returned": integerSchema(), "license": stringSchema(), "page_url": stringSchema(),
 	}),
 	"wikimedia": objectSchema([]string{"provider", "source_id", "query", "output"}, map[string]any{
-		"provider": stringSchema(), "source_id": stringSchema(), "duration_seconds": numberSchema(), "width": integerSchema(), "height": integerSchema(),
+		"provider": stringSchema(), "source_id": stringSchema(), "title": stringSchema(), "duration_seconds": numberSchema(), "width": integerSchema(), "height": integerSchema(),
 		"query": stringSchema(), "output": stringSchema(), "license": stringSchema(), "download_url": stringSchema(),
 	}),
 	"edge_tts": objectSchema([]string{"output", "voice", "format", "provider", "size_bytes"}, map[string]any{
@@ -1177,6 +1605,7 @@ var resultSchemas = map[string]any{
 	"flux_image":     objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "aspect_ratio": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "url": stringSchema(), "seed": integerSchema()}),
 	"kling_video":    objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "duration": numberSchema(), "aspect_ratio": stringSchema(), "mode": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "video_url": stringSchema(), "provider_job_id": stringSchema(), "resumed": booleanSchema()}),
 	"sora_video":     objectSchema([]string{"provider", "model", "prompt", "output"}, map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "duration": numberSchema(), "aspect_ratio": stringSchema(), "resolution": stringSchema(), "output": stringSchema(), "mock": booleanSchema(), "video_url": stringSchema(), "provider_job_id": stringSchema(), "resumed": booleanSchema()}),
+	"gflow_audio":    gflowAudioResultSchema(),
 	"gflow_video":    gflowResultSchema(true),
 	"gflow_image":    gflowResultSchema(false),
 	"color_grade":    objectSchema([]string{"input", "output", "profile", "intensity", "filter_graph"}, map[string]any{"input": stringSchema(), "output": stringSchema(), "profile": stringSchema(), "intensity": numberSchema(), "lut_path": stringSchema(), "filter_graph": stringSchema(), "duration": numberSchema(), "output_facts": map[string]any{"type": "object"}}),
@@ -1203,10 +1632,22 @@ func ttsResultSchema(voiceField string) map[string]any {
 	return objectSchema([]string{"provider", "model", voiceField, "format", "text_length", "audio_duration_seconds", "output"}, properties)
 }
 
+func generatedMediaSchema() map[string]any {
+	return objectSchema([]string{"output", "files"}, map[string]any{"output": stringSchema(), "files": stringArraySchema()})
+}
+
+func gflowAudioResultSchema() map[string]any {
+	props := gflowResultSchema(false)["properties"].(map[string]any)
+	delete(props, "mock")
+	delete(props, "aspect_ratio")
+	delete(props, "model")
+	return objectSchema([]string{"provider", "prompt", "output", "outputs"}, props)
+}
+
 func gflowResultSchema(video bool) map[string]any {
 	properties := map[string]any{"provider": stringSchema(), "model": stringSchema(), "prompt": stringSchema(), "aspect_ratio": stringSchema(), "output": stringSchema(), "mock": map[string]any{"type": "boolean"},
 		"outputs": map[string]any{"type": "array", "minItems": 1, "items": objectSchema([]string{"id", "type", "mime_type", "output", "source_file", "sha256"}, map[string]any{
-			"id": stringSchema(), "type": map[string]any{"enum": []string{"image", "video"}}, "mime_type": stringSchema(), "output": stringSchema(), "source_file": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
+			"id": stringSchema(), "type": map[string]any{"enum": []string{"image", "video", "audio"}}, "mime_type": stringSchema(), "output": stringSchema(), "source_file": stringSchema(), "sha256": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
 		})}}
 	if video {
 		properties["duration"], properties["resolution"] = map[string]any{"type": "number"}, stringSchema()
@@ -1261,6 +1702,7 @@ func explainerCutSchema(start, end string) map[string]any {
 			start:    map[string]any{"type": "number", "minimum": 0},
 			end:      map[string]any{"type": "number", "exclusiveMinimum": 0},
 			"lines":  map[string]any{"type": "array", "minItems": 1, "items": stringSchema(), "description": "narration line ids this scene covers"},
+			"cue":    map[string]any{"type": "string", "description": "audio-marker cue id: the cut starts and ends at the cue's times, scaled by pace, falling back to in/out seconds"},
 			"source": stringSchema(), "media_kind": map[string]any{"enum": []string{"image", "video"}},
 			"animation":           map[string]any{"enum": []string{"zoom-in", "zoom-out", "pan-left", "pan-right", "ken-burns", "ken-burns-slow-zoom", "parallax", "static", "none", "drift-up", "drift-down"}},
 			"transition":          map[string]any{"enum": []string{"cut", "fade", "slide", "wipe", "flip", "clock-wipe", "iris"}},
@@ -1315,6 +1757,14 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doNarrationContext(ctx, tool, op, data)
 	}
 	switch tool {
+	case "sfx_search":
+		return sfxSearch(ctx, op, data)
+	case "sfx_generate":
+		return sfxGenerate(ctx, op, data)
+	case "reference_analyze":
+		return referenceAnalyze(ctx, op, data)
+	case "page_capture":
+		return pageCapture(ctx, op, data)
 	case "media_probe":
 		return doMediaProbeContext(ctx, op, data)
 	case "audio_probe":
@@ -1323,6 +1773,14 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFrameSampleContext(ctx, op, data)
 	case "scene_detect":
 		return doSceneDetectContext(ctx, op, data)
+	case "scene3d_contact":
+		return doScene3DContactContext(ctx, op, data)
+	case "scene3d_inspect":
+		return doScene3DInspectContext(ctx, op, data)
+	case "scene3d_prepare":
+		return doScene3DPrepareContext(ctx, op, data)
+	case "scene3d_replay":
+		return doScene3DReplayContext(ctx, op, data)
 	case "visual_qa":
 		return doVisualQAContext(ctx, op, data)
 	case "output_review":
@@ -1341,6 +1799,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFFmpegCaptionBurnContext(ctx, op, data)
 	case "silence_cutter":
 		return doSilenceCutterContext(ctx, op, data)
+	case "canvas_compose":
+		return doCanvasComposeContext(ctx, op, data)
 	case "hyperframes_compose":
 		return doHyperFramesComposeContext(ctx, op, data)
 	case "audio_mix":
@@ -1371,6 +1831,8 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doKlingVideoContext(ctx, op, data)
 	case "sora_video":
 		return doSoraVideoContext(ctx, op, data)
+	case "gflow_audio":
+		return doGFlowAudioContext(ctx, op, data)
 	case "gflow_video":
 		return doGFlowVideoContext(ctx, op, data)
 	case "gflow_image":
@@ -1385,6 +1847,16 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doScriptCheckContext(ctx, op, data)
 	case "plan_check":
 		return doPlanCheckContext(ctx, op, data)
+	case "prop_create":
+		return doPropCreateContext(ctx, op, data)
+	case "prop_inspect":
+		return doPropInspectContext(ctx, op, data)
+	case "recipe_search":
+		return doRecipeSearchContext(ctx, op, data)
+	case "recipe_describe":
+		return doRecipeDescribeContext(ctx, op, data)
+	case "recipe_install":
+		return doRecipeInstallContext(ctx, op, data)
 	}
 	return nil, nil, failure("invalid_request", "unknown tool: "+tool, nil)
 }
@@ -1729,7 +2201,16 @@ func runCommand(timeout time.Duration, program string, args ...string) ([]byte, 
 // running is killed too, and Wait gives up after WaitDelay on pipes a
 // descendant still holds. See internal/proctree.
 func newCommand(ctx context.Context, path string, args ...string) *proctree.Cmd {
-	return proctree.CommandContext(ctx, path, args...)
+	cmd := proctree.CommandContext(ctx, path, args...)
+	if isFFmpeg(path) {
+		// The pinned Riedl FFmpeg's fontconfig looks under its build
+		// prefix, so libass finds no fonts and caption burn renders
+		// tiny; point it at the system config (facet#153). Callers
+		// that pass an explicit environment re-apply this in
+		// runCommandStreaming, which would otherwise overwrite it.
+		cmd.Env = ffmpegEnvironment(os.Environ())
+	}
+	return cmd
 }
 
 // exitedCleanly reports a command whose own process succeeded but whose
@@ -1803,30 +2284,7 @@ func runCommandDirOutput(parent context.Context, timeout time.Duration, dir, pro
 // runCommandDirOutputEnv is runCommandDirOutput with the program's
 // environment; nil inherits this process's.
 func runCommandDirOutputEnv(parent context.Context, timeout time.Duration, dir string, env []string, program string, args ...string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	resolved, err := lookPath(program)
-	if err != nil {
-		return nil, nil, failure("dependency_missing", program+" is not available", nil)
-	}
-	cmd := newCommand(ctx, resolved, args...)
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	if env != nil {
-		cmd.Env = env
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return []byte(bounded(stdout.String())), nil, failure("command_timeout", timeoutMessage(program, timeout), map[string]any{"stderr": bounded(stderr.String())})
-	}
-	if err != nil && !exitedCleanly(cmd, err) {
-		return nil, nil, failure("command_failed", program+" failed", map[string]any{"stderr": bounded(stderr.String()), "error": bounded(err.Error()), "output": bounded(stdout.String())})
-	}
-	return stdout.Bytes(), stderr.Bytes(), nil
+	return runCommandStreaming(parent, timeout, dir, env, "", nil, nil, program, args...)
 }
 
 func parseFloat(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }

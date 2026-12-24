@@ -177,6 +177,7 @@
             "enum": [
               "elevenlabs_tts",
               "flux_image",
+              "gflow_audio",
               "gflow_image",
               "gflow_video",
               "kling_video",

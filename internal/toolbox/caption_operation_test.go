@@ -21,8 +21,10 @@ func TestCaptionBurnIsHonestlyCanonicalFFmpegOperation(t *testing.T) {
 			got = append(got, item["name"].(string))
 		}
 	}
-	if !reflect.DeepEqual(got, []string{"ffmpeg"}) {
-		t.Fatalf("ffmpeg_caption_burn dependencies = %v, want [ffmpeg]", got)
+	// ffprobe is declared because the caption style is resolved against
+	// the input's frame size (font_size in pixels at the output height).
+	if !reflect.DeepEqual(got, []string{"ffmpeg", "ffprobe"}) {
+		t.Fatalf("ffmpeg_caption_burn dependencies = %v, want [ffmpeg ffprobe]", got)
 	}
 	if provider := executionFor("ffmpeg_caption_burn").Provider; provider != "ffmpeg" {
 		t.Fatalf("provider = %q, want ffmpeg", provider)

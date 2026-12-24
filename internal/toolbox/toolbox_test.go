@@ -18,6 +18,7 @@ import (
 var expectedToolNames = []string{
 	"audio_mix",
 	"audio_probe",
+	"canvas_compose",
 	"color_grade",
 	"direct_clip_search",
 	"edge_tts",
@@ -25,6 +26,7 @@ var expectedToolNames = []string{
 	"ffmpeg_caption_burn",
 	"flux_image",
 	"frame_sample",
+	"gflow_audio",
 	"gflow_image",
 	"gflow_video",
 	"hyperframes_compose",
@@ -35,12 +37,25 @@ var expectedToolNames = []string{
 	"openai_image",
 	"openai_tts",
 	"output_review",
+	"page_capture",
 	"pexels_video",
 	"piper_tts",
 	"pixabay_video",
 	"plan_check",
+	"prop_create",
+	"prop_inspect",
+	"recipe_describe",
+	"recipe_install",
+	"recipe_search",
+	"reference_analyze",
+	"scene3d_contact",
+	"scene3d_inspect",
+	"scene3d_prepare",
+	"scene3d_replay",
 	"scene_detect",
 	"script_check",
+	"sfx_generate",
+	"sfx_search",
 	"silence_cutter",
 	"sora_video",
 	"source_edit",
@@ -458,6 +473,44 @@ func TestVideoTrimmerAndStitch(t *testing.T) {
 	}
 }
 
+// A default cut re-encodes: a stream copy of a long-GOP clip drops the
+// video stream outright (no keyframe inside the cut), so the result has no
+// pixel format at all (F-C2-1). An explicit codec: copy still stream-copies.
+func TestVideoTrimmerDefaultCutKeepsPixelFormat(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mp4")
+	// One keyframe at the start, then none for the whole clip: a copy cut
+	// inside it has no keyframe to start from.
+	ffmpeg(t, "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "250", "-c:a", "aac", "-shortest", src)
+
+	out := filepath.Join(dir, "cut.mp4")
+	req, _ := json.Marshal(map[string]any{
+		"operation": "cut", "input_path": src, "output_path": out,
+		"start_seconds": 1.0, "end_seconds": 2.0,
+	})
+	if _, _, err := doVideoTrimmer("run", req); err != nil {
+		t.Fatalf("video_trimmer cut failed: %v", err)
+	}
+	facts, _, err := probe(out, 30*time.Second)
+	if err != nil {
+		t.Fatalf("probe cut: %v", err)
+	}
+	videos, _ := facts["video_streams"].([]map[string]any)
+	if len(videos) != 1 {
+		t.Fatalf("cut has %d video streams, want 1: %#v", len(videos), facts["video_streams"])
+	}
+	if got := videos[0]["pixel_format"]; got != "yuv420p" {
+		t.Errorf("cut pixel_format = %v, want yuv420p", got)
+	}
+	if got := videos[0]["codec"]; got != "h264" {
+		t.Errorf("cut codec = %v, want h264", got)
+	}
+}
+
 func TestSilenceCutter(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
@@ -577,14 +630,20 @@ func TestAllToolEstimates(t *testing.T) {
 	outPath := filepath.Join(dir, "out.mp4")
 
 	sampleInputs := map[string]any{
+		"reference_analyze":   map[string]any{"input": dummyFile},
+		"sfx_generate":        map[string]any{"kind": "whoosh"},
+		"sfx_search":          map[string]any{"query": "river"},
+		"page_capture":        map[string]any{"url": "http://localhost"},
 		"audio_mix":           map[string]any{"video": dummyFile, "source": map[string]any{"gain_db": -1.0}, "duration": "video", "output": outPath},
 		"audio_probe":         map[string]any{"input_path": dummyFile},
+		"canvas_compose":      map[string]any{"operation": "doctor"},
 		"color_grade":         map[string]any{"input_path": dummyFile, "output_path": outPath, "profile": "cinematic_warm"},
 		"direct_clip_search":  map[string]any{"output_dir": dir, "queries": []map[string]any{{"query": "nature"}}},
 		"edge_tts":            map[string]any{"text": "Hello world from Microsoft Edge neural voice"},
 		"elevenlabs_tts":      map[string]any{"text": "Hello world from ElevenLabs"},
 		"flux_image":          map[string]any{"prompt": "sunset over mountains", "aspect_ratio": "16:9"},
 		"frame_sample":        map[string]any{"input": dummyFile, "output_dir": filepath.Join(dir, "frames"), "strategy": map[string]any{"type": "uniform", "count": 2}},
+		"gflow_audio":         map[string]any{"prompt": "quiet piano"},
 		"gflow_image":         map[string]any{"prompt": "origami eagle logo", "aspect_ratio": "square"},
 		"gflow_video":         map[string]any{"prompt": "futuristic dragon soaring through clouds", "duration": 6.0, "aspect_ratio": "landscape"},
 		"hyperframes_compose": map[string]any{"operation": "doctor"},
@@ -599,9 +658,18 @@ func TestAllToolEstimates(t *testing.T) {
 		"piper_tts":           map[string]any{"text": "Hello world from Piper"},
 		"pixabay_video":       map[string]any{"query": "ocean"},
 		"plan_check":          map[string]any{"scene_plan": map[string]any{"scenes": []map[string]any{{"id": "s1", "type": "text_card", "start_seconds": 0, "end_seconds": 2}}}},
+		"prop_create":         map[string]any{"program": "cube = box(1,1,1)\n", "output_path": filepath.Join(dir, "cube.glb")},
+		"prop_inspect":        map[string]any{"mesh": map[string]any{"name": "tri", "positions": []any{[]float64{0, 0, 0}, []float64{1, 0, 0}, []float64{0, 1, 0}}, "triangles": []any{[]any{map[string]any{"vertex": 0, "uv": []float64{0, 0}, "normal": []float64{0, 0, 1}}, map[string]any{"vertex": 1, "uv": []float64{1, 0}, "normal": []float64{0, 0, 1}}, map[string]any{"vertex": 2, "uv": []float64{0, 1}, "normal": []float64{0, 0, 1}}}}}},
+		"recipe_describe":     map[string]any{"id": "kinetic-title"},
+		"recipe_install":      map[string]any{"pack": "launch-kinetic"},
+		"recipe_search":       map[string]any{"query": "kinetic"},
 		"script_check":        map[string]any{"script": map[string]any{"total_duration_seconds": 10, "sections": []map[string]any{{"id": "hook", "text": "Hello world.", "start_seconds": 0, "end_seconds": 2}}}},
 		"ffmpeg_caption_burn": map[string]any{"input_path": dummyFile, "output_path": outPath, "segments": []map[string]any{{"start": 0, "end": 1, "text": "hello"}}},
 		"scene_detect":        map[string]any{"input_path": dummyFile},
+		"scene3d_contact":     map[string]any{"input_path": dummyFile, "take": "kick", "fps": 30.0, "support_joint": "foot_L", "support_start_frame": 0, "support_end_frame": 10, "foot_joint": "foot_R", "ball_joint": "toe_R", "foot_radius": 0.0, "ball_radius": 0.11, "impact_frame": 10, "tolerance": 0.005},
+		"scene3d_inspect":     map[string]any{"scene_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", "..")},
+		"scene3d_prepare":     map[string]any{"draft_path": filepath.Join("..", "..", "fixtures", "human-motion", "scene3d.json"), "project_dir": filepath.Join("..", ".."), "out_path": outPath},
+		"scene3d_replay":      map[string]any{"package_path": filepath.Join("..", "..", "fixtures", "portable-replay", "package.json")},
 		"silence_cutter":      map[string]any{"input_path": dummyFile},
 		"sora_video":          map[string]any{"prompt": "close up shot of a cup of coffee", "duration": 5.0, "aspect_ratio": "16:9"},
 		"source_edit":         map[string]any{"segments": []map[string]any{{"input": dummyFile, "start": 0, "end": 1}}, "target": map[string]any{"width": 1920, "height": 1080, "fps": 30, "fit": "contain", "video_codec": "h264", "pixel_format": "yuv420p", "audio_codec": "aac", "audio_sample_rate": 48000, "audio_channels": 2}, "output": outPath},

@@ -15,7 +15,7 @@ type Meta struct {
 
 // Runtimes a tool can have.
 const (
-	RuntimeLocal  = "local"  // runs on this machine, no network, free
+	RuntimeLocal  = "local"  // runs on this machine for free
 	RuntimeOnline = "online" // reaches a service, free
 	RuntimePaid   = "paid"   // spends the operator's credits
 )
@@ -47,14 +47,22 @@ const (
 )
 
 var toolMeta = map[string]Meta{
-	"media_probe":   {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
-	"audio_probe":   {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
-	"frame_sample":  {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
-	"scene_detect":  {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
-	"visual_qa":     {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
-	"output_review": {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
-	"script_check":  {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScript}},
-	"plan_check":    {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScenePlan}},
+	"sfx_search":        {Capabilities: []string{"sfx"}, Knowledge: []string{kSound}},
+	"sfx_generate":      {Capabilities: []string{"sfx"}, Knowledge: []string{kSound}},
+	"reference_analyze": {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
+	"page_capture":      {Capabilities: []string{"capture"}, Knowledge: []string{kReview}},
+	"media_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
+	"audio_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
+	"frame_sample":      {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
+	"scene3d_contact":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
+	"scene_detect":      {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
+	"scene3d_inspect":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
+	"scene3d_prepare":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
+	"scene3d_replay":    {Capabilities: []string{"analysis", "recipes"}, Knowledge: []string{kScenePlan}},
+	"visual_qa":         {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
+	"output_review":     {Capabilities: []string{"review"}, Knowledge: []string{kReview}},
+	"script_check":      {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScript}},
+	"plan_check":        {Capabilities: []string{"studio_checks"}, Knowledge: []string{kScenePlan}},
 
 	"edge_tts":       {Capabilities: []string{"voice"}, Knowledge: []string{kVoice, vTTS}},
 	"piper_tts":      {Capabilities: []string{"voice"}, Knowledge: []string{kVoice, vTTS}},
@@ -68,10 +76,11 @@ var toolMeta = map[string]Meta{
 
 	"openai_image": {Capabilities: []string{"image_generation"}, CreditNote: "Uses your OpenAI API credits.", Knowledge: []string{kImageGen}},
 	"flux_image":   {Capabilities: []string{"image_generation"}, CreditNote: "Uses your fal.ai credits.", Knowledge: []string{kImageGen, vFlux}},
-	"gflow_image":  {Capabilities: []string{"image_generation"}, CreditNote: "Uses your Google Flow credits.", Knowledge: []string{kImageGen}},
+	"gflow_audio":  {Capabilities: []string{"music"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kSound, vMusic}},
+	"gflow_image":  {Capabilities: []string{"image_generation"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kImageGen}},
 	"kling_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses your fal.ai credits (Kling).", Knowledge: []string{kVideoGen, vVideoGen}},
 	"sora_video":   {Capabilities: []string{"video_generation"}, CreditNote: "Uses your OpenAI API credits.", Knowledge: []string{kVideoGen, vVideoGen}},
-	"gflow_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses your Google Flow credits (Veo).", Knowledge: []string{kVideoGen, vVideoGen}},
+	"gflow_video":  {Capabilities: []string{"video_generation"}, CreditNote: "Uses credits from your selected gflow provider.", Knowledge: []string{kVideoGen, vVideoGen}},
 
 	// Selectors help choose a provider; they provide no capability themselves.
 	"image_selector": {Knowledge: []string{kImageGen}},
@@ -85,6 +94,13 @@ var toolMeta = map[string]Meta{
 
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},
 	"hyperframes_compose": {Capabilities: []string{"composition"}, Knowledge: []string{kHyperRT, vHyper}},
+	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{"guidance/stages/compose.md"}},
+
+	"prop_create":     {Capabilities: []string{"props"}},
+	"prop_inspect":    {Capabilities: []string{"props"}},
+	"recipe_search":   {Capabilities: []string{"recipes"}},
+	"recipe_describe": {Capabilities: []string{"recipes"}},
+	"recipe_install":  {Capabilities: []string{"recipes"}},
 
 	"source_edit":    {Capabilities: []string{"editing"}, Knowledge: []string{kEditing, kFFmpegRT}},
 	"video_trimmer":  {Capabilities: []string{"editing"}, Knowledge: []string{kEditing, kFFmpegRT}},
@@ -106,6 +122,9 @@ func ToolMeta(tool string) Meta {
 	switch {
 	case MayCharge(tool):
 		out.Runtime = RuntimePaid
+	case tool == "page_capture":
+		// The browser runs locally, but can visit an online URL. Keep the network effect explicit.
+		out.Runtime = RuntimeLocal
 	case executionFor(tool).Network:
 		out.Runtime = RuntimeOnline
 	}

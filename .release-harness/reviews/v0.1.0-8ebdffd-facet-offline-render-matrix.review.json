@@ -1,0 +1,256 @@
+{
+ "schema_version": "1.0.0",
+ "mode": "change",
+ "contract": {
+  "digest": "dea952cb202edfb4bd72bd7a65862c36706ee86ffbf1398036f95596df0c2ef3"
+ },
+ "authoring_provenance": {
+  "status": "not_available",
+  "reason": "No retained authoring record was selected."
+ },
+ "sources": [
+  {
+   "source_id": "primary",
+   "status": "established",
+   "repository_identity": "https://github.com/kayiik/facet.git",
+   "base_ref": "2f23119",
+   "base_commit": "2f231198e11b8fd5d16bc1580610b4eadccd085e",
+   "merge_base": "2f231198e11b8fd5d16bc1580610b4eadccd085e",
+   "head_commit": "8ebdffdc895ff830c9d2ac6b6b389c803cf6452f",
+   "head_tree": "bf8b5dd7ef2a1c584c182dc77a52ccdbbd4ba9a6",
+   "reviewed_source_digest": "06b912b4483807a65ed90df086498924e853ad03186809cdffa791221ecb34c7",
+   "changed_paths": [
+    {
+     "status": "modified",
+     "path": ".agents/plugins/marketplace.json",
+     "old_blob": "17210a6625c2372966686c022def792ae25612e2",
+     "new_blob": "bdb2d06b7866f02959969b658febfbf7120bc277"
+    },
+    {
+     "status": "modified",
+     "path": ".claude-plugin/marketplace.json",
+     "old_blob": "7947d5ae17e94bda4c468d2b3522de4353eab6fb",
+     "new_blob": "543a7711a5682a1d47261195ad5a987e98b77d45"
+    },
+    {
+     "status": "modified",
+     "path": ".github/plugin/marketplace.json",
+     "old_blob": "89ea1b58da44963e1e00b639dde5cc76afc6157b",
+     "new_blob": "68850d4e8a0cd6febcaec442807c4fbf0805a509"
+    },
+    {
+     "status": "modified",
+     "path": "cmd/facet-app/main.go",
+     "old_blob": "11f1eb6a5a4b19a5e1476212166c8ee881b9ba61",
+     "new_blob": "47fc68150da57e6644c84271cbfc75dd1d20d3b9"
+    },
+    {
+     "status": "modified",
+     "path": "cmd/facet/main.go",
+     "old_blob": "7b93c0e4cc18dc30949e5da2c3f6fefa40850f0b",
+     "new_blob": "3dc644aacbeb9d31d4f5f56bf520997f0efcb899"
+    },
+    {
+     "status": "added",
+     "path": "docs/releases/v0.1.0-notes.md",
+     "old_blob": "0000000000000000000000000000000000000000",
+     "new_blob": "97024e8bca1ad98747737784003923b3e8839973"
+    },
+    {
+     "status": "modified",
+     "path": "package-lock.json",
+     "old_blob": "1179423905bbf807be55b73d2c7b5ea91a65367d",
+     "new_blob": "2e99c49f6dfa6af5149f0226ca8d3ceb438ecd1a"
+    },
+    {
+     "status": "modified",
+     "path": "package.json",
+     "old_blob": "927e8c77230f2f83eb0a869d1fbba5f1f1e889d9",
+     "new_blob": "e5c39d36e80c0105216474c1f8c0427c7cc96bf6"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/claude/.claude-plugin/plugin.json",
+     "old_blob": "f619b7dfdf252233c5a514dda44000c79eeffe78",
+     "new_blob": "6b516c0dbd7d5d6aa541e9e645c79c361516ef43"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/claude/facet-bundle.json",
+     "old_blob": "49e09f6adf6d1ea3e782427adac1ae880f3b998d",
+     "new_blob": "03d15dd619c51140b7d6b9a14be0a75fdbf23f34"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/codex/.codex-plugin/plugin.json",
+     "old_blob": "1fb6d5b610444fb566ff0f4ac55fb7086c152ce8",
+     "new_blob": "ad0d234bc3fda68ec60f9f0296d406bde309d757"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/codex/facet-bundle.json",
+     "old_blob": "894892d3544893de589e8b864700b27f5fe380b6",
+     "new_blob": "5a9a1485714e7a7fc4705162175222bb6a505475"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/copilot/facet-bundle.json",
+     "old_blob": "71e5ace1d4de92369195ff24941c82f6a02f3d35",
+     "new_blob": "3516b72bbf59486a213d14fbfa811d446caeab5f"
+    },
+    {
+     "status": "modified",
+     "path": "plugins/copilot/plugin.json",
+     "old_blob": "c8d32638b08ec4b2da5eb243b87316cbb97c78fe",
+     "new_blob": "927b2c996e6e1e1b1747281c2d975bcdc23fc6f4"
+    },
+    {
+     "status": "modified",
+     "path": "scripts/release-version.test.mjs",
+     "old_blob": "e439659671a299805376eaf7ef03c7619834318f",
+     "new_blob": "ee712f9288a9f0d17c24b6f4a5d80c2b8cc0239f"
+    },
+    {
+     "status": "modified",
+     "path": "tests/app/fixture.mjs",
+     "old_blob": "5d03eb078b5a9a27c0f19f521f313c99bebde74c",
+     "new_blob": "ad258d0899811cdc6a4422ca8fff64aa11b22c44"
+    },
+    {
+     "status": "modified",
+     "path": "tests/app/README.md",
+     "old_blob": "eb06c7b1e1d862d06b02e3548f7ace3dced46d5f",
+     "new_blob": "542e08081748ab04eb7433a90e06f7d3c1ebf29f"
+    },
+    {
+     "status": "modified",
+     "path": "tests/app/smoke.spec.mjs",
+     "old_blob": "6b6ac22e09cc1788e4d84d200dd9ad47e4cd2c83",
+     "new_blob": "066459357957f81fa9229412259d9a410338e310"
+    }
+   ]
+  }
+ ],
+ "facts": [
+  {
+   "id": "source-diff",
+   "claim": "The changed set from base 2f23119 to head 8ebdffd holds 18 paths (review files excluded from the source digest): version stamps (package.json 0.0.4 to 0.1.0, package-lock.json, cmd/facet/main.go and cmd/facet-app/main.go 0.0.4-dev to 0.1.0-dev, three marketplace.json refs v0.0.4 to v0.1.0, three plugin.json versions, three facet-bundle.json facet_version values with regenerated digests), scripts/release-version.test.mjs (names 0.1.0), docs/releases/v0.1.0-notes.md (added), and tests/app/README.md, fixture.mjs, smoke.spec.mjs (test-only). No file under internal/, remotion-composer/, third_party/, or .github/workflows/ is in the set.",
+   "status": "observed",
+   "evidence": {
+    "source": "git diff --name-status 2f23119..8ebdffd"
+   }
+  },
+  {
+   "id": "version-stamps-only",
+   "claim": "The only executable-code change is the Version string in cmd/facet/main.go and cmd/facet-app/main.go (\"0.0.4-dev\" to \"0.1.0-dev\"). Every other changed file is a JSON version/digest stamp, the release-version test, release notes, or a test-only App fixture. No behavior code changed.",
+   "status": "observed",
+   "evidence": {
+    "source": "git diff 2f23119..8ebdffd -- cmd/ package.json package-lock.json"
+   }
+  },
+  {
+   "id": "ci-green",
+   "claim": "PR #85 (chore(release): 0.1.0) shows 11/11 CI checks pass (workflow run 48239141227 plus the clean-Ubuntu install/wire/render job 48239141249), mergeState CLEAN, no reviews, no comments; merged as 8ebdffd.",
+   "status": "observed",
+   "evidence": {
+    "source": "gh pr checks 85 --repo kayiik/facet; gh pr view 85"
+   }
+  },
+  {
+   "id": "behavior-evidence-carryover",
+   "claim": "The behavior evidence was measured on main 12849ae and carries over: the tree 12849ae to 8ebdffd differs only in the 15 version-bump files (version stamps, regenerated bundle digests, release-version test, v0.1.0 notes), with no behavior code changed. The evidence is: go test -short ./... all packages ok; node bin/scripts tests 80 pass 0 fail; remotion-composer tsc exit 0 and 54/54 tests; App smoke 15/15 (11 smoke.spec + 4 review-room, one startup-timeout flake re-run clean); clean-box install of launch-kinetic 0.1.2 from merged main with matching SHA-256; all four demos rendered exit 0 and all 12 objective output_review gates pass on all four. Record: ~/workspace/facet-v0.1.0-certification.md.",
+   "status": "observed",
+   "evidence": {
+    "source": "git diff --name-only 12849ae..8ebdffd; ~/workspace/facet-v0.1.0-certification.md"
+   }
+  },
+  {
+   "id": "render-code-untouched",
+   "claim": "No file under internal/toolbox/, remotion-composer/, or third_party/ is in the changed set; the render receipt code, compose input handling, canvas dispatch, Remotion pixels, and Edge TTS payload are all untouched since the last confirmed review.",
+   "status": "observed",
+   "evidence": {
+    "source": "git diff --name-status 2f23119..8ebdffd"
+   }
+  },
+  {
+   "id": "install-pin",
+   "claim": "A local build of head 8ebdffd run as `facet install node --force --from tests/release-harness/fixtures/pin-mismatch --offline` exits 1 and reports the file 'does not match its pinned SHA-256'.",
+   "status": "observed",
+   "evidence": {
+    "source": "local run: ./facet install node --force --from tests/release-harness/fixtures/pin-mismatch --offline at 8ebdffd"
+   }
+  },
+  {
+   "id": "empty-scene-guard",
+   "claim": "internal/toolbox/compose.go line 164 refuses an empty scene list with 'scenes must be a nonempty array' in the request-validation branch, before any cut is processed; the file is not in the changed set.",
+   "status": "observed",
+   "evidence": {
+    "source": "grep -n 'scenes must be a nonempty array' internal/toolbox/compose.go at 8ebdffd"
+   }
+  },
+  {
+   "id": "output-review-file",
+   "claim": "internal/toolbox/output_review.go is not in the changed set.",
+   "status": "observed",
+   "evidence": {
+    "source": "git diff --name-status 2f23119..8ebdffd"
+   }
+  },
+  {
+   "id": "render-evidence",
+   "claim": "Clean-box renders on the behavior-identical tree (12849ae binary): all four launch-kinetic 0.1.2 demos render exit 0 (hyperframes render_existing x2, canvas_compose render x2), and objective output_review passes all 12 gates on all four delivered demos. One raw saas render differs by 449 container bytes from the earlier proof render, but framemd5 video and audio streams are identical, within the contract's decoded-equality promise.",
+   "status": "observed",
+   "evidence": {
+    "source": "~/workspace/facet-v0.1.0-certification.md (C4/C5); ~/workspace/.cleanbox-012/work-010/render-*.log, review-obj-*.log"
+   }
+  }
+ ],
+ "impact": {
+  "assertions": [
+   {
+    "id": "render-positive",
+    "impact": "unchanged",
+    "supported_by": [
+     "render-code-untouched",
+     "render-evidence",
+     "behavior-evidence-carryover"
+    ]
+   },
+   {
+    "id": "render-negative-pin",
+    "impact": "unchanged",
+    "supported_by": [
+     "install-pin",
+     "source-diff"
+    ]
+   },
+   {
+    "id": "render-negative-composition",
+    "impact": "unchanged",
+    "supported_by": [
+     "empty-scene-guard",
+     "render-code-untouched"
+    ]
+   },
+   {
+    "id": "render-negative-review",
+    "impact": "unchanged",
+    "supported_by": [
+     "output-review-file",
+     "source-diff"
+    ]
+   }
+  ],
+  "requires": [],
+  "possible_binding_changes": []
+ },
+ "questions": [],
+ "conclusion": {
+  "action": "reuse_contract",
+  "summary": "The offline render behaviour holds at head 8ebdffd: a render produces final.mp4 with a receipt carrying SHA-256, duration, dimensions, frame rate and audio presence; no render code changed since the last confirmed review, and the clean-box renders on the behavior-identical tree pass all objective gates. The version stamps, bundle digests, release notes, and test-only fixtures change no rendered pixel, frame geometry, timing, or receipt reporting."
+ },
+ "proposed": {
+  "by": "Builder",
+  "at": "2026-12-09T06:01:02.000Z"
+ }
+}

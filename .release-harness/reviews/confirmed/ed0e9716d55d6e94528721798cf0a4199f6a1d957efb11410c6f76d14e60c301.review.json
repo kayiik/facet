@@ -1,0 +1,137 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "baseline",
+  "contract": {
+    "digest": "dea952cb202edfb4bd72bd7a65862c36706ee86ffbf1398036f95596df0c2ef3"
+  },
+  "authoring_provenance": {
+    "status": "established",
+    "path": ".release-harness/drafts/facet-offline-render-matrix.record.json",
+    "digest": "108a548a66216f12c1a284a4a20c19d66776b4c4c9c0eba3fef91ebeb6f14a8a"
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "status": "established",
+      "repository_identity": "https://github.com/kayiik/facet.git",
+      "head_commit": "9db5ceab113dfa7b4aed5c199273105201fe3574",
+      "head_tree": "a7732192c00159fd569556a1cae49b6f9c287fe5",
+      "reviewed_source_digest": "eb4906582dc8ef432cf84ce00e11511dedbca5e5d5ef7d6171d6f0c1dc8bcc9f",
+      "changed_paths": []
+    }
+  ],
+  "facts": [
+    {
+      "id": "source-diff",
+      "claim": "The product source diff from the previous review head bc30a00 to 9db5cea adds only docs/releases/v0.0.4-uat.md, the independent v0.0.4 UAT verdict; no command, probe, render, app or release code changes.",
+      "status": "observed",
+      "evidence": {
+        "source": "git diff --name-status bc30a00..9db5cea"
+      }
+    },
+    {
+      "id": "verdict-record",
+      "claim": "docs/releases/v0.0.4-uat.md records the four certifying PASS runs against candidate 2ae8915 and artifact SHA256SUMS 12ab3952…, with the Tester as non-author and a real-agent acceptance; it is evidence about the release, not executable product behaviour.",
+      "status": "observed",
+      "evidence": {
+        "source": "docs/releases/v0.0.4-uat.md"
+      }
+    },
+    {
+      "id": "agents-instructions",
+      "claim": "AGENTS.md is unchanged by this diff; at 9db5cea it still contains the release-harness managed block that tells an agent to load the release-harness capability and perform change-impact review before claiming release readiness.",
+      "status": "observed",
+      "evidence": {
+        "source": "AGENTS.md"
+      }
+    },
+    {
+      "id": "ci-harness-job",
+      "claim": "The release-harness job and every other CI job in .github/workflows/ci.yml are unchanged by this diff.",
+      "status": "observed",
+      "evidence": {
+        "source": ".github/workflows/ci.yml"
+      }
+    },
+    {
+      "id": "package-marketplace-version",
+      "claim": "package.json, package-lock.json and the three marketplace manifests are unchanged by this diff and still report version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "package.json, package-lock.json, .agents/plugins/marketplace.json, .claude-plugin/marketplace.json, .github/plugin/marketplace.json"
+      }
+    },
+    {
+      "id": "plugin-bundles",
+      "claim": "The claude, codex and copilot plugin manifests and bundles are unchanged by this diff and still report facet_version 0.0.4.",
+      "status": "observed",
+      "evidence": {
+        "source": "plugins/claude, plugins/codex, plugins/copilot"
+      }
+    }
+  ],
+  "impact": {
+    "assertions": [
+      {
+        "id": "render-positive",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "render-negative-pin",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "render-negative-composition",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      },
+      {
+        "id": "render-negative-review",
+        "impact": "unchanged",
+        "supported_by": [
+          "source-diff",
+          "verdict-record",
+          "agents-instructions",
+          "ci-harness-job",
+          "package-marketplace-version",
+          "plugin-bundles"
+        ]
+      }
+    ],
+    "requires": [],
+    "possible_binding_changes": []
+  },
+  "questions": [],
+  "conclusion": {
+    "action": "reuse_contract",
+    "summary": "The accepted proposition remains appropriate for source 9db5cea: the only change since bc30a00 is the recorded UAT verdict document, which states evidence about the same candidate and artifact and changes no command, probe, render, app or verdict behaviour."
+  },
+  "proposed": {
+    "by": "Builder (agent-4c060d5d-7c5a-4816-8e05-4868a8c4a674)",
+    "at": "2026-12-06T22:57:49.799Z"
+  },
+  "digest": "ed0e9716d55d6e94528721798cf0a4199f6a1d957efb11410c6f76d14e60c301"
+}

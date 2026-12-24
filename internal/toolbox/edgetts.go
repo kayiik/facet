@@ -91,9 +91,9 @@ func doEdgeTTSContext(ctx context.Context, op string, data []byte) (any, []strin
 	audioBytes, words, err := edgeSynthesize(ctx, r.Text, voice, rate, volume, timeout)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return nil, nil, failure("command_timeout", timeoutMessage("edge-tts synthesis", timeout), nil)
+			return nil, nil, failure("command_timeout", timeoutMessage("edge-tts synthesis", timeout)+"; "+edgeNetworkHint, map[string]any{"fallback_tool": "piper_tts"})
 		}
-		return nil, nil, failure("tts_failed", fmt.Sprintf("edge-tts synthesis failed: %v", err), nil)
+		return nil, nil, edgeFailure(err)
 	}
 
 	if err := os.WriteFile(outPath, audioBytes, 0o644); err != nil {
@@ -135,30 +135,52 @@ func synthesizeEdgeTTSContext(parent context.Context, text, voice, rate, volume 
 	defer cancel()
 
 	client := edgetts.New(edgetts.Args{Voice: voice, Rate: rate, Volume: volume})
-	type outcome struct {
-		audio []byte
-		words []edgetts.SpeechMetadata
-		err   error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		speaker := client.Speak(text)
-		audio, err := speaker.GetSound(ctx, edgetts.OutputFormatMp3)
-		var words []edgetts.SpeechMetadata
-		if err == nil {
-			// Word timings are a bonus: a service that sends none still
-			// delivers the audio.
-			words, _ = speaker.GetMetadata()
-		}
-		done <- outcome{audio, words, err}
-	}()
-	select {
-	case o := <-done:
-		return o.audio, o.words, o.err
-	case <-ctx.Done():
-		// The library honours the context only while connecting; a service
-		// that stalls after the handshake would hold the call forever. The
-		// reader is abandoned and exits when the connection closes.
+	speaker := client.Speak(text)
+	audio, err := speaker.GetSound(ctx, edgetts.OutputFormatMp3)
+	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+	words, _ := speaker.GetMetadata()
+	return audio, words, nil
+}
+
+// edgeNetworkHint is the actionable part of an Edge failure. The raw error
+// ("tls: first record does not look like a TLS handshake") names neither the
+// likely cause (a proxy the connection must go through, or one intercepting
+// it) nor the way out (Piper, free and local).
+const edgeNetworkHint = "Edge TTS is a network service: check the connection and, behind a proxy, " +
+	"HTTPS_PROXY/NO_PROXY (an intercepting proxy's CA goes in FACET_EDGE_TTS_CA_FILE); " +
+	"for offline narration use piper_tts, the free local voice"
+
+// edgeFailure wraps a synthesis error with its likely cause and the
+// fallback, keeping the raw error for diagnosis. A voice or request the
+// service refused is not dressed up as a network problem.
+func edgeFailure(err error) error {
+	message := err.Error()
+	lower := strings.ToLower(message)
+	network := false
+	for _, marker := range []string{
+		"tls", "proxy", "dial", "connection", "handshake", "timeout", "deadline",
+		"no such host", "dns", "eof", "websocket", "bad status", "i/o timeout",
+		"network is unreachable", "connection refused", "connection reset",
+	} {
+		if strings.Contains(lower, marker) {
+			network = true
+			break
+		}
+	}
+	if !network {
+		return failure("tts_failed", "edge-tts synthesis failed: "+message, nil)
+	}
+	proxyConfigured := false
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			proxyConfigured = true
+		}
+	}
+	return failure("tts_failed", "edge-tts synthesis failed: "+message+"; "+edgeNetworkHint,
+		map[string]any{"fallback_tool": "piper_tts", "proxy_configured": proxyConfigured})
 }

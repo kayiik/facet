@@ -83,6 +83,9 @@ func TestListProjectsMissingProjectsRoot(t *testing.T) {
 	if _, err := GetProjectDetails(Options{Workspace: root}, "missing-project"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetProjectDetails without a projects directory = %v, want ErrNotFound", err)
 	}
+	if _, err := GetProjectDetails(Options{Workspace: root}, "missing-project"); err.Error() != `Project "missing-project" is not in `+filepath.Join(root, "projects")+` or the catalog` {
+		t.Fatalf("GetProjectDetails missing project = %q, want plain words without a developer prefix", err.Error())
+	}
 	missingWorkspace := filepath.Join(root, "missing")
 	if projects, err := ListProjects(Options{Workspace: missingWorkspace}); err != nil || len(projects) != 0 {
 		t.Fatalf("ListProjects(missing workspace) = %#v, %v; want an empty list", projects, err)

@@ -376,7 +376,56 @@ func (s *server) facetRequest(root rootSource, tool, op string, raw json.RawMess
 	if !isObject {
 		return trimmed, nil
 	}
-	confined, refusal := confineArguments(root, args)
+	// The tools' decoder matches field names case-insensitively
+	// (encoding/json), while every policy in this server — output
+	// normalization, path classification, confinement — keys on the
+	// canonical names in the tool's declared schema. A case variant
+	// such as "Draft_Path" therefore reached the executor as a field
+	// the boundary never saw: scene3d_prepare read its draft from a
+	// case-variant key, no canonical out_path existed to normalize or
+	// confine, and the executor overwrote the draft in place wherever
+	// it lived (PR #171 retest, comment 7871754808). The same gap
+	// yawned wider for legacy decoder aliases the schema does not
+	// declare at all (edge_tts "output"): not even the exact spelling
+	// was a schema field, so its case variants passed every policy
+	// and wrote outside the root. Policy: one canonical spelling per
+	// accepted field at this boundary, applied before any other
+	// processing — a key that case-folds to a declared field or a
+	// registered alias is rewritten to the canonical name, aliases
+	// resolve to their canonical fields, and two spellings of one
+	// field in a single request are refused as conflicting.
+	if conflict := canonicalizeArgKeys(tool, args); conflict != "" {
+		o := failure(tool, op, "invalid_request", conflict, nil)
+		return nil, &o
+	}
+	// A tool whose omitted output defaults to one of its inputs writes
+	// to that input when the field is absent — a destination the
+	// confinement walk cannot see. Declare the default explicitly so
+	// the implied write is confined (and refused outside the root)
+	// exactly like an explicit one. scene3d_prepare prepares its draft
+	// in place when out_path is omitted — and an explicitly empty or
+	// null out_path means the same thing to its executor (the empty
+	// string decodes to the in-place default), so all three spellings
+	// of "no destination given" are normalized to the draft BEFORE
+	// confinement. Without this, ""/null slipped past both the
+	// insertion (key present) and the confinement walk (empty values
+	// pass through), and the executor overwrote the draft wherever it
+	// lived (PR #170 retest, comment 7870834938).
+	if tool == "scene3d_prepare" {
+		normalize := false
+		switch v := args["out_path"].(type) {
+		case nil:
+			normalize = true // absent or JSON null
+		case string:
+			normalize = strings.TrimSpace(v) == ""
+		}
+		if normalize {
+			if draft, ok := args["draft_path"]; ok {
+				args["out_path"] = draft
+			}
+		}
+	}
+	confined, refusal := confineArguments(tool, root, args)
 	if refusal != nil {
 		o := failure(tool, op, refusal.code(), refusal.message(), refusal.details())
 		return nil, &o

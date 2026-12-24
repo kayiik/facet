@@ -32,6 +32,34 @@ func TestEdgeTTSRejectsPitch(t *testing.T) {
 	}
 }
 
+// The speech.config frame must be well-formed JSON. A literal corrupted at
+// vendoring time made the service close with 1007 on every request, and the
+// short suite never reached the guarded live handshake to catch it.
+func TestEdgeTTSSpeechConfigHandshakePayloadIsValidJSON(t *testing.T) {
+	payload := edgetts.SpeechConfigPayload(edgetts.OutputFormatMp3)
+	var decoded struct {
+		Context struct {
+			Synthesis struct {
+				Audio struct {
+					MetadataOptions struct {
+						WordBoundaryEnabled bool `json:"wordBoundaryEnabled"`
+					} `json:"metadataoptions"`
+					OutputFormat string `json:"outputFormat"`
+				} `json:"audio"`
+			} `json:"synthesis"`
+		} `json:"context"`
+	}
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatalf("speech.config payload is not valid JSON: %v\npayload: %s", err, payload)
+	}
+	if got := decoded.Context.Synthesis.Audio.OutputFormat; got != "audio-24khz-48kbitrate-mono-mp3" {
+		t.Fatalf("outputFormat = %q, want the MP3 format", got)
+	}
+	if !decoded.Context.Synthesis.Audio.MetadataOptions.WordBoundaryEnabled {
+		t.Fatal("word boundary metadata must be requested for caption timing")
+	}
+}
+
 // duration_seconds is measured from the written file. It used to be read from
 // a key media_probe never produces, so it was never reported at all.
 func TestEdgeTTSReportsMeasuredDuration(t *testing.T) {
@@ -91,5 +119,34 @@ func TestEdgeTTSTimeoutIsReported(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("the timeout did not return promptly")
+	}
+}
+
+// A proxy/TLS failure names the likely cause and the offline fallback
+// instead of surfacing the raw handshake error alone.
+func TestEdgeTTSNetworkFailureIsActionable(t *testing.T) {
+	previous := edgeSynthesize
+	edgeSynthesize = func(context.Context, string, string, string, string, time.Duration) ([]byte, []edgetts.SpeechMetadata, error) {
+		return nil, nil, errors.New("tls: first record does not look like a TLS handshake")
+	}
+	t.Cleanup(func() { edgeSynthesize = previous })
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:8080")
+	output := filepath.Join(t.TempDir(), "voice.mp3")
+	request, _ := json.Marshal(map[string]any{"text": "Hello", "output_path": output})
+	_, _, err := doEdgeTTSContext(context.Background(), "run", request)
+	var tf *toolFailure
+	if !asToolFailure(err, &tf) || tf.err.Code != "tts_failed" {
+		t.Fatalf("network failure reported as %v", err)
+	}
+	for _, want := range []string{"TLS handshake", "HTTPS_PROXY", "FACET_EDGE_TTS_CA_FILE", "piper_tts"} {
+		if !strings.Contains(tf.err.Message, want) {
+			t.Errorf("error message missing %q: %s", want, tf.err.Message)
+		}
+	}
+	if tf.err.Details["fallback_tool"] != "piper_tts" || tf.err.Details["proxy_configured"] != true {
+		t.Errorf("error details = %#v, want fallback_tool and proxy_configured", tf.err.Details)
+	}
+	if strings.Contains(tf.err.Message, "proxy.invalid") {
+		t.Error("error message leaks the proxy address")
 	}
 }

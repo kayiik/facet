@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "targets": {
+    "facet": "node scripts/harness/facet-cli.mjs",
+    "app": "node scripts/harness/app-http.mjs",
+    "app-smoke": "node scripts/harness/suite.mjs",
+    "render": "node scripts/harness/render-matrix.mjs",
+    "uat": "node scripts/harness/suite.mjs",
+    "verdict": "node scripts/verify-uat-verdict.mjs",
+    "gate": "node scripts/release-gate.mjs",
+    "node-test": "node --test"
+  }
+}

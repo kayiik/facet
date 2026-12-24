@@ -27,6 +27,12 @@ var Assets embed.FS
 //go:embed remotion-composer/package.json remotion-composer/package-lock.json remotion-composer/tsconfig.json remotion-composer/composer-manifest.json remotion-composer/src
 var Composer embed.FS
 
+// CanvasRunner holds the bundled zero-dependency Node.js CDP runner for the
+// canvas-frame deterministic composition runtime.
+//
+//go:embed scripts/canvas-runner.mjs
+var CanvasRunner []byte
+
 // GuidanceRoots are the top-level folders the guidance reader serves.
 var GuidanceRoots = []string{"skills", "agents", "pipelines", "guidance", "styles", "schemas"}
 

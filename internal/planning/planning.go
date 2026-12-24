@@ -10,6 +10,7 @@ import (
 	facet "github.com/kayiik/facet"
 	"github.com/kayiik/facet/internal/catalog"
 	"github.com/kayiik/facet/internal/components"
+	"github.com/kayiik/facet/internal/recipes"
 	"github.com/kayiik/facet/internal/toolbox"
 )
 
@@ -49,14 +50,26 @@ func Capabilities() Envelope {
 			}
 		}
 	}
-	return ok("capabilities", map[string]any{
-		"capabilities": reports,
+	// Reuse local install receipts. No registry request or manifest dump.
+	packs, err := recipes.ListInstalled()
+	installed := map[string][]string{}
+	for _, p := range packs {
+		installed[p.Pack+"@"+p.Version] = p.Recipes
+	}
+	result := ok("capabilities", map[string]any{
+		"installed_recipes": installed,
+		"capabilities":      reports,
 		"composition_runtimes": map[string]bool{
-			"remotion":    configured["video_compose"],
-			"hyperframes": configured["hyperframes_compose"],
-			"ffmpeg":      configured["source_edit"],
+			"remotion":     configured["video_compose"],
+			"hyperframes":  configured["hyperframes_compose"],
+			"canvas-frame": configured["canvas_compose"],
+			"ffmpeg":       configured["source_edit"],
 		},
 	})
+	if err != nil {
+		result.Warnings = append(result.Warnings, "Cannot list installed recipes: "+err.Error())
+	}
+	return result
 }
 
 // PipelinesList lists every pipeline with what it is for.
@@ -80,8 +93,7 @@ func PipelinesList() Envelope {
 // live availability of every capability its stages need. With a stage it
 // returns what that stage needs and nothing it repeats: the pipeline without
 // its other stages, the stage's guide and the pipeline's notes for it, and the
-// availability of the capabilities the stage needs. An agent calls it before
-// every stage, so the whole pipeline and the stance guide (read at intake) are
+// availability of the capabilities the stage needs. The pipeline and stance are
 // not sent again each time; the stance guide stays one guidance call away.
 func PipelineDescribe(name, stage string) Envelope {
 	name = strings.TrimSpace(name)

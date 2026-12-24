@@ -1,6 +1,6 @@
 # Stage: research
 
-**Run by:** the researcher: the `facet-researcher` agent where the host supports separate agents, otherwise you, from this guide.
+**Run by** the producer or an optional researcher. Use research where the brief depends on facts or references.
 **Records:** `research_brief`. Supplied footage is researched in `source_media_review`; a reference video in `video_analysis_brief`.
 
 Research gathers raw material. It makes no creative decisions; the proposal turns it into concepts. It is what separates a specific, credible video from generic filler.

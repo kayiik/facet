@@ -66,7 +66,16 @@ class CurrentPlatformNoticesTest(unittest.TestCase):
         # Independent enumeration of exactly what the release binary links.
         env = dict(os.environ, GOOS=cls.goos, GOARCH=cls.goarch, CGO_ENABLED="0")
         listing = go("list", "-deps", "-f", "{{if not .Standard}}{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}{{end}}", "./cmd/facet", env=env)
-        cls.linked = sorted({line.strip() for line in listing.splitlines() if line.strip()})
+        modules = sorted({line.strip().split()[0] for line in listing.splitlines() if line.strip()})
+        cls.linked = {}
+        for path in modules:
+            module = json.loads(go("list", "-m", "-json", path, env=env))
+            heading = f"{path} {module.get('Version', '')}".rstrip()
+            replacement = module.get("Replace")
+            if replacement:
+                name = f"{replacement['Path']} {replacement.get('Version', '')}".rstrip()
+                heading += f" (replaced by {name})"
+            cls.linked[heading] = Path((replacement or module)["Dir"])
 
     @classmethod
     def tearDownClass(cls):
@@ -95,14 +104,12 @@ class CurrentPlatformNoticesTest(unittest.TestCase):
         self.assertTrue(self.linked, "the facet binary is expected to link third-party Go modules")
         for module in self.linked:
             self.assertEqual(self.outline.count(f"\n### {module}\n"), 1, module)
-        modules = sorted(" ".join(heading.split()[:2]) for heading in self.headings() if not heading.startswith("Go standard library"))
-        self.assertEqual(modules, self.linked, "notices must list exactly the linked modules")
+        modules = sorted(heading for heading in self.headings() if not heading.startswith("Go standard library"))
+        self.assertEqual(modules, sorted(self.linked), "notices must list exactly the linked modules")
 
     def test_each_module_license_and_notice_text_is_reproduced(self):
-        for module in self.linked:
-            path, version = module.split()
-            info = json.loads(go("mod", "download", "-json", f"{path}@{version}"))
-            files = [entry for entry in Path(info["Dir"]).iterdir() if entry.is_file() and re.match(r"(?i)(licen[cs]e|copying|notice)", entry.name) and entry.suffix.lower() != ".go"]
+        for module, directory in self.linked.items():
+            files = [entry for entry in directory.iterdir() if entry.is_file() and re.match(r"(?i)(licen[cs]e|copying|notice)", entry.name) and entry.suffix.lower() != ".go"]
             self.assertTrue(any(re.match(r"(?i)(licen[cs]e|copying)", entry.name) for entry in files), f"{module} ships no license file")
             section = self.section(module)
             for entry in files:

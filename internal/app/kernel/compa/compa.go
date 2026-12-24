@@ -48,10 +48,22 @@ type Compa struct {
 	running  bool
 	stopping bool
 
+	// toolCalls counts the tool calls each session has made, and warned
+	// records the sessions already told to start a new conversation, so a
+	// long conversation warns once instead of on every further call.
+	toolCalls map[string]int
+	warned    map[string]bool
+
 	queue  chan kernel.Event
 	events chan kernel.Event
 	once   sync.Once
 }
+
+// MaxToolCallsPerSession bounds one conversation: past it the engine's
+// history grows until a send fails (v0.0.3-uat caveat 3: "Maximum call stack
+// size exceeded" after roughly 40 tool calls), so the App warns the person
+// to start a new conversation instead of letting the next send fail.
+const MaxToolCallsPerSession = 40
 
 var _ kernel.Kernel = (*Compa)(nil)
 
@@ -66,7 +78,7 @@ func New(opts Options) *Compa {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
-	c := &Compa{opts: opts, sockets: map[string]*socket{}, queue: make(chan kernel.Event, 1024), events: make(chan kernel.Event, 64)}
+	c := &Compa{opts: opts, sockets: map[string]*socket{}, toolCalls: map[string]int{}, warned: map[string]bool{}, queue: make(chan kernel.Event, 1024), events: make(chan kernel.Event, 64)}
 	go c.pump()
 	return c
 }
@@ -312,6 +324,50 @@ func (c *Compa) onFrame(session string, f frame) {
 	}
 	for _, ev := range events(session, f, tool) {
 		c.emit(ev)
+		if ev.Kind == kernel.EventToolCall {
+			c.noteToolCall(session)
+		}
+	}
+}
+
+// noteToolCall counts one tool call for session, and warns once when the
+// conversation reaches the length that stops sending.
+func (c *Compa) noteToolCall(session string) {
+	c.mu.Lock()
+	c.toolCalls[session]++
+	count, warned := c.toolCalls[session], c.warned[session]
+	if count >= MaxToolCallsPerSession && !warned {
+		c.warned[session] = true
+	}
+	c.mu.Unlock()
+	if count == MaxToolCallsPerSession && !warned {
+		c.emit(kernel.Event{Kind: kernel.EventNotice, Session: session,
+			Text: fmt.Sprintf("This conversation has made %d tool calls. Start a new conversation before sending more: very long conversations can fail to send.", MaxToolCallsPerSession)})
+	}
+}
+
+// ToolCalls reports how many tool calls session has made.
+func (c *Compa) ToolCalls(session string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.toolCalls[session]
+}
+
+// ResetSession drops session's socket and its tool-call count, so the next
+// send on that id starts a fresh connection. The engine keeps history by
+// session id, so a new conversation also needs a new id: the window hands
+// one out with the reset (see /api/conversations/new).
+func (c *Compa) ResetSession(session string) {
+	c.mu.Lock()
+	s, ok := c.sockets[session]
+	if ok {
+		delete(c.sockets, session)
+	}
+	delete(c.toolCalls, session)
+	delete(c.warned, session)
+	c.mu.Unlock()
+	if ok {
+		s.close()
 	}
 }
 

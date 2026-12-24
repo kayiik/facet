@@ -1,6 +1,7 @@
 import {
   AbsoluteFill,
   Audio,
+  Freeze,
   Img,
   OffthreadVideo,
   Sequence,
@@ -18,7 +19,7 @@ import { LineChart } from "./components/charts/LineChart";
 import { PieChart } from "./components/charts/PieChart";
 import { KPIGrid } from "./components/charts/KPIGrid";
 import { ProgressBar } from "./components/ProgressBar";
-import { CAPTION_EDGE, CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
+import { CAPTION_EDGE, CAPTION_SAFE_BOTTOM, CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
 import { SectionTitle } from "./components/SectionTitle";
 import { StatReveal } from "./components/StatReveal";
 import { HeroTitle } from "./components/HeroTitle";
@@ -30,6 +31,7 @@ import { ScreenshotScene } from "./components/ScreenshotScene";
 import type { ScreenshotStep } from "./components/ScreenshotScene";
 import { ProviderChip } from "./components/ProviderChip";
 import { resolveAsset } from "./lib/resolveAsset";
+import { resolveCue, resolveCueEnd, type CueMap } from "./lib/cues";
 import type { ParticleType } from "./components/ParticleOverlay";
 import { resolveTheme, type ThemeConfig } from "./themes";
 import { TransitionFrame, type TransitionKind } from "./transitions";
@@ -194,6 +196,9 @@ interface Cut {
   source?: string;
   in_seconds: number;
   out_seconds: number;
+  // Audio-marker cue id: the cut starts and ends at the cue's times, scaled
+  // by pace, falling back to in/out_seconds when the cue is missing.
+  cue?: string;
   type?: string;
   // "image" or "video" when the source's extension doesn't say which it is.
   media_kind?: "image" | "video";
@@ -312,6 +317,10 @@ export interface CaptionsConfig {
   highlightColor?: string;
   position?: "bottom" | "center" | "top";
   fontSize?: number;
+  // Lowest edge a bottom caption may reach, as a share of frame height.
+  // Defaults to 0.75 on vertical frames (clear of the social overlay band)
+  // and 0.95 on landscape frames.
+  safeAreaBottom?: number;
 }
 
 export interface ExplainerProps {
@@ -320,6 +329,10 @@ export interface ExplainerProps {
   overlays?: Overlay[];
   captions?: CaptionsConfig;
   audio?: AudioConfig;
+  // Audio-marker cues by beat id, and the pace scalar applied to them
+  // (default 1.0). A cut naming a cue renders at the cue's times.
+  cues?: CueMap;
+  pace?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +580,58 @@ const BackgroundVideoLayer: React.FC<{
   );
 };
 
+// The film opens on its first cut, so the opening card has to be visible in
+// frame 0: every scene animates its content in from opacity 0 (springs keyed
+// to the cut's local frame), which leaves frame 0 a single flat colour — the
+// platform poster frame — and fails output_review's dead_air_and_poster gate
+// (frame 0 more than 95% uniform). The first cut therefore starts its local
+// clock `lead` frames in: its entrance is already settled at frame 0, while
+// the cut still starts and ends at its authored times and the transition into
+// the next cut is untouched.
+//
+// `lead` covers the longest entrance in the composer (a comparison card's
+// staggered indicator, ~52 frames; a hero title's per-character stagger,
+// 1.2 frames a character plus settle).
+//
+// A first cut that ends well before the film does simply starts its clock
+// `lead` frames in, capped so the local clock never reaches the
+// composition's final fade-out zone (charts, section titles and media fade
+// out in the last ~15 frames, keyed to the composition duration).
+//
+// A first cut that runs to the end of the film — the single-cut case —
+// cannot use that cap: cutFrames ≈ durationInFrames, so the cap leaves a
+// lead of 0 and frame 0 is flat again (#91). It gets a real lead instead,
+// and its local clock is warped (see the render below): local time runs
+// from `lead` at frame 0 to durationInFrames at the cut's end, so the
+// entrance is settled in the poster frame, every timed reveal still
+// happens in order, and the final fade-out lands in the film's last
+// frames rather than `lead` frames early. The lead is capped at half the
+// film (and clear of the fade-out zone) so very short films still move.
+function openingClock(
+  cut: Cut,
+  fps: number,
+  durationInFrames: number,
+  cutFrames: number,
+  from: number,
+): { lead: number; warpToEnd: boolean } {
+  let lead = 60;
+  if (cut.type === "hero_title" && cut.text) {
+    const chars = cut.text.replace(/\s+/g, " ").trim().length;
+    lead = Math.max(lead, Math.ceil(chars * 1.2) + 25);
+  }
+  const fadeOutMargin = Math.max(15, Math.ceil(fps * 0.5));
+  if (from + cutFrames >= durationInFrames - fadeOutMargin) {
+    return {
+      lead: Math.min(lead, Math.floor(durationInFrames / 2), Math.max(0, durationInFrames - fadeOutMargin - 1)),
+      warpToEnd: true,
+    };
+  }
+  return {
+    lead: Math.min(lead, Math.max(0, durationInFrames - fadeOutMargin - cutFrames)),
+    warpToEnd: false,
+  };
+}
+
 // sceneBackground is the colour a staged scene paints behind its content:
 // transparent over a background image, or where it would match the animated
 // backdrop, so the backdrop shows.
@@ -575,7 +640,7 @@ function sceneBackground(cut: Cut, theme: ThemeConfig): string {
   return (rawBg === theme.backgroundColor || rawBg === "#0F172A" || rawBg === "#0f172a") ? "transparent" : rawBg;
 }
 
-const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig }> = ({ cut, theme }) => {
+const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig; openCard?: boolean }> = ({ cut, theme, openCard }) => {
   // Wrap component with background video or image if specified
   const maybeWrapWithBg = (element: React.ReactElement) => {
     if (cut.backgroundVideo) {
@@ -604,8 +669,11 @@ const SceneRenderer: React.FC<{ cut: Cut; theme: ThemeConfig }> = ({ cut, theme 
 
   // Resolve the scene element based on cut type, then wrap with backgroundImage if set
   // Use transparent bg so the animated gradient background shows through
-  // When no explicit backgroundColor on the cut, inherit from theme
-  const bgColor = sceneBackground(cut, theme);
+  // When no explicit backgroundColor on the cut, inherit from theme.
+  // The opening card renders over the animated backdrop instead of a flat
+  // field, so frame 0 is a real poster (see openingClock): a flat card
+  // background plus small text stays more than 95% uniform.
+  const bgColor = openCard ? "transparent" : sceneBackground(cut, theme);
   const textColor = cut.color || theme.textColor;
   const accent = cut.accentColor || theme.accentColor;
 
@@ -908,8 +976,9 @@ function isFullFrame(cut: Cut): boolean {
 }
 
 export const Explainer: React.FC<ExplainerProps> = (props) => {
-  const { cuts, overlays, captions, audio } = props;
+  const { cuts, overlays, captions, audio, cues, pace } = props;
   const { fps, durationInFrames, width, height } = useVideoConfig();
+  const frame = useCurrentFrame();
   const portrait = height > width;
 
   const theme = resolveTheme(props as Record<string, unknown>);
@@ -919,8 +988,14 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
   const captionsOn = Boolean(captions && captions.words.length > 0);
   const captionPosition = captions?.position ?? "bottom";
   const captionSize = captions?.fontSize ?? Math.round(Math.min(width, height) * (portrait ? 0.06 : 0.039));
+  // The band is measured from the frame edge the captions anchor to: for a
+  // bottom caption that is the gap below the safe-area line plus the pill,
+  // so staged scenes stay clear of both the captions and the overlay band
+  // under them; for a top caption it is the old edge-anchored band.
+  const captionSafeBottom =
+    captions?.safeAreaBottom ?? (portrait ? CAPTION_SAFE_BOTTOM : 1 - CAPTION_EDGE);
   const captionBand = captionsOn && captionPosition !== "center"
-    ? Math.round(height * CAPTION_EDGE + captionSize * 1.4 + 28 + height * 0.02)
+    ? Math.round(height * (captionPosition === "bottom" ? 1 - captionSafeBottom : CAPTION_EDGE) + captionSize * 1.4 + 28 + height * 0.02)
     : 0;
   const reserveTop = captionPosition === "top" ? captionBand : 0;
   const reserveBottom = captionPosition === "bottom" ? captionBand : 0;
@@ -932,8 +1007,10 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
 
       {/* Layer 1: Visual scenes, each animating in over the one before it */}
       {cuts.map((cut, i) => {
-        const from = Math.round(cut.in_seconds * fps);
-        const end = Math.round(cut.out_seconds * fps);
+        // A cut naming a cue renders at the cue's times, scaled by pace;
+        // without a cue (or with a missing one) the authored times stand.
+        const from = Math.round(resolveCue(cues, cut.cue, cut.in_seconds, pace ?? 1) * fps);
+        const end = Math.round(resolveCueEnd(cues, cut.cue, cut.out_seconds, pace ?? 1) * fps);
         const prev = i > 0 ? cuts[i - 1] : undefined;
         const enterKind = prev?.transition;
         const enterFrames =
@@ -944,20 +1021,47 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
           cut.transition && cut.transition !== "cut" && i < cuts.length - 1
             ? Math.max(1, Math.round((cut.transition_duration ?? theme.transitionDuration) * fps))
             : 0;
-        const scene = <SceneRenderer cut={cut} theme={theme} />;
+        // The first cut opens the film: its entrance is already settled at
+        // frame 0 (see openingClock) and it renders over the animated
+        // backdrop instead of a flat card field, so the poster frame carries
+        // the opening card. Later cuts are untouched.
+        const isFirst = i === 0;
+        const seqFrames = Math.max(1, end - from + linger);
+        const opening = isFirst
+          ? openingClock(cut, fps, durationInFrames, seqFrames, from)
+          : { lead: 0, warpToEnd: false };
+        const lead = opening.lead;
+        // Warped local clock for a first cut that runs to the end (#91):
+        // `lead` at the cut's first frame, durationInFrames at its end, so
+        // the scene clock stays out of the final fade-out zone until the
+        // film's own last frames. Freeze pins the children's frame to it.
+        const warpedLocal = Math.min(
+          durationInFrames,
+          Math.max(lead, lead + ((frame - from) * (durationInFrames - lead)) / seqFrames),
+        );
+        const scene = <SceneRenderer cut={cut} theme={theme} openCard={isFirst} />;
+        const content = isFullFrame(cut) ? (
+          scene
+        ) : BAND_TYPES.has(cut.type ?? "") && captionBand > 0 ? (
+          <>
+            <AbsoluteFill style={{ backgroundColor: isFirst ? "transparent" : sceneBackground(cut, theme) }} />
+            <Stage reserveTop={reserveTop} reserveBottom={reserveBottom}>{scene}</Stage>
+          </>
+        ) : (
+          <Stage>{scene}</Stage>
+        );
 
         return (
-          <Sequence key={cut.id} from={from} durationInFrames={Math.max(1, end - from + linger)}>
+          <Sequence key={cut.id} from={from} durationInFrames={seqFrames}>
             <TransitionFrame kind={enterKind} frames={enterFrames}>
-              {isFullFrame(cut) ? (
-                scene
-              ) : BAND_TYPES.has(cut.type ?? "") && captionBand > 0 ? (
-                <>
-                  <AbsoluteFill style={{ backgroundColor: sceneBackground(cut, theme) }} />
-                  <Stage reserveTop={reserveTop} reserveBottom={reserveBottom}>{scene}</Stage>
-                </>
+              {lead > 0 && opening.warpToEnd ? (
+                <Freeze frame={warpedLocal}>{content}</Freeze>
+              ) : lead > 0 ? (
+                <Sequence from={-lead} durationInFrames={seqFrames + lead}>
+                  {content}
+                </Sequence>
               ) : (
-                <Stage>{scene}</Stage>
+                content
               )}
             </TransitionFrame>
           </Sequence>
@@ -989,6 +1093,7 @@ export const Explainer: React.FC<ExplainerProps> = (props) => {
           backgroundColor={theme.captionBackgroundColor}
           fontFamily={theme.bodyFont}
           position={captionPosition}
+          safeAreaBottom={captions.safeAreaBottom}
         />
       )}
 
