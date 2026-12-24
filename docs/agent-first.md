@@ -2,14 +2,15 @@
 
 **Current focus** — Simplify the existing CLI and MCP bundle so an agent can
 discover a capability, use it and revise just the part the user asks to change.
-Work in [#179](https://github.com/kayiik/facet/pull/179). The older
+The work from [#179](https://github.com/kayiik/facet/pull/179) is integrated on
+`staging`. The older
 [delivery index](https://github.com/kayiik/facet/issues/114) is paused.
 Its examples, counts and worker assignments are historical.
 
-**Next** — Try a fresh wired CLI session with an ordinary brief and a follow-up
-edit. Look for anything that makes the agent read Facet source, rebuild a tool
-or ask for an irrelevant decision. Fix the smallest reusable cause. Stop when
-the workflow is usable. Aesthetic refinements belong in the project or recipe.
+**Next** — Test a clean staging install with the matching recipe registry.
+Repeat a short draft and focused revision in another supported host; OpenCode
+has already exercised ordinary use on Linux and Windows. Promote once the
+installed workflow and current release checks pass.
 
 ## What stays where
 

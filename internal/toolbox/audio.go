@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -340,5 +341,10 @@ func mixAudioTracks(ctx context.Context, op string, r mixRequest) (any, []string
 	if err = finalizeOutput(temp, r.Output, r.Overwrite); err != nil {
 		return nil, nil, err
 	}
+	out["input"] = r.Output
+	warnings = slices.DeleteFunc(warnings, func(warning string) bool {
+		return warning == "no video stream found"
+	})
+	out["warnings"] = warnings
 	return map[string]any{"output": r.Output, "duration": out["format"].(map[string]any)["duration"], "requested_operations": ops, "realized_operations": ops, "loudnorm": parseLoudnorm(string(diag)), "output_facts": out}, warnings, nil
 }

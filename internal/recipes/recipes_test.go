@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mockRegistry is a loopback registry: an index.json plus one archive per
@@ -345,6 +346,31 @@ func TestDescribeRecipeAndPack(t *testing.T) {
 		t.Fatal("describe of an unknown id succeeded")
 	} else if _, ok := err.(*PackNotFound); !ok {
 		t.Fatalf("describe unknown id: err = %v, want PackNotFound", err)
+	}
+}
+
+func TestInstalledRecipeAfterUpgrade(t *testing.T) {
+	t.Setenv("FACET_HOME", t.TempDir())
+	installed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	add := func(pack, version string, at time.Time) string {
+		t.Helper()
+		dir := InstallDir(pack, version)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeReceipt(dir, receipt{Pack: pack, Version: version, Recipes: []string{"quick-hook"}, InstalledAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "quick-hook")
+	}
+	add("launch", "0.2.2", installed)
+	want := add("launch", "0.2.3", installed.Add(100*time.Millisecond))
+	if got, err := InstalledDir("quick-hook"); err != nil || got != want {
+		t.Fatalf("lookup after upgrade = %q, %v; want %q", got, err, want)
+	}
+	add("other-pack", "0.1.0", installed)
+	if _, err := InstalledDir("quick-hook"); err == nil || !strings.Contains(err.Error(), "multiple packs") {
+		t.Fatalf("duplicate recipe across packs = %v", err)
 	}
 }
 

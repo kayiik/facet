@@ -333,6 +333,8 @@ type InstalledPack struct {
 	InstalledAt string   `json:"installed_at"`
 	Recipes     []string `json:"recipes"`
 	Dir         string   `json:"dir"`
+
+	installedAt time.Time
 }
 
 // ListInstalled returns every installed pack, newest install first.
@@ -360,15 +362,15 @@ func ListInstalled() ([]InstalledPack, error) {
 		out = append(out, InstalledPack{
 			Pack: r.Pack, Version: r.Version, SHA256: r.SHA256, ArchiveURL: r.ArchiveURL,
 			SizeBytes: r.SizeBytes, InstalledAt: r.InstalledAt.Format(time.RFC3339),
-			Recipes: r.Recipes, Dir: filepath.Join(dir, e.Name()),
+			Recipes: r.Recipes, Dir: filepath.Join(dir, e.Name()), installedAt: r.InstalledAt,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].InstalledAt > out[j].InstalledAt })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].installedAt.After(out[j].installedAt) })
 	return out, nil
 }
 
-// installedRecipe shares lookup between discovery and rendering. If several
-// versions are installed the caller must choose the folder explicitly.
+// installedRecipe shares lookup between discovery and rendering. Within one
+// pack, the most recent install wins. Different packs must not share an ID.
 func installedRecipe(id string) (*InstalledPack, error) {
 	if !plainName(id) || !filepath.IsLocal(id) || id == "." {
 		return nil, fmt.Errorf("expected a recipe ID, not a path")
@@ -382,10 +384,11 @@ func installedRecipe(id string) (*InstalledPack, error) {
 		if !slices.Contains(packs[i].Recipes, id) {
 			continue
 		}
-		if match != nil {
-			return nil, fmt.Errorf("multiple installations of %q: choose a recipe_dir from facet recipes list --json", id)
+		if match == nil {
+			match = &packs[i]
+		} else if match.Pack != packs[i].Pack {
+			return nil, fmt.Errorf("recipe %q occurs in multiple packs: choose a recipe_dir from facet recipes list --json", id)
 		}
-		match = &packs[i]
 	}
 	return match, nil
 }

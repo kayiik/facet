@@ -24,8 +24,13 @@ func TestAudioMixTimedTracks(t *testing.T) {
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal("estimate created output")
 	}
-	if _, _, err := doAudioMix("run", data); err != nil {
+	result, warnings, err := doAudioMix("run", data)
+	if err != nil {
 		t.Fatal(err)
+	}
+	facts := result.(map[string]any)["output_facts"].(map[string]any)
+	if facts["input"] != out || len(warnings) != 0 || len(facts["warnings"].([]string)) != 0 {
+		t.Fatalf("expected the published audio path and no warnings; got %q, %v, %v", facts["input"], warnings, facts["warnings"])
 	}
 	pcm, err := exec.Command("ffmpeg", "-v", "error", "-i", out, "-f", "s16le", "-ar", "48000", "-ac", "1", "-").Output()
 	if err != nil {

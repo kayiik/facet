@@ -6,7 +6,7 @@ Use the simplest route that delivers the agreed picture and sound. For an existi
 
 Read `result.installed_recipes` from `capabilities` or use `facet recipes list --json` for local directories. Inspect a recipe with `recipe_describe`. Search and install additional packs only as needed.
 
-Call `canvas_compose` with `operation: "render"`, `recipe`, `props` and `output_path`. For a specific version or project copy, use `recipe_dir` instead of `recipe`. The manifest selects canvas-frame, HyperFrames or Remotion. Supply a soundtrack with `audio_path`. See `guidance/runtimes/composition-modes.md` for audio modes and route limits.
+Call `canvas_compose` with `operation: "render"`, `recipe`, `props` and `output_path`. An ID uses the most recently installed version of its pack. For a specific version or project copy, use `recipe_dir` instead of `recipe`. The manifest selects canvas-frame, HyperFrames or Remotion. Supply a soundtrack with `audio_path`. See `guidance/runtimes/composition-modes.md` for audio modes and route limits.
 
 For an animated GLB, copy the scene-player recipe into the project and put the model inside the copy. Pass that directory as `recipe_dir`, a relative `props.model` and the desired `clip` or `cuts`. Adjust look, camera, lens and timing without changing the installation.
 
