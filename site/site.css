@@ -66,7 +66,7 @@ h3 code { font-size: .92em; letter-spacing: 0; }
 .release:hover { border-color: var(--slate); color: var(--ink); }
 .nav-links { display: flex; flex-wrap: wrap; gap: 0 24px; margin-left: auto; padding: 0; list-style: none; font-size: .92rem; }
 .nav-links a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-weight: 500; text-decoration: none; }
-.nav-links a:hover { color: var(--red); }
+.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--red-deep); }
 
 .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 64px; align-items: center; padding-block: 84px 96px; }
 .hero h1 { max-width: 13ch; }
@@ -119,28 +119,16 @@ main > section { padding-block: 80px; }
 
 .entrances { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .entrance { min-width: 0; padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--canvas); }
-.entrance.primary { border: 2px solid var(--ink); background: var(--white); }
-.os { margin: 20px 0 8px; color: var(--slate); font-size: .84rem; font-weight: 600; }
+.prompt-label { margin: 14px 0 8px; color: var(--slate); font-size: .92rem; }
 pre { position: relative; padding: 16px 84px 16px 18px; overflow-x: auto; border-radius: 12px; background: var(--ink); color: #e2e8f0; font-size: .84rem; line-height: 1.7; white-space: pre-wrap; }
 pre ::selection { background: #475569; color: var(--white); }
 pre code { font-size: inherit; overflow-wrap: normal; }
-pre .opt { white-space: nowrap; }
+pre.prompt code { overflow-wrap: anywhere; }
 .copy { position: absolute; top: 10px; right: 10px; min-height: 32px; padding: 0 12px; border: 1px solid #334155; border-radius: 8px; background: var(--ink-soft); color: #e2e8f0; font: 600 .75rem/1 var(--text); cursor: pointer; user-select: none; }
 .copy:hover { border-color: #64748b; background: #334155; }
 .copy:focus-visible { outline-color: var(--begonia); }
 .after { margin-top: 18px; color: var(--slate); font-size: .92rem; }
 .install-note { max-width: 74ch; margin-top: 28px; color: var(--slate); font-size: .92rem; }
-
-.table-wrap { overflow-x: auto; }
-.components { width: 100%; border-collapse: collapse; font-size: .95rem; }
-.components th, .components td { padding: 13px 20px 13px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; }
-.components thead th { border-bottom-color: var(--ink); color: var(--slate); font-size: .84rem; font-weight: 600; }
-.components tbody th { font-weight: 600; white-space: nowrap; }
-.components td { color: var(--slate); }
-.components th:last-child, .components td:last-child { padding-right: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.optional th span { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--slate); font-size: .75rem; font-weight: 600; }
-.commands { max-width: 760px; margin-top: 32px; }
-.commands p { margin-bottom: 12px; color: var(--slate); }
 
 .split { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 56px; align-items: start; }
 .split > div p { max-width: 48ch; margin-top: 16px; color: var(--slate); }

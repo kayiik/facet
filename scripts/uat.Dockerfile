@@ -14,14 +14,14 @@ RUN apt-get update \
       libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 \
  && rm -rf /var/lib/apt/lists/*
 
-# OpenCode, the agentic CLI facet is wired into, pinned with its SHA-256.
+# OpenCode v2, the agentic CLI facet is wired into, pinned with its SHA-256.
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
-      amd64) asset=opencode-linux-x64.tar.gz; sum=7bb9e61ad6feacf2e89c10a6a2c1840e3de4220bb50ba1fc7110f31806076aec ;; \
-      arm64) asset=opencode-linux-arm64.tar.gz; sum=e9841d43d3e1a8f36ed2691592d3b8b4fb097e606c8b559a277a1b845840e26b ;; \
+      amd64) asset=opencode-linux-x64.tar.gz; sum=528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217 ;; \
+      arm64) asset=opencode-linux-arm64.tar.gz; sum=0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184 ;; \
       *) echo "no OpenCode build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    curl -fsSL -o /tmp/opencode.tar.gz "https://github.com/anomalyco/opencode/releases/download/v1.19.0/$asset"; \
+    curl -fsSL -o /tmp/opencode.tar.gz "https://github.com/anomalyco/opencode/releases/download/v2.6.7/$asset"; \
     echo "$sum  /tmp/opencode.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode; \
     rm /tmp/opencode.tar.gz

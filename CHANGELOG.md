@@ -40,6 +40,9 @@ may charge a provider account.
 
 ### Changed
 
+- `facet wire opencode` targets OpenCode v2. It registers the local MCP server
+  and its paid-tool approval rules together and migrates legacy Facet-owned
+  settings when rewiring the same config.
 - Media runtimes move to Chrome 159, Remotion 4.0.549, Piper 1.9.1 and Compa 0.0.3; Three.js stays at r180 pending a visual baseline review (#162).
 - MCP requests accept the legacy `input` alias for `audio_probe`, `scene_detect`, `silence_cutter` and `visual_qa`, and `subtitle_gen` reports its `cues.json` sidecar in artifacts with path, media type, size and SHA-256 (#173).
 - Critic review guidance now runs the critic synchronously or with a bounded wait, and reads the review record from disk when a wait times out, stopping cleanly if the record is missing (#174).

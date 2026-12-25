@@ -576,13 +576,16 @@ func wholeLines(src []byte, start, end int) (int, int) {
 	return start, end
 }
 
+func nestedJSONValue(keyPath []string, value any) any {
+	for i := len(keyPath) - 1; i >= 0; i-- {
+		value = map[string]any{keyPath[i]: value}
+	}
+	return value
+}
+
 // renderJSONDocument renders a new document holding value at keyPath.
 func renderJSONDocument(keyPath []string, value any) ([]byte, error) {
-	var doc any = value
-	for i := len(keyPath) - 1; i >= 0; i-- {
-		doc = map[string]any{keyPath[i]: doc}
-	}
-	out, err := marshalIndent(doc, "", "  ")
+	out, err := marshalIndent(nestedJSONValue(keyPath, value), "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -610,11 +613,11 @@ func jsonText(v any) (string, error) {
 	return string(bytes.ReplaceAll(out, []byte("\n"), nil)), nil
 }
 
-// appendArrayStrings returns src with values added as string elements after
+// appendArrayValues returns src with values added after
 // the last element of arr, in the array's own layout: one per line when its
 // elements sit on lines of their own, inline otherwise. Nothing else in src
 // changes, and removeArrayElem deletes exactly the added text again.
-func appendArrayStrings(src []byte, arr *jnode, values []string) ([]byte, error) {
+func appendArrayValues[T any](src []byte, arr *jnode, values []T) ([]byte, error) {
 	if len(values) == 0 {
 		return src, nil
 	}

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { inspectMedia, decodedMedia } from './uat-media.mjs';
 import { sanitizer } from './uat-sanitize.mjs';
@@ -221,59 +222,79 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     const [{ file, name, server }] = servers;
     save('opencode-config.json', fs.readFileSync(file, 'utf8'));
     assert.equal(server.type, 'local', 'facet must be wired as a local (stdio) MCP server');
-    assert.notEqual(server.enabled, false, 'the wired facet MCP server is disabled');
+    assert.notEqual(server.disabled, true, 'the wired facet MCP server is disabled');
     // facet wire registers the facet it runs, its link resolved: the one in
     // the programs folder, which an upgrade replaces in place.
     assert.equal(server.command[0], facet, 'OpenCode would run another facet than the installed one');
     // Speak MCP to exactly the command OpenCode will start.
     const listed = await mcpListTools(server.command[0], server.command.slice(1), { cwd: scratch, env: { ...homeEnv(), ...(server.environment ?? {}) }, timeoutMs: 60000 });
     fs.writeFileSync(path.join(evidence, 'mcp-tools.json'), JSON.stringify(listed, null, 2));
-    for (const wanted of ['video_compose', 'output_review']) {
+    for (const wanted of ['video_compose', 'output_review', 'recipe_install', 'canvas_compose']) {
       assert.ok(listed.tools.some(tool => tool === wanted || String(tool).endsWith(`_${wanted}`)), `facet mcp does not offer ${wanted}`);
     }
     state.wired = true;
     return { config: file, server: name, command: server.command, files, server_info: listed.serverInfo, protocol_version: listed.protocolVersion, tools: listed.tools.length };
   });
 
-  await check('opencode-loads-facet', () => {
+  await check('opencode-loads-facet', async () => {
     assert.ok(state.wired, 'facet is not wired into OpenCode');
     // OpenCode itself, offline: it must accept what facet wire wrote, load the
     // facet agent and skill, and start the facet MCP server.
     const project = fs.mkdtempSync(path.join(home, 'uat-opencode-'));
-    const opencode = (...args) => {
-      const result = run('opencode', args, { cwd: project, timeout: 90000, allowFailure: true });
-      return { ...result, text: `${result.stdout}\n${result.stderr}`, log: transcript(`opencode ${args.join(' ')}`, result) };
+    const second = fs.mkdtempSync(path.join(home, 'uat-opencode-second-'));
+    const opencode = (directory, ...args) => {
+      const result = run('opencode', args, { cwd: directory, timeout: 90000, allowFailure: true });
+      return { ...result, log: transcript(`opencode ${args.join(' ')}`, result) };
     };
+    const api = (directory, operation) =>
+      opencode(directory, 'api', operation, '--param', `location[directory]=${directory}`);
     const results = {
-      '--version': opencode('--version'), 'debug config': opencode('debug', 'config'), 'debug agent facet': opencode('debug', 'agent', 'facet'),
-      'debug skill': opencode('debug', 'skill'), 'mcp list': opencode('mcp', 'list'),
+      '--version': opencode(project, '--version'),
+      agents: opencode(project, 'debug', 'agents'),
+      skills: api(project, 'skill.list'),
     };
+    // OpenCode can answer the first request for a new location before its MCP
+    // registrations have loaded. Check the actual connection in each project.
+    const connected = report => report.data.find(entry => entry.name === 'facet')?.status?.status === 'connected';
+    for (const [label, probe] of [
+      ['mcp', () => api(project, 'mcp.list')],
+      ['second project MCP', () => api(second, 'mcp.list')],
+    ]) {
+      const deadline = Date.now() + 20000;
+      let result = probe();
+      while (result.status === 0 && !connected(JSON.parse(result.stdout)) && Date.now() < deadline) {
+        await delay(250);
+        result = probe();
+      }
+      results[label] = result;
+    }
     save('opencode.log', Object.values(results).map(result => result.log).join('\n\n'));
     for (const [what, result] of Object.entries(results)) assert.equal(result.status, 0, `opencode ${what} exited ${result.status ?? result.signal}`);
     const json = what => {
       try { return JSON.parse(results[what].stdout); } catch { return assert.fail(`opencode ${what} printed no JSON`); }
     };
-    // This machine's person is called facet too, so match fields, not words.
-    const config = json('debug config');
-    assert.deepEqual(config.mcp?.facet?.command, [facet, 'mcp'], 'OpenCode\'s configuration does not run the installed facet');
-    assert.equal(config.mcp.facet.enabled, true, 'OpenCode\'s facet MCP server is disabled');
-    assert.equal(config.agent?.facet?.mode, 'primary', 'OpenCode does not offer facet as a primary agent');
+    const version = results['--version'].stdout.trim();
+    assert.match(version, /\bv?2\.\d+\.\d+\b/, 'the acceptance test must run OpenCode v2');
+    const agents = json('agents');
+    const agent = agents.find(entry => entry.name === 'facet');
+    assert.equal(agent?.mode, 'primary', 'OpenCode does not offer facet as a primary agent');
     for (const role of ['facet-researcher', 'facet-critic', 'facet-reference-analyst']) {
-      assert.equal(config.agent?.[role]?.mode, 'subagent', `OpenCode does not load ${role} as a subagent`);
+      assert.equal(agents.find(entry => entry.name === role)?.mode, 'subagent', `OpenCode does not load ${role} as a subagent`);
     }
     // OpenCode asks before every tool that may charge, as facet lists them.
     const listed = tool(['tools', 'list']);
-    const paid = (listed.envelope?.result?.tools ?? []).filter(entry => entry.runtime === 'paid').map(entry => `facet_${entry.name}`).sort();
+    const paid = (listed.envelope?.result?.tools ?? []).filter(entry => entry.may_charge).map(entry => `facet_${entry.name}`).sort();
     assert.ok(paid.length > 0, 'facet tools list names no paid tool');
-    assert.deepEqual(Object.keys(config.permission ?? {}).filter(name => config.permission[name] === 'ask').sort(), paid, 'OpenCode does not ask before exactly the paid tools');
-    const agent = json('debug agent facet');
-    assert.equal(agent.name, 'facet');
-    assert.equal(agent.mode, 'primary', 'OpenCode resolves the facet agent to another mode');
-    const skill = json('debug skill').find(entry => entry.name === 'facet');
-    assert.equal(skill?.location, path.join(home, '.config', 'opencode', 'skills', 'facet', 'SKILL.md'), 'OpenCode does not load the facet skill that facet wire installed');
-    const servers = results['mcp list'].text.replace(/\x1b\[[0-9;]*m/g, '');
-    assert.match(servers, /\bfacet\s+connected\b/, 'OpenCode does not connect to the facet MCP server');
-    return { opencode: results['--version'].stdout.trim(), paid_tools_asked: paid.length };
+    const asked = agent.permissions.filter(rule => rule.action.startsWith('facet_') && rule.resource === '*' && rule.effect === 'ask');
+    assert.deepEqual(asked.map(rule => rule.action).sort(), paid, 'OpenCode does not ask before exactly the paid tools');
+    const skill = json('skills').data.find(entry => entry.name === 'facet');
+    assert.equal(skill?.path, path.join(home, '.config', 'opencode', 'skills', 'facet', 'SKILL.md'), 'OpenCode does not load the facet skill that facet wire installed');
+    for (const [key, directory] of [['mcp', project], ['second project MCP', second]]) {
+      const report = json(key);
+      assert.equal(report.location.directory, directory, 'OpenCode checked the wrong project');
+      assert.ok(connected(report), `Facet is not connected in ${directory}`);
+    }
+    return { opencode: version, paid_tools_asked: paid.length, connected_projects: 2 };
   });
 
   await check('facet-doctor', () => {

@@ -111,8 +111,9 @@ type MCPRecord struct {
 	// TOML append: the exact text appended.
 	Block string `json:"block,omitempty"`
 
-	CreatedFile   bool `json:"created_file,omitempty"`
-	CreatedParent bool `json:"created_parent,omitempty"`
+	CreatedFile      bool `json:"created_file,omitempty"`
+	CreatedParent    bool `json:"created_parent,omitempty"` // records written before nested MCP paths
+	CreatedAncestors int  `json:"created_ancestors,omitempty"`
 
 	// Compa: what facet wire changed besides the server entry, so --remove
 	// restores each value only while it is still the one facet wire set.

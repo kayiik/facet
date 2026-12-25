@@ -84,6 +84,8 @@ func (s WiringStatus) Problems(running string) []string {
 		out = append(out, fmt.Sprintf("MCP server %q in %s changed since facet wire registered it", bundle.MCPServerName, s.MCPFile))
 	case "unknown":
 		out = append(out, fmt.Sprintf("could not read %s to check the MCP server", s.MCPFile))
+	case "legacy":
+		out = append(out, fmt.Sprintf("the Facet entry in %s uses the old OpenCode format; rewire it for OpenCode v2", s.MCPFile))
 	case "none":
 		out = append(out, "no MCP server registration is recorded")
 	}
@@ -162,6 +164,9 @@ func (e *env) inspectWiring(w *Wiring) WiringStatus {
 	if w.MCP != nil {
 		s.MCPMethod, s.MCPFile = w.MCP.Method, w.MCP.File
 		s.MCPState = mcpState(w.MCP)
+		if s.MCPState == "ok" && w.CLI == string(bundle.TargetOpenCode) && equalStrings(w.MCP.KeyPath, legacyOpenCodeServersKey) {
+			s.MCPState = "legacy"
+		}
 	}
 	s.RulesState = rulesState(w.CLI, w.Rules)
 	if w.Rules != nil {
@@ -180,18 +185,14 @@ func mcpState(rec *MCPRecord) string {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "missing"
 		}
-		if err != nil || len(rec.KeyPath) != 2 {
+		if err != nil || len(rec.KeyPath) < 2 {
 			return "unknown"
 		}
 		root, err := parseJSONC(data)
 		if err != nil || root.kind != '{' {
 			return "unknown"
 		}
-		parent, _ := root.member(rec.KeyPath[0])
-		if parent == nil || parent.value.kind != '{' {
-			return "missing"
-		}
-		m, _ := parent.value.member(rec.KeyPath[1])
+		_, m, _ := jsonMemberAt(root, rec.KeyPath)
 		switch {
 		case m == nil:
 			return "missing"

@@ -501,7 +501,8 @@ func TestUATJourneyDrivesTheInstalledFacet(t *testing.T) {
 		"['wire', 'opencode', '--scope', 'user']",
 		"'video_compose'",
 		"'output_review'",
-		"opencode('mcp', 'list')",
+		"api(project, 'mcp.list')",
+		"api(second, 'mcp.list')",
 	} {
 		if !strings.Contains(string(data), required) {
 			t.Errorf("UAT journey does not exercise %s", required)

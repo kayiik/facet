@@ -1,161 +1,35 @@
 # Facet
 
-Facet is an audiovisual toolbox for the AI agent you already use: Claude Code,
-Codex, GitHub Copilot CLI, OpenCode or Compa. It supplies production guidance,
-installable recipes and tools for narration, media inspection, editing,
-composition, captions, mixing and review. It uses existing engines such as
-Remotion, HyperFrames and FFmpeg.
-
-Your agent decides what to make and how to make it. It can use a single tool
-for a targeted edit or combine tools and recipes for a larger production.
-
-| Part | What it is |
-|---|---|
-| **The `facet` command** | Media tools that probe, edit, narrate, compose, caption, generate and review video; 12 production pipelines with their stage guides; and an MCP server, `facet mcp`. |
-| **The bundle** | What `facet wire` puts in your agent's CLI: the `facet` skill (the guide) and the MCP server, everywhere; the role agents (researcher, critic, reference analyst) in Claude Code, Copilot CLI and OpenCode, with the `facet` producer agent you can select in Copilot CLI and OpenCode; and a request for approval before any tool that may charge. |
-| **The App** | Facet in its own window, a page in your browser, for people who don't work in a terminal agent. It runs a private [Compa](https://github.com/kayiik/compa) kernel with Facet wired in, and tools that may charge always ask in the window first. |
-
-[Make a two-second clip with sound](docs/quickstart.md) using only local tools.
+Facet gives OpenCode v2 an audiovisual toolbox. Ask your agent to edit footage,
+animate a scene, add narration or captions, or review a finished video. Recipes
+give it ready-made scenes to start from.
 
 ## Install
 
-Windows, in PowerShell:
+Open OpenCode v2 and ask:
 
-```powershell
-irm https://kayiik.github.io/facet/install.ps1 | iex
-```
+> Install Facet from https://github.com/kayiik/facet and connect it to OpenCode
+> so I can use it in any project. Keep approvals for paid tools and check that
+> Facet is connected before you finish.
 
-macOS and Linux:
-
-```sh
-curl -fsSL https://kayiik.github.io/facet/install.sh | sh
-```
-
-This installs the App and the `facet` command for your user account only, with
-no administrator rights, asks which components to install, and starts the
-App. On Windows they go to `%LOCALAPPDATA%\Programs\Facet`, whose `bin` folder
-is added to your PATH, with Facet in the Start menu. On macOS and Linux they go
-to `~/.local/lib/facet`, with `facet` and `facet-app` linked into
-`~/.local/bin` (which must be on your PATH) and Facet in your Applications
-folder or application menu.
-
-To use Facet from your agent, install the `facet` command and wire it into
-your CLIs (`claude`, `codex`, `copilot`, `opencode` or `compa`):
-
-```powershell
-& ([scriptblock]::Create((irm https://kayiik.github.io/facet/install.ps1))) -Mode bundle -Harness claude,opencode
-```
-
-```sh
-curl -fsSL https://kayiik.github.io/facet/install.sh | sh -s -- --mode bundle --harness claude,opencode
-```
-
-Use `-Mode core` (`--mode core`) for the `facet` command alone. Run the
-installer again with `-Upgrade` (`--upgrade`) to move to a newer release,
-`-Verify` to check every installed file, or `-Uninstall` to remove Facet with
-its wirings and components; your projects, Facet's records in `~/.facet` and
-the App's data are kept. `-DryRun` prints the plan and changes nothing.
-
-Every file is checked against the release's SHA-256 checksums. The programs
-are not code-signed, so Windows may warn that the publisher is unknown.
-
-### Components
-
-Facet's tools run on programs that `facet` installs beside itself, pinned and
-checked against their SHA-256: FFmpeg, Node.js, a browser (the Chrome headless
-shell), Remotion and HyperFrames by default, and Piper with an English voice
-when you ask for it (it needs Python 3.9 or newer). The optional 3D authoring
-tools BoneDry, Sculta (Linux only; its executable is `forma`) and Hullyeah
-install the same way, each on its own; a base install works with all three
-absent, and nothing downloads them except `facet install <tool>`. A supported copy already on
-your computer is used instead. The installer ends with `facet setup`, which
-asks; later:
-
-```sh
-facet components          # what is installed, on this computer, or missing
-facet install hyperframes # or ffmpeg, node, browser, remotion, piper, bonedry, sculta, hullyeah, defaults, all
-facet remove piper
-```
+[Installation and connection guide](docs/opencode.md) · [Published downloads](https://github.com/kayiik/facet/releases/latest)
 
 ## Use
 
-```sh
-facet wire claude    # or codex, copilot, opencode, compa, a comma-separated list, or all
-facet doctor
-```
+Start an OpenCode session in the folder where you want the result. Ask for
+what you want to see:
 
-Start a new session in your CLI from a project folder (in Copilot CLI and
-OpenCode, choose the `facet` agent) and ask:
+> Use Facet to make an eight-second silent video of a paper village popping
+> open. Find an existing papercraft recipe and save the MP4 in this project.
 
-> Make a 45-second animated explainer about why the sky is blue.
+OpenCode can find and install the recipe itself. User-level setup and installed
+packs carry across projects, so you can open a fresh session in a different
+folder and ask for a miniature 3D flythrough.
 
-The agent can go straight to a specific edit, make a first draft, or work
-through a staged production with you. Pipelines provide craft guidance.
-Ask for the checkpoints you want. Facet asks before each paid tool call.
-Your harness controls its own model and billing.
-
-### Try a local recipe
-
-With Node.js, Chrome headless shell and FFmpeg available, save this as
-`walk.json` in a new folder. The pack downloads once.
-
-```json
-{"operation":"render","recipe":"ink-walker-scene","width":1280,"height":720,"duration":6,"props":{"palette":"night"},"output_path":"walk.mp4"}
-```
-
-```sh
-facet recipes install art-motion
-facet tools run canvas_compose --input walk.json
-```
-
-Change `night` to `day` and the filename to `day.mp4`. Render again offline.
-`facet capabilities` lists installed recipe IDs. Use `facet recipes list --json`
-for pack paths and `facet recipes remove art-motion` to remove this pack.
-A project recipe folder still works through `recipe_dir`. For canvas-frame
-renders, per-frame hashes are now opt-in with `"determinism_check": true`.
-
-### Agent integration
-
-`facet wire` installs the skill and agents, registers the `facet` MCP server,
-and adds a rule to ask before each tool that may charge (Claude Code, Codex,
-OpenCode and Compa; Copilot CLI already asks before every tool that is not
-read-only). Facet declares each tool's effects; your CLI enforces consent.
-
-Claude Code, Codex and Copilot CLI can instead add Facet as a plugin from this
-repository's marketplace, once the `facet` command is installed:
-
-```sh
-claude plugin marketplace add kayiik/facet && claude plugin install facet@facet
-codex plugin marketplace add kayiik/facet && codex plugin add facet@facet
-copilot plugin marketplace add kayiik/facet && copilot plugin install facet@facet
-```
-
-Use the plugin or `facet wire` for a CLI, not both.
-
-Free models behind a local llm-gateway extension or gateway can be
-detected without spending anything, in the App's model setup screen or:
-
-```sh
-facet-app models --endpoint http://127.0.0.1:18888            # list, free first
-facet-app models --endpoint http://127.0.0.1:18888 --test mimo-v2.6-flash-free
-```
-
-Only models the catalog marks free can be test-called; a rate limit comes
-back as `rate_limited` with the upstream detail (a listed free model can
-still be limit-blocked). Direct extension callers: the catalog is
-`GET /extension/v1/opencode_zen_anonymous/models` and inference is
-`POST /extension/v1/opencode_zen_anonymous/invoke` with `X-Model` and
-`X-Surface: chat_completions` headers and an OpenAI chat body. To run the
-App's agent on a free model, point its endpoint at your gateway's
-OpenAI-compatible address; the extension surface is detection/test only.
-
-People and scripts can run the same tools directly:
-
-```sh
-facet capabilities
-facet tools describe video_compose
-facet tools run video_compose --input request.json
-```
+[Recipe examples](https://kayiik.github.io/facet/recipes.html) ·
+[Local CLI walkthrough](docs/quickstart.md) ·
+[Installation reference](docs/installation.md) ·
+[Product scope](docs/agent-first.md)
 
 ## Development
 

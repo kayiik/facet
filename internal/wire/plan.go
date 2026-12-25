@@ -271,7 +271,17 @@ func (e *env) planInstall(reg *Registry, t bundle.Target, scope bundle.Scope, pr
 	if step.file != "" && step.after != nil && !step.existed {
 		dirs.need(filepath.Dir(step.file))
 	}
-	p.rules = e.planRules(t, scope, project, &p.mcp, prevRules)
+	if t == bundle.TargetOpenCode {
+		if len(problems) == 0 {
+			var err error
+			p.rules, err = planOpenCodePermissions(&p.mcp, p.prev)
+			if err != nil {
+				p.problems = append(p.problems, fmt.Sprintf("%s: %v", step.file, err))
+			}
+		}
+	} else {
+		p.rules = e.planRules(t, scope, project, prevRules)
+	}
 	p.warnings = append(p.warnings, p.rules.warnings...)
 	if p.rules.op == "add" {
 		if _, err := os.Stat(p.rules.file); err != nil {
@@ -292,6 +302,8 @@ func (e *env) wiringNotes(t bundle.Target, scope bundle.Scope, project string) [
 		notes = append(notes, fmt.Sprintf("Codex reads %s only for projects you have marked as trusted.", filepath.Join(project, ".codex", "config.toml")))
 	case t == bundle.TargetCopilot:
 		notes = append(notes, "Copilot CLI asks before every Facet tool that is not read-only, which includes every paid tool; it has no per-tool rule facet wire could add.")
+	case t == bundle.TargetOpenCode:
+		notes = append(notes, "This configuration is for OpenCode v2. Check the connection in OpenCode with /mcps or `opencode mcp list`.")
 	case t == bundle.TargetCompa:
 		notes = append(notes,
 			"Compa loads the MCP server, the call limit and the ask rules when its gateway restarts or reloads: choose Restart Service in Compa's tray menu, or send /reload in a chat. The skills need no restart.",
@@ -409,7 +421,7 @@ func (e *env) applyInstall(reg *Registry, p *plan) error {
 	}
 	var rules *RulesRecord
 	var rulesErr error
-	if p.rules.method == RulesCompa {
+	if p.rules.method == RulesCompa || p.rules.method == RulesOpenCodeV2 {
 		// Written with the MCP entry, in the same edit.
 		rules = p.rules.record
 		if mcpErr != nil {
@@ -419,10 +431,7 @@ func (e *env) applyInstall(reg *Registry, p *plan) error {
 			}
 		}
 	} else {
-		// The MCP registration may have created the file that also takes the
-		// rules (OpenCode); the rules are then removed with it.
-		createdFile := p.rules.method == RulesOpenCode && mcpErr == nil && p.mcp.op == "register" && !p.mcp.existed
-		rules, rulesErr = e.applyRules(&p.rules, createdFile)
+		rules, rulesErr = e.applyRules(&p.rules)
 		if rulesErr != nil && p.prev != nil {
 			rules = p.prev.Rules
 		}
@@ -469,6 +478,14 @@ func (e *env) planRemove(w *Wiring) *plan {
 	p.rules = rulesStep{op: "none", prev: w.Rules}
 	if w.Rules != nil && (len(w.Rules.Added) > 0 || w.Rules.CreatedParent) {
 		p.rules.op, p.rules.method, p.rules.file = "remove", w.Rules.Method, w.Rules.File
+		if w.Rules.Method == RulesOpenCodeV2 {
+			warnings, err := planOpenCodePermissionRemoval(&p.mcp, w.Rules)
+			p.warnings = append(p.warnings, warnings...)
+			if err != nil {
+				p.mcp.op = "keep"
+				p.warnings = append(p.warnings, fmt.Sprintf("%s: %v; OpenCode configuration was left in place", w.Rules.File, err))
+			}
+		}
 	}
 	return p
 }
@@ -491,7 +508,7 @@ func (e *env) applyRemove(reg *Registry, p *plan) error {
 	}
 	var rulesWarnings []string
 	var rulesErr error
-	if p.prev.Rules != nil && p.prev.Rules.Method == RulesCompa {
+	if p.prev.Rules != nil && (p.prev.Rules.Method == RulesCompa || p.prev.Rules.Method == RulesOpenCodeV2) {
 		// Taken back in the same edit as the MCP entry.
 		rulesErr = mcpErr
 	} else {
