@@ -8,7 +8,7 @@ export const meta = {
   height: 160,
   fps: 12,
   duration: 4,
-  seed: "m0-fixture",
+  seed: "canvas-fixture",
 };
 
 const BEAT_COLORS = ["#10243e", "#14532d", "#713f12", "#e4572e"];

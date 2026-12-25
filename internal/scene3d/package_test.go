@@ -130,6 +130,31 @@ func TestReplayPackageVerifiesPortableFixture(t *testing.T) {
 	}
 }
 
+func TestReplayPackageAllowsPropWithoutMotionExpectations(t *testing.T) {
+	dir := copyPortableFixture(t)
+	editPortableManifest(t, dir, func(manifest map[string]any) {
+		delete(manifest, "expectations")
+		refs := manifest["references"].([]any)
+		kept := refs[:0]
+		for _, ref := range refs {
+			if ref.(map[string]any)["kind"] != "clip" {
+				kept = append(kept, ref)
+			}
+		}
+		manifest["references"] = kept
+	})
+	replay, err := ReplayPackage(filepath.Join(dir, "package.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !replay.Scene.Verified || !replay.Scene.PlaybackReady {
+		t.Fatal("the replay still has to verify and be ready for playback")
+	}
+	if len(replay.Poses) != 0 || replay.Contact != nil || len(replay.Props) != 0 {
+		t.Fatal("replay measured assertions the package did not request")
+	}
+}
+
 func TestReplayPackageRefusesCorruptAsset(t *testing.T) {
 	dir := copyPortableFixture(t)
 	path := filepath.Join(dir, "assets", "motion.glb")

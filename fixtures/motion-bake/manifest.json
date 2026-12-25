@@ -2,8 +2,8 @@
   "fixture": "motion-bake",
   "version": 1,
   "rights": {
-    "basis": "Prepared kick is the procedurally generated #121 fixture (AGPL-3.0); the retargeted bake is BoneDry 0.2.0 output from that fixture. No external asset or mocap material.",
-    "provenance": "fixtures/motion-bake/generate.py + kick.bd, bonedry 0.2.0 (pinned by facet#123)"
+    "basis": "Prepared kick is the procedurally generated human-motion fixture (AGPL-3.0); the retargeted bake is BoneDry 0.2.0 output from that fixture. No external asset or mocap material.",
+    "provenance": "fixtures/motion-bake/generate.py + kick.bd, bonedry 0.2.0"
   },
   "tool": {
     "name": "bonedry",
@@ -13,7 +13,7 @@
     {
       "id": "kick",
       "source": "fixtures/human-motion/hero.gltf",
-      "duration_seconds": 1.0,
+      "duration_seconds": 1,
       "frames": [
         0,
         30
@@ -23,17 +23,7 @@
     {
       "id": "kick_retargeted",
       "source": "retargeted-kick.gltf",
-      "duration_seconds": 1.0,
-      "frames": [
-        0,
-        30
-      ],
-      "fps": 30
-    },
-    {
-      "id": "kick_retargeted_contact_locked",
-      "source": "retargeted-kick-contact-locked.gltf",
-      "duration_seconds": 1.0,
+      "duration_seconds": 1,
       "frames": [
         0,
         30
@@ -41,16 +31,6 @@
       "fps": 30
     }
   ],
-  "contact_lock": {
-    "joint": "foot_L",
-    "window_seconds": [
-      0,
-      1.0
-    ],
-    "ground_y": 0.05,
-    "tolerance_m": 0.02,
-    "method": "scene3d.BakeContactLock: per-key root offset baked into every joint translation channel; raw bake retained as failing control"
-  },
   "bone_mapping": {
     "hips": "pelvis",
     "upperArm_L": "upper_arm_L",
@@ -73,18 +53,6 @@
       "path": "retargeted-kick.gltf",
       "kind": "animation",
       "sha256": "6fbdc0e6bc31c3b624e787e078f8bc5f29356310abec7bda851f485ca7ad1e92"
-    },
-    {
-      "id": "retargeted-kick-contact-locked",
-      "path": "retargeted-kick-contact-locked.gltf",
-      "kind": "animation",
-      "sha256": "70137b82bdaf44eb9fea3438cc95dfba92d77e45dc3127aa3ec14244c61fe8f8"
-    },
-    {
-      "id": "side-by-side",
-      "path": "side-by-side.svg",
-      "kind": "sample",
-      "sha256": "fe2d3d4f7d69c529cd39596323b37bf1c4d049f2452edc604190345e44f833bb"
     }
   ]
 }

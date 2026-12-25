@@ -191,7 +191,6 @@ func TestRunResultsConformToSchemas(t *testing.T) {
 		{name: "audio_probe", tool: "audio_probe", request: req(map[string]any{"input_path": f.video}), artifacts: 0},
 		{name: "frame_sample", tool: "frame_sample", request: req(map[string]any{"input": f.video, "output_dir": out("frames"), "strategy": map[string]any{"type": "uniform", "count": 2}}), artifacts: 2},
 		{name: "scene_detect", tool: "scene_detect", request: req(map[string]any{"input_path": f.video, "output_path": out("scenes.json"), "threshold": 0.2}), artifacts: 1},
-		{name: "scene3d_contact", tool: "scene3d_contact", request: req(map[string]any{"input_path": filepath.Join("..", "..", "fixtures", "human-motion", "hero.gltf"), "take": "kick", "fps": 30.0, "support_joint": "foot_L", "support_start_frame": 0, "support_end_frame": 10, "foot_joint": "foot_R", "ball_joint": "toe_R", "foot_radius": 0.0, "ball_radius": 0.0, "impact_frame": 10, "tolerance": 0.005}), artifacts: 0},
 		{name: "visual_qa/probe", tool: "visual_qa", request: req(map[string]any{"operation": "probe", "input_path": f.video, "expected": map[string]any{"width": 320, "has_audio": true}}), artifacts: 0},
 		{name: "visual_qa/review", tool: "visual_qa", request: req(map[string]any{"operation": "review", "input_path": f.video, "output_dir": out("qa"), "timestamps": []float64{0.5, 1.0}}), artifacts: 2},
 		{name: "visual_qa/audio_levels", tool: "visual_qa", request: req(map[string]any{"operation": "audio_levels", "input_path": f.video, "timestamps": []float64{0.2}}), artifacts: 0},

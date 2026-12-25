@@ -58,7 +58,6 @@ var names = []string{
 	"recipe_install",
 	"recipe_search",
 	"reference_analyze",
-	"scene3d_contact",
 	"scene3d_inspect",
 	"scene3d_prepare",
 	"scene3d_replay",
@@ -306,7 +305,6 @@ var deterministicTools = map[string]bool{
 	"media_probe":     true,
 	"audio_probe":     true,
 	"scene_detect":    true,
-	"scene3d_contact": true,
 	"scene3d_inspect": true,
 	"scene3d_prepare": true,
 	"scene3d_replay":  true,
@@ -358,7 +356,7 @@ func ChargeableTools() []string {
 var readOnlyTools = map[string]bool{
 	"media_probe": true, "audio_probe": true, "music_library": true,
 	"image_selector": true, "video_selector": true,
-	"script_check": true, "plan_check": true, "scene3d_contact": true, "scene3d_inspect": true,
+	"script_check": true, "plan_check": true, "scene3d_inspect": true,
 	"recipe_search": true, "recipe_describe": true,
 }
 
@@ -898,7 +896,6 @@ var capabilities = map[string]string{
 	"pixabay_video":       "stock video search and download",
 	"ffmpeg_caption_burn": "FFmpeg subtitle and caption burning",
 	"scene_detect":        "scene cut and shot boundary detection",
-	"scene3d_contact":     "prepared-shot contact measurement: support-plant drift and signed foot-to-ball surface gap at the declared impact frame, at the declared radii",
 	"scene3d_prepare":     "versioned 3D scene preparation: derive asset digests from project bytes, validate the draft and write the declared scene record (out_path, or the draft in place), proven by the inspection report (verified, playback_ready); never overwrites a referenced asset or any existing file other than the draft itself",
 	"scene3d_inspect":     "versioned 3D scene inspection: asset digests verified against project bytes (verified), selected takes and source intervals validated for playback (playback_ready)",
 	"scene3d_replay":      "portable offline 3D package replay: verify embedded manifest, asset digests, attribution, tool receipts and reusable references; replay deterministic poses, contact timing and prop inspection; optionally stage the installed native player recipe plus verified assets only after all checks pass; corrupt assets refuse at their named field path before staging or rendering",
@@ -956,14 +953,6 @@ var schemas = map[string]any{
 			objectSchema([]string{"type", "count"}, map[string]any{"type": map[string]any{"const": "scenes"}, "count": map[string]any{"type": "integer", "minimum": 1}, "threshold": map[string]any{"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}}),
 		}},
 		"image_format": map[string]any{"enum": []string{"jpg", "png"}, "default": "jpg"}, "overwrite": map[string]any{"type": "boolean", "default": false}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "default": 60},
-	}},
-	"scene3d_contact": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"input_path", "take", "fps", "support_joint", "support_start_frame", "support_end_frame", "foot_joint", "ball_joint", "foot_radius", "ball_radius", "impact_frame", "tolerance"}, "properties": map[string]any{
-		"input_path": map[string]any{"type": "string", "minLength": 1}, "take": map[string]any{"type": "string", "minLength": 1},
-		"fps":           map[string]any{"type": "number", "exclusiveMinimum": 0},
-		"support_joint": map[string]any{"type": "string", "minLength": 1}, "support_start_frame": map[string]any{"type": "integer", "minimum": 0}, "support_end_frame": map[string]any{"type": "integer", "minimum": 0},
-		"foot_joint": map[string]any{"type": "string", "minLength": 1}, "ball_joint": map[string]any{"type": "string", "minLength": 1},
-		"foot_radius": map[string]any{"type": "number", "minimum": 0}, "ball_radius": map[string]any{"type": "number", "minimum": 0},
-		"impact_frame": map[string]any{"type": "integer", "minimum": 0}, "tolerance": map[string]any{"type": "number", "exclusiveMinimum": 0},
 	}},
 	"scene3d_inspect": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scene_path"}, "properties": map[string]any{
 		"scene_path": map[string]any{"type": "string", "minLength": 1}, "project_dir": describedSchema(stringSchema(), "directory asset paths are resolved against (project-relative); defaults to the working directory"),
@@ -1351,12 +1340,6 @@ var resultSchemas = map[string]any{
 	"frame_sample": objectSchema([]string{"input", "strategy", "resolved_timestamps", "samples"}, map[string]any{
 		"input": stringSchema(), "strategy": enumSchema("timestamps", "uniform", "scenes"), "resolved_timestamps": numberArraySchema(), "samples": objectArraySchema([]string{"path", "timestamp", "width", "height"}, map[string]any{"path": stringSchema(), "timestamp": numberSchema(), "width": integerSchema(), "height": integerSchema()}),
 	}),
-	"scene3d_contact": objectSchema([]string{"take", "fps", "support_joint", "support_start_frame", "support_end_frame", "support_samples", "support_max_drift_m", "foot_joint", "ball_joint", "foot_radius_m", "ball_radius_m", "impact_frame", "centre_distance_m", "surface_gap_m", "tolerance_m", "clean", "problems"}, map[string]any{
-		"take": stringSchema(), "fps": numberSchema(), "support_joint": stringSchema(), "support_start_frame": integerSchema(), "support_end_frame": integerSchema(),
-		"support_samples": integerSchema(), "support_max_drift_m": numberSchema(), "foot_joint": stringSchema(), "ball_joint": stringSchema(),
-		"foot_radius_m": numberSchema(), "ball_radius_m": numberSchema(), "impact_frame": integerSchema(), "centre_distance_m": numberSchema(),
-		"surface_gap_m": numberSchema(), "tolerance_m": numberSchema(), "clean": booleanSchema(), "problems": stringArraySchema(),
-	}),
 	"scene3d_inspect": objectSchema([]string{"scene_id", "version", "units", "axes", "assets", "clips", "delivery", "verified", "playback_ready"}, map[string]any{
 		"scene_id": stringSchema(), "version": stringSchema(), "units": stringSchema(), "axes": stringSchema(),
 		"assets":   objectArraySchema([]string{"id", "kind", "path", "sha256", "size_bytes", "verified"}, map[string]any{"id": stringSchema(), "kind": stringSchema(), "path": stringSchema(), "sha256": stringSchema(), "size_bytes": integerSchema(), "verified": booleanSchema()}),
@@ -1375,7 +1358,7 @@ var resultSchemas = map[string]any{
 	"scene3d_replay": objectSchema([]string{
 		"package_id", "version", "manifest_path", "scene_path", "scene_sha256",
 		"scene_id", "scene_version", "scene_units", "scene_axes", "verified", "playback_ready", "replay_deterministic",
-		"assets", "attribution", "tool_receipts", "references", "clips", "delivery", "poses", "contact", "props",
+		"assets", "attribution", "tool_receipts", "references", "clips", "delivery", "poses", "props",
 		"staged", "stage_dir", "recipe_dir", "renders",
 	}, map[string]any{
 		"package_id": stringSchema(), "version": stringSchema(), "manifest_path": stringSchema(), "scene_path": stringSchema(), "scene_sha256": stringSchema(),
@@ -1773,8 +1756,6 @@ func executeContext(ctx context.Context, tool, op string, data []byte) (any, []s
 		return doFrameSampleContext(ctx, op, data)
 	case "scene_detect":
 		return doSceneDetectContext(ctx, op, data)
-	case "scene3d_contact":
-		return doScene3DContactContext(ctx, op, data)
 	case "scene3d_inspect":
 		return doScene3DInspectContext(ctx, op, data)
 	case "scene3d_prepare":

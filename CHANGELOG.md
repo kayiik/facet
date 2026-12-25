@@ -12,18 +12,27 @@ may charge a provider account.
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the standalone foot-and-ball contact tool and unused demo bake.
+  Replay packages can still verify legacy assertions when supplied.
+
+- Removed the separate release certification lifecycle and milestone fixture
+  locks. Release builds still verify manifests, installers, provenance and an
+  installed render before preparing a draft for review.
+
 ### Added
 
-- 3D scene tools on both the CLI and MCP routes: `scene3d_inspect` checks every declared asset against its real bytes and hash before playback (#166); `scene3d_contact` measures foot drift and the signed gap to the ball on prepared takes (#168); `scene3d_prepare` fills asset digests from the project and validates playback readiness before writing (#170); and `scene3d_replay` verifies a portable offline replay package, or stages it for replay, refusing corrupt or missing assets before any renderer starts (#177).
+- 3D scene tools on both the CLI and MCP routes: `scene3d_inspect` checks every declared asset against its real bytes and hash before playback (#166); `scene3d_prepare` fills asset digests from the project and validates playback readiness before writing (#170); and `scene3d_replay` verifies a portable offline replay package, or stages it for replay, refusing corrupt or missing assets before any renderer starts (#177).
 - Static prop tools: `prop_create` makes a prop from a program or source file, and `prop_inspect` reads a GLB or mesh record, with optional welding for static meshes (#165, #167).
-- Motion bakes from BoneDry 0.2.0: import and inspect a bake for duration, root motion, bone mapping, joint limits and contact, and bake the contact correction into the delivered clip so the planted foot stays within 0.02 m (#164, #169).
+- Inspect imported motion bakes for duration, root motion, bone mapping, joint limits and contact.
 - Adaptive scene cuts with editable landmarks, plus a per-frame extraction
-  fallback when a multi-frame select returns nothing (#120).
+  fallback when a multi-frame select returns nothing.
 - A versioned 3D scene format with a validator, and optional 3D authoring
-  tools that install independently of the render components (#117, #123).
+  tools that install independently of the render components.
 - Software rendering for machines without a working GPU: Facet probes the
   renderer, applies SwiftShader CPU flags to Chromium, and keeps Windows
-  profile and capture bounds isolated (#119).
+  profile and capture bounds isolated.
 - Streamed render progress with a heartbeat and stage-named timeouts, so a long
   render reports where it is instead of going silent (#110, #97).
 - Free-model detection and a test surface for extension and gateway providers,
@@ -36,9 +45,8 @@ may charge a provider account.
 - Critic review guidance now runs the critic synchronously or with a bounded wait, and reads the review record from disk when a wait times out, stopping cleanly if the record is missing (#174).
 - Pinned media runtimes move to FFmpeg and ffprobe 9.1 (from 9.0.2) and Node.js
   24.24.0 (from 24.18.0). CI installs them with `facet install` instead of
-  package managers, and installs caption fonts explicitly on Linux (#122).
-- HyperFrames 0.10.40 and GSAP 3.15.1 are qualified for offline renders
-  (#124).
+  package managers, and installs caption fonts explicitly on Linux.
+- HyperFrames 0.10.40 and GSAP 3.15.1 support offline renders.
 - GitHub Actions are pinned to commit SHAs, with dependency bumps for checkout,
   setup-go, configure-pages, upload-artifact and download-artifact (#150).
 

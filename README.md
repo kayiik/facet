@@ -1,12 +1,13 @@
 # Facet
 
-Facet is a video studio for the AI agent you already use: Claude Code, Codex,
-GitHub Copilot CLI, OpenCode or Compa. It brings a studio's thinking (the
-brief, research, concepts, a proposal, the story and a plan for every scene)
-and then the making: narration, stock and generated media, music, editing,
-composition in Remotion, HyperFrames or FFmpeg, captions, mixing and review.
-Your agent stays in charge of the model, the tool calls and the approvals;
-Facet never calls a model.
+Facet is an audiovisual toolbox for the AI agent you already use: Claude Code,
+Codex, GitHub Copilot CLI, OpenCode or Compa. It supplies production guidance,
+installable recipes and tools for narration, media inspection, editing,
+composition, captions, mixing and review. It uses existing engines such as
+Remotion, HyperFrames and FFmpeg.
+
+Your agent decides what to make and how to make it. It can use a single tool
+for a targeted edit or combine tools and recipes for a larger production.
 
 | Part | What it is |
 |---|---|

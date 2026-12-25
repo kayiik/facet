@@ -265,9 +265,9 @@ registerRoot(TinyComposition);
 		t.Fatal(err)
 	}
 
-	fx := loadM0Fixture(t)
+	fx := loadCanvasFixture(t)
 	audio := filepath.Join(dir, "tone.wav")
-	m0ToneWAV(t, fx, audio)
+	canvasFixtureWAV(t, fx, audio)
 	out := filepath.Join(dir, "remotion.mp4")
 	render := func(extra map[string]any) (map[string]any, error) {
 		req := map[string]any{
@@ -363,11 +363,11 @@ func TestCanvasFrameAdjacentSlicesAudio(t *testing.T) {
 	if findBrowserExecutable() == "" {
 		t.Skip("chromium browser not available")
 	}
-	fx := loadM0Fixture(t)
+	fx := loadCanvasFixture(t)
 	dir := t.TempDir()
 	audio := filepath.Join(dir, "tone.wav")
-	m0ToneWAV(t, fx, audio)
-	recipeDir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "m0"))
+	canvasFixtureWAV(t, fx, audio)
+	recipeDir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "canvas"))
 	if err != nil {
 		t.Fatal(err)
 	}

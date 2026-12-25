@@ -10,12 +10,8 @@ import (
 	"testing"
 )
 
-// Regression tests for facet#120: adaptive scene selection alongside the
-// explicit threshold, shared between scene_detect and reference_analyze,
-// with confidence, frame times, keyframes, accent colours and editable
-// annotations. The football reference is private and never committed;
-// the football-shape control below is a shareable synthetic equivalent
-// with cuts at the same frame numbers (109, 704, 864).
+// Scene detection supports an adaptive method and an explicit threshold.
+// Both methods report cuts as editable landmarks.
 
 func sceneDetectResult(t *testing.T, path, method string) map[string]any {
 	t.Helper()
@@ -96,17 +92,14 @@ func TestSceneDetectAdaptiveControls(t *testing.T) {
 	}
 }
 
-// The acceptance shape on a shareable synthetic equivalent: moving
-// pitch, cut to dark stands, cut back to a different pitch, with cuts
-// at frames 109, 704 and 864 at 25 fps.
-func TestSceneDetectFootballShape(t *testing.T) {
+func TestSceneDetectMultipleCutsWithMotionAndNoise(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
-	clip := lavfiClip(t, dir, "football-shape.mp4",
-		"-f", "lavfi", "-i", "color=c=0x1a7a1a:s=160x90:r=25:d=4.36",
-		"-f", "lavfi", "-i", "color=c=0x14141e:s=160x90:r=25:d=23.8",
-		"-f", "lavfi", "-i", "color=c=0x2a9a2a:s=160x90:r=25:d=6.4",
-		"-f", "lavfi", "-i", "color=c=0x101828:s=160x90:r=25:d=3",
+	clip := lavfiClip(t, dir, "multiple-cuts.mp4",
+		"-f", "lavfi", "-i", "color=c=0x1a7a1a:s=160x90:r=25:d=1",
+		"-f", "lavfi", "-i", "color=c=0x14141e:s=160x90:r=25:d=3",
+		"-f", "lavfi", "-i", "color=c=0x2a9a2a:s=160x90:r=25:d=2",
+		"-f", "lavfi", "-i", "color=c=0x101828:s=160x90:r=25:d=1",
 		"-filter_complex",
 		"[0:v]drawgrid=w=20:h=90:t=2:c=white@0.5,scroll=h=0.02[v0];"+
 			"[1:v]noise=alls=12:allf=t[v1];"+
@@ -117,13 +110,13 @@ func TestSceneDetectFootballShape(t *testing.T) {
 
 	for _, method := range []string{"adaptive", "threshold"} {
 		got := cutFrames(sceneDetectResult(t, clip, method))
-		want := []int{109, 704, 864}
+		want := []int{25, 100, 150}
 		if len(got) != len(want) {
-			t.Fatalf("%s football-shape: cuts at %v, want %v", method, got, want)
+			t.Fatalf("%s: cuts at %v, want %v", method, got, want)
 		}
 		for i := range want {
 			if math.Abs(float64(got[i]-want[i])) > 1 {
-				t.Errorf("%s football-shape: cut %d at frame %d, want %d±1", method, i, got[i], want[i])
+				t.Errorf("%s: cut %d at frame %d, want %d±1", method, i, got[i], want[i])
 			}
 		}
 	}

@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// The committed known-box fixture is exactly KnownBox(), so the acceptance
-// numbers in docs/testing/m3-static-props.md describe the file on disk.
+// The committed fixture must match the box used by the mesh tests.
 func TestKnownBoxFixture(t *testing.T) {
 	data, err := os.ReadFile("../../fixtures/static-props/known-box.json")
 	if err != nil {

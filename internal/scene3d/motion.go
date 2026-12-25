@@ -797,46 +797,6 @@ func (m *Motion) Inspect(clip string, opts InspectOptions) (*MotionReport, error
 	return r, nil
 }
 
-// ContactLock returns, per sample time, the root offset that pins the
-// contact joint horizontally at its contact-start position and rests
-// its height at groundY. Applying the offset to every sampled pose
-// position is the import correction; the pose itself is untouched.
-// It also returns the largest offset magnitude, the root travel the
-// correction introduces.
-func (m *Motion) ContactLock(clip, joint string, start, end, groundY float64, samples int) (times []float64, offsets []Vec3, maxOffset float64, err error) {
-	c, err := m.clip(clip)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	if samples < 2 {
-		samples = 31
-	}
-	var anchor *Vec3
-	for i := 0; i < samples; i++ {
-		t := c.duration * float64(i) / float64(samples-1)
-		poses, err := m.Sample(clip, t)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		pose, ok := poses[joint]
-		if !ok {
-			return nil, nil, 0, fmt.Errorf("motion: contact joint %q not in skeleton", joint)
-		}
-		if anchor == nil && t >= start-1e-9 {
-			p := pose.Position
-			anchor = &p
-		}
-		var off Vec3
-		if anchor != nil && t <= end+1e-9 {
-			off = Vec3{anchor[0] - pose.Position[0], groundY - pose.Position[1], anchor[2] - pose.Position[2]}
-		}
-		times = append(times, t)
-		offsets = append(offsets, off)
-		maxOffset = math.Max(maxOffset, math.Sqrt(off[0]*off[0]+off[1]*off[1]+off[2]*off[2]))
-	}
-	return times, offsets, maxOffset, nil
-}
-
 // Comparison is the side-by-side evidence for a prepared clip and its
 // retargeted bake.
 type Comparison struct {

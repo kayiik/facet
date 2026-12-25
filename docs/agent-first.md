@@ -1,32 +1,20 @@
-# Facet working scope
+# Facet product scope
 
-**Current focus** — Simplify the existing CLI and MCP bundle so an agent can
-discover a capability, use it and revise just the part the user asks to change.
-The work from [#179](https://github.com/kayiik/facet/pull/179) is integrated on
-`staging`. The older
-[delivery index](https://github.com/kayiik/facet/issues/114) is paused.
-Its examples, counts and worker assignments are historical.
+Facet equips an existing agent to make and revise audiovisual work. The host
+agent interprets the brief, makes creative decisions and chooses how to use
+the toolbox. A direct edit should go straight to the appropriate tool.
 
-**Next** — Test a clean staging install with the matching recipe registry.
-Repeat a short draft and focused revision in another supported host; OpenCode
-has already exercised ordinary use on Linux and Windows. Promote once the
-installed workflow and current release checks pass.
-
-## What stays where
-
-| Decision | Scope |
+| Where | What belongs there |
 | --- | --- |
-| Keep | Go CLI and MCP, the [shared skill](../skills/facet/SKILL.md), [pipelines](../pipelines), [optional tools](../internal/components) and existing renderers. The host chooses the approach and its model. |
-| Simplify | Use stage guides as craft advice. Honor requested checkpoints. Let a direct edit go straight to the relevant tool. |
-| Relocate | Keep reusable looks, animation styles and player presets in [recipe packs](https://github.com/kayiik/facet-recipes). Keep the script, cast, assets, shot choices and output in the project. General [scene operations](../internal/scene3d) stay in Facet. |
-| Remove | Repeated audio decoding and unused copies of canvas logic. Keep invalid input checks and tests at the code that does the work. |
-| Recover selectively | Reuse the existing [player](https://github.com/kayiik/facet-recipes/pull/18) and [portable replay](https://github.com/kayiik/facet/pull/177). If component removal fails on layered filesystems, isolate the relevant fix in [#178](https://github.com/kayiik/facet/pull/178). |
+| Facet | CLI and MCP, [production guidance](../skills/facet/SKILL.md), [pipelines](../pipelines), media tools, general scene operations, component management, and recipe discovery and execution. |
+| [Facet Recipes](https://github.com/kayiik/facet-recipes) | Installable looks, compositions and techniques with their own assets, dependencies and parameter contracts. |
+| The user's project | The script, cast, footage, scene choices, working files and final output. |
 
-Reviewed from Facet `8fb58c9` and recipes `dda9cd1`. Leave the event compiler
-[#175](https://github.com/kayiik/facet/pull/175) and dedicated review workflow
-[#176](https://github.com/kayiik/facet/pull/176) parked. The [ink contrast fix](https://github.com/kayiik/facet-recipes/pull/20)
-belongs to its pack. Compa and the Web UI can expose this same bundle later.
+Make tools discoverable by task, with clear inputs and actionable errors. Use
+guides as craft advice and honor checkpoints the user actually requested.
+Reuse established engines and keep optional runtimes off the critical path.
 
-Use the diff, existing tests and actual tool calls as evidence. Check an
-agent's work against the request. Reserve exact comparisons for explicit
-technical contracts. When focus changes, replace the two paragraphs above.
+Test a capability through the installed CLI or MCP and inspect the result.
+Keep correctness and safety checks with the code that enforces them. Use
+short examples to expose reusable gaps; keep their particular production
+choices out of the toolbox.

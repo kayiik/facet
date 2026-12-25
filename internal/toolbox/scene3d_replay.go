@@ -355,23 +355,6 @@ func scene3dReplayResult(replay *scene3d.PackageReplay, staged bool, stageDir st
 			"error_m":           p.ErrorM, "deterministic": p.Deterministic,
 		})
 	}
-	c := replay.Contact.Report
-	problems := c.Problems
-	if problems == nil {
-		problems = []string{}
-	}
-	contact := map[string]any{
-		"asset_id": replay.Contact.AssetID, "deterministic": replay.Contact.Deterministic,
-		"take": c.Take, "fps": c.FPS,
-		"support_joint": c.SupportJoint, "support_start_frame": c.SupportStartFrame,
-		"support_end_frame": c.SupportEndFrame, "support_samples": c.SupportSamples,
-		"support_max_drift_m": c.SupportMaxDrift,
-		"foot_joint":          c.FootJoint, "ball_joint": c.BallJoint,
-		"foot_radius_m": c.FootRadius, "ball_radius_m": c.BallRadius,
-		"impact_frame": c.ImpactFrame, "centre_distance_m": c.CentreDistance,
-		"surface_gap_m": c.SurfaceGap, "tolerance_m": c.Tolerance,
-		"clean": c.Clean(), "problems": problems,
-	}
 	props := make([]any, 0, len(replay.Props))
 	for _, p := range replay.Props {
 		r := p.Report
@@ -452,7 +435,7 @@ func scene3dReplayResult(replay *scene3d.PackageReplay, staged bool, stageDir st
 		})
 	}
 
-	return map[string]any{
+	result := map[string]any{
 		"package_id": pkg.ID, "version": pkg.Version,
 		"manifest_path": replay.ManifestPath, "scene_path": replay.ScenePath,
 		"scene_sha256": pkg.SceneSHA256,
@@ -469,7 +452,27 @@ func scene3dReplayResult(replay *scene3d.PackageReplay, staged bool, stageDir st
 			"fps": replay.Scene.Delivery.FPS, "width": replay.Scene.Delivery.Width, "height": replay.Scene.Delivery.Height,
 			"start_frame": replay.Scene.Delivery.StartFrame, "end_frame": replay.Scene.Delivery.EndFrame,
 		},
-		"poses": poses, "contact": contact, "props": props,
+		"poses": poses, "props": props,
 		"staged": staged, "stage_dir": stageDir, "recipe_dir": stageDir, "renders": renders,
 	}
+	if replay.Contact != nil {
+		c := replay.Contact.Report
+		problems := c.Problems
+		if problems == nil {
+			problems = []string{}
+		}
+		result["contact"] = map[string]any{
+			"asset_id": replay.Contact.AssetID, "deterministic": replay.Contact.Deterministic,
+			"take": c.Take, "fps": c.FPS,
+			"support_joint": c.SupportJoint, "support_start_frame": c.SupportStartFrame,
+			"support_end_frame": c.SupportEndFrame, "support_samples": c.SupportSamples,
+			"support_max_drift_m": c.SupportMaxDrift,
+			"foot_joint":          c.FootJoint, "ball_joint": c.BallJoint,
+			"foot_radius_m": c.FootRadius, "ball_radius_m": c.BallRadius,
+			"impact_frame": c.ImpactFrame, "centre_distance_m": c.CentreDistance,
+			"surface_gap_m": c.SurfaceGap, "tolerance_m": c.Tolerance,
+			"clean": c.Clean(), "problems": problems,
+		}
+	}
+	return result
 }
