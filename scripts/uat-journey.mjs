@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { inspectMedia, decodedMedia } from './uat-media.mjs';
 import { sanitizer } from './uat-sanitize.mjs';
@@ -235,7 +236,7 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     return { config: file, server: name, command: server.command, files, server_info: listed.serverInfo, protocol_version: listed.protocolVersion, tools: listed.tools.length };
   });
 
-  await check('opencode-loads-facet', () => {
+  await check('opencode-loads-facet', async () => {
     assert.ok(state.wired, 'facet is not wired into OpenCode');
     // OpenCode itself, offline: it must accept what facet wire wrote, load the
     // facet agent and skill, and start the facet MCP server.
@@ -251,9 +252,22 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
       '--version': opencode(project, '--version'),
       agents: opencode(project, 'debug', 'agents'),
       skills: api(project, 'skill.list'),
-      mcp: api(project, 'mcp.list'),
-      'second project MCP': api(second, 'mcp.list'),
     };
+    // OpenCode can answer the first request for a new location before its MCP
+    // registrations have loaded. Check the actual connection in each project.
+    const connected = report => report.data.find(entry => entry.name === 'facet')?.status?.status === 'connected';
+    for (const [label, probe] of [
+      ['mcp', () => api(project, 'mcp.list')],
+      ['second project MCP', () => api(second, 'mcp.list')],
+    ]) {
+      const deadline = Date.now() + 20000;
+      let result = probe();
+      while (result.status === 0 && !connected(JSON.parse(result.stdout)) && Date.now() < deadline) {
+        await delay(250);
+        result = probe();
+      }
+      results[label] = result;
+    }
     save('opencode.log', Object.values(results).map(result => result.log).join('\n\n'));
     for (const [what, result] of Object.entries(results)) assert.equal(result.status, 0, `opencode ${what} exited ${result.status ?? result.signal}`);
     const json = what => {
@@ -269,7 +283,7 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     }
     // OpenCode asks before every tool that may charge, as facet lists them.
     const listed = tool(['tools', 'list']);
-    const paid = (listed.envelope?.result?.tools ?? []).filter(entry => entry.runtime === 'paid').map(entry => `facet_${entry.name}`).sort();
+    const paid = (listed.envelope?.result?.tools ?? []).filter(entry => entry.may_charge).map(entry => `facet_${entry.name}`).sort();
     assert.ok(paid.length > 0, 'facet tools list names no paid tool');
     const asked = agent.permissions.filter(rule => rule.action.startsWith('facet_') && rule.resource === '*' && rule.effect === 'ask');
     assert.deepEqual(asked.map(rule => rule.action).sort(), paid, 'OpenCode does not ask before exactly the paid tools');
@@ -278,7 +292,7 @@ export async function journey(evidence, { home = os.homedir(), release = '/relea
     for (const [key, directory] of [['mcp', project], ['second project MCP', second]]) {
       const report = json(key);
       assert.equal(report.location.directory, directory, 'OpenCode checked the wrong project');
-      assert.equal(report.data.find(entry => entry.name === 'facet')?.status?.status, 'connected', `Facet is not connected in ${directory}`);
+      assert.ok(connected(report), `Facet is not connected in ${directory}`);
     }
     return { opencode: version, paid_tools_asked: paid.length, connected_projects: 2 };
   });
