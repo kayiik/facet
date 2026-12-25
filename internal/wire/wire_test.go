@@ -434,23 +434,20 @@ func expectAskRules(t *testing.T, s *sandbox, scope bundle.Scope, project string
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := parseJSONC(data)
+	root, _, err := readOpenCodePermissions(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	perm, _ := root.member("permission")
-	if perm == nil || perm.value.kind != '{' {
-		t.Fatalf("%s has no permission object:\n%s", opencodeFile, data)
+	perm, _ := root.member("permissions")
+	if perm == nil || len(perm.value.elems) < len(paid) {
+		t.Fatalf("%s does not contain ask rules for all paid tools:\n%s", opencodeFile, data)
 	}
-	members := perm.value.members
-	if len(members) < len(paid) {
-		t.Fatalf("%s permission = %s", opencodeFile, data[perm.value.start:perm.value.end])
-	}
-	// OpenCode lets the last matching rule win: Facet's rules come last.
+	// OpenCode v2 lets the last matching rule win: Facet's rules come last.
 	last := map[string]string{}
-	for _, m := range members[len(members)-len(paid):] {
-		value, _ := stringValue(data, m.value)
-		last[m.key] = value
+	for _, item := range perm.value.elems[len(perm.value.elems)-len(paid):] {
+		if openCodeField(data, item.value, "resource") == "*" {
+			last[openCodeField(data, item.value, "action")] = openCodeField(data, item.value, "effect")
+		}
 	}
 	for _, tool := range paid {
 		if !ask["mcp__facet__"+tool] || !ask["Bash(facet tools run "+tool+" *)"] {
@@ -515,7 +512,7 @@ func TestWireUserScopeUsesEachCLIsNativeLocationsAndRegistration(t *testing.T) {
 		t.Errorf("copilot registration = %v", copilot)
 	}
 	opencode := readJSON(t, filepath.Join(s.home, ".config", "opencode", "opencode.json"))
-	if cmd, _ := dig(opencode, "mcp", "facet", "command").([]any); len(cmd) != 2 || cmd[0] != s.exe || cmd[1] != "mcp" {
+	if cmd, _ := dig(opencode, "mcp", "servers", "facet", "command").([]any); len(cmd) != 2 || cmd[0] != s.exe || cmd[1] != "mcp" {
 		t.Errorf("opencode registration = %v", opencode)
 	}
 
@@ -608,7 +605,7 @@ func TestWireProjectScope(t *testing.T) {
 	if dig(readJSON(t, filepath.Join(s.project, ".github", "mcp.json")), "mcpServers", "facet", "command") != s.exe {
 		t.Error("Copilot project registration missing")
 	}
-	if dig(readJSON(t, filepath.Join(s.project, "opencode.json")), "mcp", "facet", "enabled") != true {
+	if dig(readJSON(t, filepath.Join(s.project, "opencode.json")), "mcp", "servers", "facet", "type") != "local" {
 		t.Error("OpenCode project registration missing")
 	}
 	expectAskRules(t, s, bundle.ScopeProject, s.project)
@@ -788,12 +785,12 @@ func TestWireRefusesWhatItDoesNotOwn(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		original := []byte(`{"mcp": {"facet": {"type": "local", "command": ["other-facet", "mcp"]}}}`)
+		original := []byte(`{"mcp": {"servers": {"facet": {"type": "local", "command": ["other-facet", "mcp"]}}}}`)
 		if err := os.WriteFile(config, original, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_, errOut, code := run(t, "opencode")
-		if code != 1 || !strings.Contains(errOut, "already defines mcp.facet") {
+		if code != 1 || !strings.Contains(errOut, "already defines mcp.servers.facet") {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
 		if data, _ := os.ReadFile(config); !bytes.Equal(data, original) {
@@ -896,7 +893,7 @@ func TestStatusReportsDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config, bytes.Replace(data, []byte(`"enabled": true`), []byte(`"enabled": false`), 1), 0o644); err != nil {
+	if err := os.WriteFile(config, bytes.Replace(data, []byte(`"type": "local"`), []byte(`"type": "local", "disabled": true`), 1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(s.home, ".copilot", "mcp-config.json")); err != nil {
@@ -972,7 +969,7 @@ func TestJSONCConfigIsMergedAndRestoredByteForByte(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	original := []byte("// my settings\n{\n\t\"theme\": \"dark\", // keep\n\t/* servers */\n\t\"mcp\": {\n\t\t\"other\": {\"type\": \"remote\", \"url\": \"http://127.0.0.1:9\"},\n\t},\n}\n")
+	original := []byte("// my settings\n{\n\t\"theme\": \"dark\", // keep\n\t/* servers */\n\t\"mcp\": {\n\t\t\"servers\": {\"other\": {\"type\": \"remote\", \"url\": \"http://127.0.0.1:9\"},},\n\t},\n}\n")
 	if err := os.WriteFile(config, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -987,7 +984,7 @@ func TestJSONCConfigIsMergedAndRestoredByteForByte(t *testing.T) {
 		}
 	}
 	doc := readJSON(t, config)
-	if dig(doc, "mcp", "facet", "type") != "local" || dig(doc, "mcp", "other", "type") != "remote" || dig(doc, "theme") != "dark" {
+	if dig(doc, "mcp", "servers", "facet", "type") != "local" || dig(doc, "mcp", "servers", "other", "type") != "remote" || dig(doc, "theme") != "dark" {
 		t.Errorf("merged document = %v", doc)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(config), "opencode.json")); !os.IsNotExist(err) {
@@ -1326,7 +1323,15 @@ func TestAskRulesKeepWhatThePersonWrote(t *testing.T) {
 	claudeSettings := filepath.Join(s.home, ".claude", "settings.json")
 	opencodeConfig := filepath.Join(s.home, ".config", "opencode", "opencode.json")
 	claudeOriginal := []byte("{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(git *)\"\n    ],\n    \"ask\": [\n      \"mcp__facet__sora_video\"\n    ]\n  },\n  \"theme\": \"dark\"\n}\n")
-	opencodeOriginal := []byte("{\n  // mine\n  \"permission\": {\n    \"facet_*\": \"allow\",\n    \"facet_kling_video\": \"deny\"\n  }\n}\n")
+	opencodeOriginal := []byte(`{
+  // mine
+  "permissions": [
+    {"action": "facet_*", "resource": "*", "effect": "allow"},
+    {"action": "facet_kling_video", "resource": "*", "effect": "deny"},
+    {"action": "facet_sora_*", "resource": "custom", "effect": "deny"}
+  ]
+}
+`)
 	for path, content := range map[string][]byte{claudeSettings: claudeOriginal, opencodeConfig: opencodeOriginal} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -1336,7 +1341,8 @@ func TestAskRulesKeepWhatThePersonWrote(t *testing.T) {
 		}
 	}
 	out := mustRun(t, "claude,opencode")
-	if !strings.Contains(out, `permission.facet_kling_video in `) || !strings.Contains(out, `is already "deny"`) {
+	if !strings.Contains(out, `OpenCode permission for facet_kling_video in `) || !strings.Contains(out, `is already "deny"`) ||
+		!strings.Contains(out, "has a deny rule for facet_sora_video") {
 		t.Errorf("the rule the person set is not reported:\n%s", out)
 	}
 	reg := loadRegistry(t, s.home)
@@ -1345,7 +1351,7 @@ func TestAskRulesKeepWhatThePersonWrote(t *testing.T) {
 			t.Fatalf("%s: no rules recorded", w.CLI)
 		}
 		for _, rule := range w.Rules.Added {
-			if rule == "mcp__facet__sora_video" || rule == "facet_kling_video" {
+			if rule == "mcp__facet__sora_video" || rule == "facet_kling_video" || rule == "facet_sora_video" {
 				t.Errorf("%s: recorded the person's own rule %s as facet wire's", w.CLI, rule)
 			}
 		}
@@ -1354,7 +1360,7 @@ func TestAskRulesKeepWhatThePersonWrote(t *testing.T) {
 		}
 	}
 	data, _ := os.ReadFile(opencodeConfig)
-	if !strings.Contains(string(data), "// mine") || !strings.Contains(string(data), `"facet_kling_video": "deny"`) {
+	if !strings.Contains(string(data), "// mine") || !strings.Contains(string(data), `"action": "facet_kling_video", "resource": "*", "effect": "deny"`) {
 		t.Errorf("the person's OpenCode settings changed:\n%s", data)
 	}
 	if out := mustRun(t, "--status"); strings.Contains(out, "drift") {
@@ -1403,23 +1409,104 @@ func TestMissingAskRuleIsDrift(t *testing.T) {
 	}
 }
 
-// OpenCode's permission set to one action for every tool takes no rules; that
-// is noted once, not reported as drift forever.
-func TestOpenCodeBlanketPermissionIsANote(t *testing.T) {
+func TestOpenCodeV2RefusesMalformedPermissionsBeforeConnecting(t *testing.T) {
 	s := newSandbox(t)
 	config := filepath.Join(s.home, ".config", "opencode", "opencode.json")
 	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config, []byte("{\"permission\": \"allow\"}\n"), 0o644); err != nil {
+	before := []byte("{\"permissions\": \"allow\"}\n")
+	if err := os.WriteFile(config, before, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "opencode")
-	if !strings.Contains(out, "applies one action to every tool") {
-		t.Errorf("the blanket permission is not reported:\n%s", out)
+	_, errOut, code := run(t, "opencode")
+	if code != 1 || !strings.Contains(errOut, "OpenCode v2 permissions must be an array") {
+		t.Fatalf("invalid v2 permissions: exit %d: %s", code, errOut)
 	}
-	if out := mustRun(t, "--status"); strings.Contains(out, "drift") || !strings.Contains(out, "not added") {
-		t.Errorf("status:\n%s", out)
+	if after, _ := os.ReadFile(config); !bytes.Equal(after, before) {
+		t.Fatal("OpenCode changed even though approval rules could not be written")
+	}
+}
+
+func TestOpenCodeStatusReportsAnOverriddenAskRule(t *testing.T) {
+	s := newSandbox(t)
+	mustRun(t, "opencode")
+	config := loadRegistry(t, s.home).Wirings[0].MCP.File
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := parseJSONC(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions, _ := root.member("permissions")
+	data, err = appendArrayValues(data, permissions.value, []openCodePermission{
+		{Action: "facet_*", Resource: "*", Effect: "allow"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustRun(t, "--status"); !strings.Contains(out, "drift") {
+		t.Fatalf("overridden permission should not report ready: %s", out)
+	}
+	if out := mustRun(t, "opencode"); !strings.Contains(out, "later OpenCode rule") {
+		t.Fatalf("rewiring should report the conflicting rule: %s", out)
+	}
+	if after, _ := os.ReadFile(config); !bytes.Equal(data, after) {
+		t.Fatal("rewiring changed a user-configured permission override")
+	}
+}
+
+func TestOpenCodeRefreshMigratesOwnedLegacyWiring(t *testing.T) {
+	s := newSandbox(t)
+	mustRun(t, "opencode")
+	reg := loadRegistry(t, s.home)
+	wire := reg.Wirings[0]
+	config := wire.MCP.File
+	legacy, err := json.Marshal(map[string]any{"type": "local", "command": []string{s.exe, "mcp"}, "enabled": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire.MCP.KeyPath, wire.MCP.Value = legacyOpenCodeServersKey, legacy
+	wire.MCP.CreatedAncestors, wire.MCP.CreatedParent = 0, true
+	wire.Rules.Method, wire.Rules.Added = RulesOpenCodeLegacy, []string{"facet_openai_image"}
+	if err := os.WriteFile(config, fmt.Appendf(nil, `{
+  "mcp": {"facet": %s, "servers": {"other": {"type": "remote", "url": "https://example.invalid/mcp"}}},
+  "permission": {"facet_openai_image": "ask", "bash": "deny"}
+}
+`, legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Save(RegistryPath(s.home)); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustRun(t, "--status"); !strings.Contains(out, "old OpenCode format") {
+		t.Fatalf("legacy configuration should not report ready: %s", out)
+	}
+	mustRun(t, "--refresh")
+	doc := readJSON(t, config)
+	if dig(doc, "mcp", "facet") != nil || dig(doc, "permission", "facet_openai_image") != nil {
+		t.Fatalf("owned legacy settings remained: %v", doc)
+	}
+	if dig(doc, "mcp", "servers", "facet", "type") != "local" || dig(doc, "mcp", "servers", "other", "type") != "remote" ||
+		dig(doc, "permission", "bash") != "deny" {
+		t.Fatalf("expected a native registration and the original user settings: %v", doc)
+	}
+	if got := loadRegistry(t, s.home).Wirings[0].Rules; got.Method != RulesOpenCodeV2 || len(got.Added) != len(opencodeRules()) {
+		t.Fatalf("native permissions were not recorded: %+v", got)
+	}
+	if out := mustRun(t, "--refresh"); !strings.Contains(out, "up to date") {
+		t.Fatalf("rewiring the migrated configuration was not idempotent: %s", out)
+	}
+	mustRun(t, "--remove", "opencode")
+	doc = readJSON(t, config)
+	if dig(doc, "mcp", "servers", "facet") != nil || dig(doc, "permissions") != nil ||
+		dig(doc, "mcp", "servers", "other", "type") != "remote" || dig(doc, "permission", "bash") != "deny" {
+		t.Fatalf("unwiring the migrated configuration left Facet settings or changed user settings: %v", doc)
 	}
 }
 

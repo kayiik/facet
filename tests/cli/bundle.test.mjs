@@ -247,12 +247,12 @@ for (const scope of ['user', 'project']) {
     assert.ok(toml.includes('command = ' + JSON.stringify(exe)));
     assert.match(toml, /args = \["mcp"\]/);
     const oc = json(openConfig);
-    assert.deepEqual(oc.mcp.facet.command, [exe, 'mcp']);
+    assert.deepEqual(oc.mcp.servers.facet.command, [exe, 'mcp']);
     const ask = json(claudeSettings).permissions.ask;
     for (const name of paid) {
       assert.ok(ask.includes('mcp__facet__' + name));
       assert.ok(ask.includes('Bash(facet tools run ' + name + ' *)'));
-      assert.equal(oc.permission['facet_' + name], 'ask');
+      assert.ok(oc.permissions.some(rule => rule.action === 'facet_' + name && rule.resource === '*' && rule.effect === 'ask'));
       assert.ok(toml.includes('[mcp_servers.facet.tools.' + name + ']\napproval_mode = "prompt"'));
     }
     if (user) {

@@ -6,8 +6,8 @@ without a model, provider account or API key.
 
 ## Check the installation
 
-Follow the [installation guide](../README.md#install), open a terminal in a
-new empty folder and run the following commands.
+Follow the [terminal installation steps](opencode.md#terminal-setup), then
+open a new terminal in an empty folder and run:
 
 ```sh
 facet version
@@ -74,4 +74,4 @@ stream. The audio encoder can add a few milliseconds to the file duration.
 
 To try your own edit, change the title and output filename in `movie.json`,
 then run the composition command again. For agent-driven production,
-[wire your CLI](../README.md#use) and start a new agent session.
+[connect OpenCode v2](opencode.md) and start a new agent session.

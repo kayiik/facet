@@ -60,7 +60,7 @@ test('JSONC parsing removes comments and trailing commas but never string conten
 
 test('facet MCP entries are recognized by executable name and mcp subcommand only', () => {
   const config = {
-    mcp: {
+    mcp: { servers: {
       facet: { type: 'local', command: ['/home/facet/.local/lib/facet/bin/facet', 'mcp'] },
       windows: { type: 'local', command: ['C:\\Users\\Test User\\AppData\\Local\\Programs\\Facet\\bin\\facet.exe', 'mcp', '--root', 'C:\\work'] },
       bare: { type: 'local', command: ['facet', 'mcp'] },
@@ -68,7 +68,7 @@ test('facet MCP entries are recognized by executable name and mcp subcommand onl
       lookalike: { type: 'local', command: ['/usr/bin/facet-mcp', 'mcp'] },
       tools: { type: 'local', command: ['/usr/bin/facet', 'tools', 'list'] },
       remote: { type: 'remote', url: 'https://example.invalid/mcp' },
-    },
+    } },
   };
   assert.deepEqual(facetMcpServers(config).map(entry => entry.name), ['facet', 'windows', 'bare']);
   for (const empty of [null, {}, { mcp: [] }, { mcp: 'facet' }]) assert.deepEqual(facetMcpServers(empty), []);
@@ -84,8 +84,8 @@ test('user-scope OpenCode configuration honours XDG_CONFIG_HOME', t => {
   assert.deepEqual(opencodeUserConfigFiles(home, {}), [path.join(fallback, 'opencode.json'), path.join(fallback, 'opencode.jsonc')]);
   const xdg = path.join(home, 'xdg');
   fs.mkdirSync(path.join(xdg, 'opencode'), { recursive: true });
-  fs.writeFileSync(path.join(xdg, 'opencode', 'config.json'), '{}');
-  assert.deepEqual(opencodeUserConfigFiles(home, { XDG_CONFIG_HOME: xdg }), [path.join(xdg, 'opencode', 'config.json')]);
+  fs.writeFileSync(path.join(xdg, 'opencode', 'opencode.json'), '{}');
+  assert.deepEqual(opencodeUserConfigFiles(home, { XDG_CONFIG_HOME: xdg }), [path.join(xdg, 'opencode', 'opencode.json')]);
 });
 
 test('MCP client completes the handshake, answers server requests and follows pagination', async () => {

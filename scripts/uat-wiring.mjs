@@ -43,12 +43,12 @@ export function parseJsonc(text) {
 // User-scope OpenCode configuration files, in the order OpenCode merges them.
 export function opencodeUserConfigFiles(home, env = process.env) {
   const directory = env.XDG_CONFIG_HOME ? path.join(env.XDG_CONFIG_HOME, 'opencode') : path.join(home, '.config', 'opencode');
-  return ['config.json', 'opencode.json', 'opencode.jsonc'].map(name => path.join(directory, name)).filter(file => fs.existsSync(file));
+  return ['opencode.json', 'opencode.jsonc'].map(name => path.join(directory, name)).filter(file => fs.existsSync(file));
 }
 
 // Every configured MCP server whose command runs `<dir>/facet mcp ...`.
 export function facetMcpServers(config) {
-  const servers = config && typeof config.mcp === 'object' && !Array.isArray(config.mcp) ? config.mcp : {};
+  const servers = config?.mcp?.servers ?? {};
   return Object.entries(servers).flatMap(([name, server]) => {
     const command = server?.command;
     const runsFacet = Array.isArray(command) && command.length >= 2 && command.every(part => typeof part === 'string')

@@ -33,8 +33,8 @@ import (
 //	                        locations `copilot mcp --help` lists. Its "tools" list only
 //	                        makes the tools available; Copilot CLI still asks before
 //	                        each one that is not read-only.
-//	opencode user, project  `opencode mcp add` is interactive, so one member is merged into
-//	                        opencode.json(c) in the global config directory or the project root
+//	opencode user, project  OpenCode v2 reads mcp.servers from opencode.json(c).
+//	                        Its server and permission rules are written together.
 //	compa    user           the facet entry, MCP turned on, the MCP call limit and the ask
 //	                        rules are written to Compa's config.json in one locked edit
 //	                        (see compa.go)
@@ -87,8 +87,9 @@ func equalStrings(a, b []string) bool {
 }
 
 var (
-	jsonServersKey     = []string{"mcpServers", bundle.MCPServerName}
-	opencodeServersKey = []string{"mcp", bundle.MCPServerName}
+	jsonServersKey           = []string{"mcpServers", bundle.MCPServerName}
+	opencodeServersKey       = []string{"mcp", "servers", bundle.MCPServerName}
+	legacyOpenCodeServersKey = []string{"mcp", bundle.MCPServerName}
 )
 
 func observeJSONServer(file string, keyPath []string) observed {
@@ -103,15 +104,7 @@ func observeJSONServer(file string, keyPath []string) observed {
 	if err != nil || root.kind != '{' {
 		return observed{}
 	}
-	node := root
-	for _, key := range keyPath[:len(keyPath)-1] {
-		m, _ := node.member(key)
-		if m == nil {
-			return observed{known: true}
-		}
-		node = m.value
-	}
-	m, _ := node.member(keyPath[len(keyPath)-1])
+	_, m, _ := jsonMemberAt(root, keyPath)
 	if m == nil {
 		return observed{known: true}
 	}
@@ -125,6 +118,9 @@ func observeJSONServer(file string, keyPath []string) observed {
 		return o
 	}
 	if typ, ok := obj["type"].(string); ok && typ != "stdio" && typ != "local" {
+		return o
+	}
+	if len(keyPath) == len(opencodeServersKey) && obj["disabled"] == true {
 		return o
 	}
 	switch command := obj["command"].(type) {
@@ -244,7 +240,6 @@ type copilotServer struct {
 type opencodeServer struct {
 	Type    string   `json:"type"`
 	Command []string `json:"command"`
-	Enabled bool     `json:"enabled"`
 }
 
 func (e *env) planMCPInstall(t bundle.Target, scope bundle.Scope, project, root string, prev *MCPRecord) (mcpStep, []string) {
@@ -265,36 +260,42 @@ func (e *env) planMCPInstall(t bundle.Target, scope bundle.Scope, project, root 
 		}
 		return e.planJSONInstall(file, jsonServersKey, copilotServer{Type: "local", Command: e.exe, Args: args, Tools: []string{"*"}}, prev, nil)
 	default: // OpenCode
-		dir, candidates := root, []string{"opencode.json", "opencode.jsonc", "config.json"}
-		var shadows []string
+		candidates := []string{filepath.Join(root, "opencode.json"), filepath.Join(root, "opencode.jsonc")}
+		fallback := filepath.Join(root, "opencode.json")
 		if scope == bundle.ScopeProject {
-			dir, candidates = project, []string{"opencode.json", "opencode.jsonc"}
-			shadows = []string{filepath.Join(root, "opencode.json"), filepath.Join(root, "opencode.jsonc")}
+			fallback = filepath.Join(project, "opencode.json")
+			candidates = append([]string{fallback, filepath.Join(project, "opencode.jsonc")}, candidates...)
 		}
 		file := ""
 		if prev != nil && prev.Method == MethodJSON {
-			if _, err := os.Stat(prev.File); err == nil {
-				file = prev.File
-			}
-		}
-		for _, name := range candidates {
-			path := filepath.Join(dir, name)
-			if file == "" {
-				if _, err := os.Stat(path); err == nil {
-					file = path
+			for _, candidate := range candidates {
+				if samePath(candidate, prev.File) {
+					if _, err := os.Stat(candidate); err == nil {
+						file = candidate
+					}
+					break
 				}
 			}
 		}
-		if file == "" {
-			file = filepath.Join(dir, candidates[0])
+		for _, candidate := range candidates {
+			if file != "" {
+				break
+			}
+			if _, err := os.Stat(candidate); err == nil {
+				file = candidate
+			}
 		}
-		for _, name := range candidates {
-			if path := filepath.Join(dir, name); !samePath(path, file) {
-				shadows = append(shadows, path)
+		if file == "" {
+			file = fallback
+		}
+		var shadows []string
+		for _, candidate := range candidates {
+			if !samePath(candidate, file) {
+				shadows = append(shadows, candidate)
 			}
 		}
 		command := append([]string{e.exe}, args...)
-		return e.planJSONInstall(file, opencodeServersKey, opencodeServer{Type: "local", Command: command, Enabled: true}, prev, shadows)
+		return e.planJSONInstall(file, opencodeServersKey, opencodeServer{Type: "local", Command: command}, prev, shadows)
 	}
 }
 
@@ -346,8 +347,9 @@ func (e *env) planJSONInstall(file string, keyPath []string, value any, prev *MC
 	step.record = rec
 	key := strings.Join(keyPath, ".")
 	var problems []string
-	if prev != nil && prev.Method == MethodJSON && samePath(prev.File, file) {
-		rec.CreatedFile, rec.CreatedParent = prev.CreatedFile, prev.CreatedParent
+	owned := prev != nil && prev.Method == MethodJSON && samePath(prev.File, file) && equalStrings(prev.KeyPath, keyPath)
+	if owned {
+		rec.CreatedFile, rec.CreatedParent, rec.CreatedAncestors = prev.CreatedFile, prev.CreatedParent, prev.CreatedAncestors
 	}
 	data, err := os.ReadFile(file)
 	switch {
@@ -357,7 +359,8 @@ func (e *env) planJSONInstall(file string, keyPath []string, value any, prev *MC
 			return step, []string{err.Error()}
 		}
 		step.op, step.after = "register", doc
-		rec.CreatedFile, rec.CreatedParent = true, true
+		rec.CreatedFile = true
+		rec.CreatedAncestors = len(keyPath) - 1
 	case err != nil:
 		return step, []string{err.Error()}
 	default:
@@ -372,32 +375,29 @@ func (e *env) planJSONInstall(file string, keyPath []string, value any, prev *MC
 		if root.kind != '{' {
 			return step, []string{fmt.Sprintf("%s does not hold a JSON object", file)}
 		}
-		parent, _ := root.member(keyPath[0])
-		switch {
-		case parent == nil:
-			after, err := insertMember(data, root, keyPath[0], map[string]any{keyPath[1]: value})
-			if err != nil {
-				return step, []string{err.Error()}
+		parent := root
+		for i, part := range keyPath {
+			if parent.kind != '{' {
+				return step, []string{fmt.Sprintf("%s in %s is not an object; fix it, then rerun", strings.Join(keyPath[:i], "."), file)}
 			}
-			step.op, step.after = "register", after
-			rec.CreatedParent = true
-		case parent.value.kind != '{':
-			problems = append(problems, fmt.Sprintf("%q in %s is not an object; fix it, then rerun", keyPath[0], file))
-		default:
-			m, _ := parent.value.member(keyPath[1])
+			m, _ := parent.member(part)
 			switch {
 			case m == nil:
-				after, err := insertMember(data, parent.value, keyPath[1], value)
+				after, err := insertMember(data, parent, part, nestedJSONValue(keyPath[i+1:], value))
 				if err != nil {
 					return step, []string{err.Error()}
 				}
 				step.op, step.after = "register", after
+				rec.CreatedAncestors = max(rec.CreatedAncestors, len(keyPath)-i-1)
+			case i < len(keyPath)-1:
+				parent = m.value
+				continue
 			case nodeEquals(data, m.value, want):
 				step.op = "adopt"
-				if prev != nil && prev.Method == MethodJSON {
+				if owned {
 					step.op = "unchanged"
 				}
-			case prev != nil && prev.Method == MethodJSON && samePath(prev.File, file) && nodeEquals(data, m.value, prev.Value):
+			case owned && nodeEquals(data, m.value, prev.Value):
 				after, err := replaceValue(data, m, value)
 				if err != nil {
 					return step, []string{err.Error()}
@@ -406,6 +406,7 @@ func (e *env) planJSONInstall(file string, keyPath []string, value any, prev *MC
 			default:
 				problems = append(problems, fmt.Sprintf("%s already defines %s and it does not match what facet wire registered; remove it, then rerun", file, key))
 			}
+			break
 		}
 	}
 	for _, other := range shadows {
@@ -551,43 +552,71 @@ func (e *env) planJSONRemove(step *mcpStep, rec *MCPRecord) {
 	if info, err := os.Stat(rec.File); err == nil {
 		step.mode = info.Mode().Perm()
 	}
-	root, err := parseJSONC(data)
-	if err != nil || root.kind != '{' || len(rec.KeyPath) != 2 {
+	after, changed, err := removeJSONServer(data, rec)
+	switch {
+	case err != nil:
 		step.op = "keep"
-		step.warnings = append(step.warnings, fmt.Sprintf("cannot parse %s; remove %s yourself", rec.File, strings.Join(rec.KeyPath, ".")))
-		return
-	}
-	parent, parentIndex := root.member(rec.KeyPath[0])
-	if parent == nil || parent.value.kind != '{' {
-		step.op = "absent"
-		return
-	}
-	m, index := parent.value.member(rec.KeyPath[1])
-	if m == nil {
-		step.op = "absent"
-		return
-	}
-	if !nodeEquals(data, m.value, rec.Value) {
+		step.warnings = append(step.warnings, err.Error())
+	case !changed && after == nil:
 		step.op = "keep"
 		step.warnings = append(step.warnings, fmt.Sprintf("%s in %s changed after facet wire registered it; it is left in place", strings.Join(rec.KeyPath, "."), rec.File))
-		return
+	case !changed:
+		step.op = "absent"
+	default:
+		step.op = "unregister"
+		step.after = after
+		step.deleteFile = rec.CreatedFile && emptyJSONDocument(after)
 	}
-	after := removeMember(data, parent.value, index)
-	if rec.CreatedParent {
-		if again, err := parseJSONC(after); err == nil {
-			if p, i := again.member(rec.KeyPath[0]); p != nil && i == parentIndex && p.value.kind == '{' && len(p.value.members) == 0 && !hasComments(after[p.value.start:p.value.end]) {
-				after = removeMember(after, again, i)
-			}
+}
+
+func jsonMemberAt(root *jnode, keys []string) (*jnode, *jmember, int) {
+	for _, key := range keys[:len(keys)-1] {
+		entry, _ := root.member(key)
+		if entry == nil {
+			return nil, nil, -1
 		}
+		root = entry.value
 	}
-	step.op = "unregister"
-	if rec.CreatedFile {
-		if again, err := parseJSONC(after); err == nil && again.kind == '{' && len(again.members) == 0 && !hasComments(after) {
-			step.deleteFile = true
-			return
+	member, index := root.member(keys[len(keys)-1])
+	return root, member, index
+}
+
+// removeJSONServer preserves a missing entry and returns nil for a changed one.
+// It prunes only empty parent objects that Facet previously created.
+func removeJSONServer(data []byte, rec *MCPRecord) ([]byte, bool, error) {
+	root, err := parseJSONC(data)
+	if err != nil || root.kind != '{' || len(rec.KeyPath) < 2 {
+		return data, false, fmt.Errorf("cannot parse %s; remove %s yourself", rec.File, strings.Join(rec.KeyPath, "."))
+	}
+	parent, member, index := jsonMemberAt(root, rec.KeyPath)
+	if member == nil {
+		return data, false, nil
+	}
+	if !nodeEquals(data, member.value, rec.Value) {
+		return nil, false, nil
+	}
+	after := removeMember(data, parent, index)
+	created := rec.CreatedAncestors
+	if created == 0 && rec.CreatedParent {
+		created = 1
+	}
+	for depth := len(rec.KeyPath) - 1; depth > 0 && created > 0; depth, created = depth-1, created-1 {
+		root, err = parseJSONC(after)
+		if err != nil {
+			return nil, false, err
 		}
+		parent, member, index = jsonMemberAt(root, rec.KeyPath[:depth])
+		if member == nil || member.value.kind != '{' || len(member.value.members) != 0 || hasComments(after[member.value.start:member.value.end]) {
+			break
+		}
+		after = removeMember(after, parent, index)
 	}
-	step.after = after
+	return after, true, nil
+}
+
+func emptyJSONDocument(data []byte) bool {
+	root, err := parseJSONC(data)
+	return err == nil && root.kind == '{' && len(root.members) == 0 && !hasComments(data)
 }
 
 // applyMCP carries out an MCP step.

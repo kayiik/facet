@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Facet: a video studio for the agent you already use</title>
-<meta name="description" content="Facet gives Claude Code, Codex, GitHub Copilot CLI, OpenCode and Compa a video studio's way of working: the brief, research, concepts, the story and a plan for every scene, then narration, composition, captions, mixing and review.">
+<meta name="description" content="Facet gives your agent tools to edit, animate and review video. Get started in OpenCode v2 and find an existing recipe for your first video.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f8fafc">
 <link rel="canonical" href="https://kayiik.github.io/facet/">
@@ -37,7 +37,7 @@
 <li><a href="#parts">What it is</a></li>
 <li><a href="#studio">How it works</a></li>
 <li><a href="#install">Install</a></li>
-<li><a href="#trust">Privacy and money</a></li>
+<li><a href="recipes.html">Recipes</a></li>
 <li><a href="https://github.com/kayiik/facet">GitHub</a></li>
 </ul>
 </nav>
@@ -47,10 +47,10 @@
 <section class="hero" aria-labelledby="hero-title">
 <div class="hero-copy">
 <h1 id="hero-title">A video studio for the agent you already use.</h1>
-<p class="lead">Facet gives Claude Code, Codex, GitHub Copilot CLI, OpenCode and Compa a studio's way of working. Your agent understands the brief, researches, proposes concepts, writes and tests the story and plans every scene before it makes anything. Then it narrates, composes in Remotion, HyperFrames or FFmpeg, captions, mixes and reviews the result.</p>
+<p class="lead">Give your agent tools to edit footage, animate a scene, add narration and captions, and review the finished video. Start with an existing recipe or give it a brief of your own.</p>
 <div class="actions">
 <a class="button" href="#install">Install Facet @VERSION@</a>
-<a class="button secondary" href="https://github.com/kayiik/facet">Source on GitHub</a>
+<a class="button secondary" href="recipes.html">Explore recipes</a>
 </div>
 <p class="fine">Free and open source, for Windows, macOS and Linux on x64 and Arm64. Facet never calls a model: your agent does.</p>
 </div>
@@ -79,7 +79,7 @@
 </article>
 <article>
 <h3>Facet in your agent</h3>
-<p><code>facet wire</code> adds Facet's guide and MCP server to Claude Code, Codex, GitHub Copilot CLI, OpenCode or Compa, its agents where the CLI has them, and an ask before each tool that may charge. Claude Code, Codex and Copilot CLI can also add Facet from its plugin marketplace.</p>
+<p>Connect Facet to OpenCode v2 once and use its MCP tools in any project. For other integrations, see the <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md">installation reference</a>.</p>
 </article>
 <article>
 <h3>The Facet App</h3>
@@ -106,54 +106,24 @@
 
 <section id="install" class="band" aria-labelledby="install-title">
 <div class="section-intro">
-<h2 id="install-title">One command, for your account only.</h2>
-<p>No administrator rights. The installer checks every file against the release's SHA-256 checksums, then asks which components to install.</p>
+<h2 id="install-title">Get started in OpenCode v2.</h2>
+<p>Install Facet for your account and connect it once. You can use it in any project.</p>
 </div>
 <div class="entrances">
-<div class="entrance primary">
-<h3>The App, with the <code>facet</code> command</h3>
-<p class="os">Windows, in PowerShell</p>
-<pre><code>irm https://kayiik.github.io/<wbr>facet/<wbr>install.ps1 | iex</code></pre>
-<p class="os">macOS and Linux</p>
-<pre><code>curl <span class="opt">-fsSL</span> https://kayiik.github.io/<wbr>facet/<wbr>install.sh | sh</code></pre>
-<p class="after">The App starts and opens in your browser. Later, start it from the Start menu, your Applications folder or your application menu.</p>
-</div>
 <div class="entrance">
-<h3>Facet for your agent</h3>
-<p class="os">Windows, in PowerShell</p>
-<pre><code>&amp; ([scriptblock]::Create((irm https://kayiik.github.io/<wbr>facet/<wbr>install.ps1))) <span class="opt">-Mode</span> bundle <span class="opt">-Harness</span> claude,opencode</code></pre>
-<p class="os">macOS and Linux</p>
-<pre><code>curl <span class="opt">-fsSL</span> https://kayiik.github.io/<wbr>facet/<wbr>install.sh | sh <span class="opt">-s</span> <span class="opt">--</span> <span class="opt">--mode</span> bundle <span class="opt">--harness</span> claude,opencode</code></pre>
-<p class="after">Name your CLIs: <code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>opencode</code> or <code>compa</code>. Then start a new session, choose the <code>facet</code> agent where your CLI has one, and ask for a video.</p>
+<h3>1. Install and connect</h3>
+<p class="prompt-label">Ask OpenCode:</p>
+<pre class="prompt"><code>Install Facet from https://github.com/kayiik/facet and connect it to OpenCode so I can use it in any project. Keep approvals for paid tools and check that Facet is connected before you finish.</code></pre>
+<p class="after">Look for <strong>facet — Connected</strong> in <code>/mcps</code>. See the <a href="https://github.com/kayiik/facet/blob/main/docs/opencode.md">OpenCode setup guide</a> for terminal commands and the current release's setup steps.</p>
+</div>
+<div class="entrance" id="use">
+<h3>2. Make a first video</h3>
+<p class="prompt-label">In the folder where you want the MP4, ask:</p>
+<pre class="prompt"><code>Use Facet to make an eight-second silent video of a paper village popping open. Find an existing papercraft recipe and save the MP4 in this project.</code></pre>
+<p class="after">OpenCode can install the recipe for you. Installed packs carry over to fresh sessions in other folders. <a href="recipes.html">Try another recipe</a>.</p>
 </div>
 </div>
-<p class="install-note">On macOS and Linux, <code>facet</code> is linked into <code>~/.local/bin</code>, which must be on your PATH. Run the installer again to upgrade, verify or remove Facet. Its programs are not code-signed, so Windows may warn that the publisher is unknown: the checksums show that the files are intact, not who published them. <a href="https://github.com/kayiik/facet#install">Every option</a></p>
-</section>
-
-<section id="components" aria-labelledby="components-title">
-<div class="section-intro">
-<h2 id="components-title">The programs it runs on, installed beside it.</h2>
-<p>Each one is pinned and checked against its SHA-256 before it is unpacked. A supported copy already on your computer is used instead.</p>
-</div>
-<div class="table-wrap">
-<table class="components">
-<thead><tr><th scope="col">Component</th><th scope="col">What it enables</th><th scope="col">Size</th></tr></thead>
-<tbody>
-<tr><th scope="row">FFmpeg</th><td>Every edit, probe, mix and render</td><td>120 MB</td></tr>
-<tr><th scope="row">Node.js</th><td>Runs the Remotion and HyperFrames renderers</td><td>100 MB</td></tr>
-<tr><th scope="row">Browser</th><td>Draws Remotion and HyperFrames frames (Chrome headless shell)</td><td>300 MB</td></tr>
-<tr><th scope="row">Remotion</th><td>Animated explainers, captions, charts and titles</td><td>250 MB</td></tr>
-<tr><th scope="row">HyperFrames</th><td>HTML and GSAP motion graphics</td><td>300 MB</td></tr>
-<tr class="optional"><th scope="row">Piper <span>optional</span></th><td>Offline narration with an English voice; needs Python 3.9 or newer</td><td>125 MB</td></tr>
-</tbody>
-</table>
-</div>
-<div class="commands">
-<p>The first five are installed by default. <code>facet components</code> shows what is installed, on this computer or missing; change it at any time:</p>
-<pre><code>facet components
-facet install piper
-facet remove hyperframes</code></pre>
-</div>
+<p class="install-note" id="components">Facet can add render components as you need them. For manual setup, see <a href="https://github.com/kayiik/facet/blob/main/docs/opencode.md#terminal-setup">terminal installation</a> and <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md#components">optional components</a>.</p>
 </section>
 
 <section id="trust" class="band split" aria-labelledby="trust-title">
@@ -163,7 +133,7 @@ facet remove hyperframes</code></pre>
 </div>
 <ul class="facts">
 <li>Facet sends no telemetry. It goes online only for what you ask of it: the free Edge voices, stock media searches, the components it installs, and paid providers when you agree.</li>
-<li>Eight tools may charge, through OpenAI, ElevenLabs, fal.ai and Google Flow. Your agent announces each paid call and whose credits it uses, and your CLI asks you before it runs.</li>
+<li>Some tools call paid providers. OpenCode can ask before each paid tool call; keep those approval rules when connecting Facet.</li>
 <li>A complete free path always exists: an Edge or Piper voice, stock media, Remotion scenes and your own music.</li>
 <li>Provider keys stay in your environment. Facet reads a key only to call its provider.</li>
 <li>The App listens only on 127.0.0.1, and answers only the window it opened, with a key it makes at each start.</li>
@@ -175,6 +145,7 @@ facet remove hyperframes</code></pre>
 <a class="brand small" href="./"><img src="logo-mark.svg" alt="" width="26" height="26"><span class="wordmark">facet<span class="period" aria-hidden="true">.</span></span></a>
 <ul class="footer-links">
 <li><a href="https://github.com/kayiik/facet">Source</a></li>
+<li><a href="#trust">Privacy and money</a></li>
 <li><a href="https://github.com/kayiik/facet/releases/tag/@TAG@">Release @TAG@</a></li>
 <li><a href="SHA256SUMS">SHA256SUMS</a></li>
 <li><a href="https://github.com/kayiik/facet/blob/main/LICENSE">AGPL-3.0-or-later</a></li>

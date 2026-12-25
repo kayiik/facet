@@ -25,9 +25,8 @@ import (
 //	codex     [mcp_servers.facet.tools.<tool>] approval_mode = "prompt", inside
 //	          the MCP block itself (see tomlServerBlock); Codex 0.160.0 accepts
 //	          auto|prompt|writes|approve and rejects anything else.
-//	opencode  permission.facet_<tool> = "ask", added as the LAST members of the
-//	          permission object because OpenCode lets the last matching rule win
-//	          (OpenCode 1.18.34 validates the action).
+//	opencode  OpenCode v2 permissions entries using action facet_<tool>,
+//	          resource "*", and effect "ask" (see opencode.go).
 //	copilot   Copilot CLI has no persistent per-tool setting; in its default
 //	          manual mode it asks before every tool that is not read-only, which
 //	          includes every paid tool.
@@ -37,8 +36,9 @@ import (
 
 // Rules methods.
 const (
-	RulesClaude   = "claude-permissions-ask"
-	RulesOpenCode = "opencode-permission"
+	RulesClaude         = "claude-permissions-ask"
+	RulesOpenCodeLegacy = "opencode-permission"
+	RulesOpenCodeV2     = "opencode-v2-permissions"
 )
 
 // RulesRecord is the approval rules facet wire added to a CLI's settings.
@@ -112,17 +112,15 @@ type rulesStep struct {
 	record   *RulesRecord
 }
 
-func (e *env) planRules(t bundle.Target, scope bundle.Scope, project string, mcp *mcpStep, prev *RulesRecord) rulesStep {
+func (e *env) planRules(t bundle.Target, scope bundle.Scope, project string, prev *RulesRecord) rulesStep {
 	step := rulesStep{op: "none", prev: prev}
 	switch t {
 	case bundle.TargetClaude:
 		step.method, step.file, step.want = RulesClaude, e.claudeSettings(scope, project), claudeRules()
-	case bundle.TargetOpenCode:
-		step.method, step.file, step.want = RulesOpenCode, mcp.file, opencodeRules()
 	default:
 		return step
 	}
-	present, taken, skipped, err := readRules(step.method, step.file)
+	present, _, skipped, err := readRules(step.method, step.file)
 	switch {
 	case err != nil:
 		step.op = "skip"
@@ -134,10 +132,7 @@ func (e *env) planRules(t bundle.Target, scope bundle.Scope, project string, mcp
 		return step
 	}
 	for _, rule := range step.want {
-		switch {
-		case taken[rule] != "":
-			step.warnings = append(step.warnings, takenWarning(step.file, rule, taken[rule]))
-		case !present[rule]:
+		if !present[rule] {
 			step.missing = append(step.missing, rule)
 		}
 	}
@@ -146,11 +141,6 @@ func (e *env) planRules(t bundle.Target, scope bundle.Scope, project string, mcp
 		step.op = "add"
 	}
 	return step
-}
-
-func takenWarning(file, rule, action string) string {
-	return fmt.Sprintf("permission.%s in %s is already %q; it is left as you set it, so OpenCode will not ask before %s",
-		rule, file, action, strings.TrimPrefix(rule, bundle.MCPServerName+"_"))
 }
 
 // readRules reports which rules a settings file already holds, the OpenCode
@@ -195,7 +185,20 @@ func readRules(method, file string) (map[string]bool, map[string]string, string,
 				present[s] = true
 			}
 		}
-	case RulesOpenCode:
+	case RulesOpenCodeV2:
+		root, rules, err := readOpenCodePermissions(data)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		permissions, _ := root.member("permissions")
+		for name := range rules {
+			if effect := openCodeWildcardEffect(data, permissions, name); effect == "ask" {
+				present[name] = true
+			} else {
+				taken[name] = effect
+			}
+		}
+	case RulesOpenCodeLegacy:
 		perm, _ := root.member("permission")
 		if perm == nil {
 			return present, taken, "", nil
@@ -218,9 +221,8 @@ func readRules(method, file string) (map[string]bool, map[string]string, string,
 	return present, taken, "", nil
 }
 
-// applyRules adds the missing rules and returns the record. createdFile says
-// the MCP registration created the same file in this run.
-func (e *env) applyRules(step *rulesStep, createdFile bool) (*RulesRecord, error) {
+// applyRules adds the missing rules and returns the record.
+func (e *env) applyRules(step *rulesStep) (*RulesRecord, error) {
 	if step.op == "none" {
 		return nil, nil
 	}
@@ -228,7 +230,6 @@ func (e *env) applyRules(step *rulesStep, createdFile bool) (*RulesRecord, error
 	if step.prev != nil && samePath(step.prev.File, step.file) {
 		rec.CreatedFile, rec.CreatedParent, rec.CreatedArray = step.prev.CreatedFile, step.prev.CreatedParent, step.prev.CreatedArray
 	}
-	rec.CreatedFile = rec.CreatedFile || createdFile
 	if step.op == "skip" {
 		rec.Skipped = strings.Join(step.warnings, "; ")
 		return rec, nil
@@ -280,8 +281,6 @@ func (e *env) applyRules(step *rulesStep, createdFile bool) (*RulesRecord, error
 	switch step.method {
 	case RulesClaude:
 		after, err = addClaudeRules(data, existed, missing, rec)
-	case RulesOpenCode:
-		after, err = addOpenCodeRules(data, existed, missing, rec)
 	}
 	if err != nil {
 		return nil, err
@@ -317,35 +316,7 @@ func addClaudeRules(data []byte, existed bool, missing []string, rec *RulesRecor
 		rec.CreatedArray = true
 		return insertMember(data, perms.value, "ask", missing)
 	}
-	return appendArrayStrings(data, ask.value, missing)
-}
-
-func addOpenCodeRules(data []byte, existed bool, missing []string, rec *RulesRecord) ([]byte, error) {
-	if !existed {
-		data = []byte("{}\n")
-	}
-	for _, key := range missing {
-		root, err := parseJSONC(data)
-		if err != nil {
-			return nil, err
-		}
-		perm, _ := root.member("permission")
-		if perm == nil {
-			rec.CreatedParent = true
-			data, err = insertMember(data, root, "permission", map[string]any{key: "ask"})
-		} else {
-			// A key the person set to another action is theirs; it is
-			// left as it is (readRules counted only "ask" as present).
-			if m, _ := perm.value.member(key); m != nil {
-				continue
-			}
-			data, err = appendMember(data, perm.value, key, "ask")
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
+	return appendArrayValues(data, ask.value, missing)
 }
 
 // removeRules takes back the recorded rules that are still as facet wire
@@ -369,8 +340,8 @@ func removeRules(rec *RulesRecord) ([]string, error) {
 	switch rec.Method {
 	case RulesClaude:
 		data, warnings, err = removeClaudeRules(data, rec)
-	case RulesOpenCode:
-		data, warnings, err = removeOpenCodeRules(data, rec)
+	case RulesOpenCodeLegacy:
+		data, warnings, err = removeLegacyOpenCodeRules(data, rec)
 	default:
 		return nil, nil
 	}
@@ -420,7 +391,7 @@ next:
 	}
 }
 
-func removeOpenCodeRules(data []byte, rec *RulesRecord) ([]byte, []string, error) {
+func removeLegacyOpenCodeRules(data []byte, rec *RulesRecord) ([]byte, []string, error) {
 	var warnings []string
 	for _, key := range rec.Added {
 		root, err := parseJSONC(data)
