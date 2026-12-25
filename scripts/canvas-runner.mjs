@@ -858,7 +858,7 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
       const v = await b.send("Browser.getVersion", {});
       browserVersion = v.product || v.userAgent || ""; b.close();
     } catch { /* version stays empty, reported as unknown */ }
-    const pageWs = await getPageWsUrl(browserWs);
+    const pageWs = await getPageWsUrl(browserWs, browserPath);
     cdp = new RawCDPClient(pageWs); cdp.stage = "renderer probe"; await cdp.connect();
     await cdp.send("Runtime.enable");
     const probe = await evalChecked(cdp, WEBGL_PROBE_EXPRESSION, "renderer probe WebGL2 eval");
@@ -871,8 +871,8 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
       free_scratch_bytes: freeScratchBytes(scratchDir), scratch_dir: scratchDir || os.tmpdir(),
       capability: probe?.ok && backend === "software" ? "webgl2-software" : "unsupported",
     };
-    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}); install Facet's browser component or use a Chromium build with SwiftShader — hardware rendering is never used silently`);
-    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software; refusing silent hardware/unknown rendering — use a Chromium build where SwiftShader is available`);
+    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}). ${browserRecovery(browserPath)}`);
+    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software. ${browserRecovery(browserPath)}`);
     return report;
   } finally { cdp?.close(); chrome.cleanup(); }
 }
@@ -918,6 +918,14 @@ export function chromiumTempProfile() {
   return { profileRoot, userDataDir };
 }
 
+function browserRecovery(browserPath) {
+  const override = ["REMOTION_BROWSER_EXECUTABLE", "PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH"]
+    .find((name) => process.env[name] === browserPath);
+  return override
+    ? `Run \`facet install browser --force\`, clear ${override}, and retry.`
+    : "Run `facet install browser --force` and retry.";
+}
+
 function launchChromium(browserPath, cpuMode = false) {
   const { profileRoot, userDataDir } = chromiumTempProfile();
   const args = chromiumLaunchArgs(cpuMode, userDataDir);
@@ -926,8 +934,12 @@ function launchChromium(browserPath, cpuMode = false) {
   let stderr = "";
 
   const wsUrlPromise = new Promise((resolve, reject) => {
+    const startupFailed = (reason) => {
+      const details = stderr.trim().slice(-800);
+      reject(new Error(`Chromium could not start headless capture. ${browserRecovery(browserPath)} ${reason}${details ? `: ${details}` : ""}`));
+    };
     const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for Chromium CDP endpoint. stderr: ${stderr.slice(-800)}`));
+      startupFailed("Timed out waiting for the browser's DevTools endpoint");
     }, 20000);
 
     const onData = (chunk) => {
@@ -943,11 +955,11 @@ function launchChromium(browserPath, cpuMode = false) {
     proc.stdout.on("data", onData);
     proc.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      startupFailed(err.message);
     });
-    proc.on("exit", (code) => {
+    proc.on("exit", (code, signal) => {
       clearTimeout(timer);
-      reject(new Error(`Chromium exited early with code ${code}. stderr: ${stderr.slice(-800)}`));
+      startupFailed(`The browser exited before DevTools was ready (${signal || `code ${code}`})`);
     });
   });
 
@@ -970,7 +982,7 @@ function launchChromium(browserPath, cpuMode = false) {
   return { proc, wsUrlPromise, cleanup };
 }
 
-async function getPageWsUrl(browserWsUrl) {
+async function getPageWsUrl(browserWsUrl, browserPath) {
   const u = new URL(browserWsUrl);
   const listUrl = `http://${u.hostname}:${u.port}/json/list`;
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -991,7 +1003,7 @@ async function getPageWsUrl(browserWsUrl) {
     } catch { /* retry briefly */ }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error("No page target found in Chromium");
+  throw new Error(`No capture page found in Chromium. ${browserRecovery(browserPath)}`);
 }
 
 async function evalChecked(cdp, expression, stage = "") {
@@ -1029,7 +1041,7 @@ async function captureFramesPass({
 
   try {
     const browserWs = await chrome.wsUrlPromise;
-    const pageWs = await getPageWsUrl(browserWs);
+    const pageWs = await getPageWsUrl(browserWs, browserPath);
     cdp = new RawCDPClient(pageWs);
     cdp.stage = stage;
     await cdp.connect();

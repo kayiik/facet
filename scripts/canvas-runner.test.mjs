@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import {
   validateManifest,
@@ -432,6 +433,24 @@ test("chromiumTempProfile separates profile root from user-data-dir, pre-creates
   } finally {
     fs.rmSync(profileRoot, { recursive: true, force: true });
   }
+});
+
+test("browser startup failure explains how to select the managed browser", () => {
+  const runner = fileURLToPath(new URL("./canvas-runner.mjs", import.meta.url));
+  // An existing executable that cannot start Chromium's capture endpoint.
+  assert.throws(
+    () => execFileSync(process.execPath, [runner, "--probe-only", "--browser", process.execPath], {
+      encoding: "utf8",
+      env: { ...process.env, CHROME_PATH: process.execPath },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+    }),
+    (error) => {
+      assert.match(error.stderr, /Chromium could not start headless capture/);
+      assert.match(error.stderr, /`facet install browser --force`, clear CHROME_PATH/);
+      return true;
+    },
+  );
 });
 
 test("withStageTimeout fails fast naming the stage (facet#119)", async () => {

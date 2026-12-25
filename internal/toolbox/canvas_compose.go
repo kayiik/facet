@@ -624,7 +624,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		}
 		browserPath := findBrowserExecutable()
 		if browserPath == "" {
-			return nil, nil, failure("dependency_missing", "a Chromium browser is required to run canvas_compose; install Facet's browser component", nil)
+			return nil, nil, failure("dependency_missing", "a Chromium browser is required to run canvas_compose; run `facet install browser`", nil)
 		}
 		var ffmpegPath, absOut string
 		if operation == "render" {
@@ -838,7 +838,7 @@ func ProbeCanvasRenderer(ctx context.Context) (map[string]any, error) {
 		return report, err
 	}
 	if browserPath == "" {
-		report["error"] = "a Chromium browser is required; install Facet's browser component"
+		report["error"] = "a Chromium browser is required; run `facet install browser`"
 		return report, fmt.Errorf("browser missing")
 	}
 	runnerPath, cleanup, err := materializeCanvasRunner()

@@ -29,6 +29,31 @@ Not for motion graphics, charts or kinetic type. Stills with camera moves are no
 
 The cutting craft and these parameters in depth: `guidance/craft/editing.md`.
 
+### Cut a local clip into a vertical edit
+
+Run `video_compose` over MCP or with `facet tools run video_compose --input request.json`:
+
+```json
+{
+  "operation": "render",
+  "render_runtime": "ffmpeg",
+  "input_path": "footage/interview.mp4",
+  "cuts": [
+    {"in_seconds": 0.5, "out_seconds": 1.5},
+    {"in_seconds": 2, "out_seconds": 3}
+  ],
+  "width": 540,
+  "height": 960,
+  "fps": 30,
+  "output_path": "renders/excerpt.mp4"
+}
+```
+
+Each cut can override the shared `input_path` with its own `source`. FFmpeg
+keeps the source sound and pads the picture to fit. For the nested form, put
+`render_runtime` and `cuts` under `edit_decisions` instead; keep `input_path`,
+`width`, `height`, `fps` and `output_path` at the top level.
+
 ## Order of work
 
 1. Know the material: `media_probe` every source, `scene_detect` long footage, `silence_cutter` with `mode: "mark"` for speech.
