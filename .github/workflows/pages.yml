@@ -66,7 +66,7 @@ jobs:
             --pattern install.ps1 --pattern install.sh --pattern SHA256SUMS --pattern build-manifest.json \
             --dir "$RUNNER_TEMP/site-release"
           python scripts/stage-site.py --release-dir "$RUNNER_TEMP/site-release" --out "$RUNNER_TEMP/site" --tag "$TAG"
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/site
       - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
