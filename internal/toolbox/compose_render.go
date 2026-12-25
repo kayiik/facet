@@ -24,18 +24,29 @@ func composerRequest(raw map[string]any) bool {
 	return false
 }
 
-// remotionDecisions reports whether edit decisions are for the Remotion
-// runtime: they say so, or they carry composer cuts without naming another.
-func remotionDecisions(edit map[string]any) bool {
-	runtime, _ := edit["render_runtime"].(string)
-	switch strings.ToLower(strings.TrimSpace(runtime)) {
-	case "remotion":
-		return true
-	case "":
-		_, family := edit["renderer_family"]
-		return family
+func composeRenderRuntime(top, nested any) (string, error) {
+	runtime, topString := top.(string)
+	editRuntime, nestedString := nested.(string)
+	if (top != nil && !topString) || (nested != nil && !nestedString) {
+		return "", failure("invalid_request", "render_runtime must be a string", nil)
 	}
-	return false
+	runtime = strings.ToLower(strings.TrimSpace(runtime))
+	editRuntime = strings.ToLower(strings.TrimSpace(editRuntime))
+	if runtime != "" && editRuntime != "" && runtime != editRuntime {
+		return "", failure("invalid_request", "render_runtime conflicts with edit_decisions.render_runtime", nil)
+	}
+	if runtime == "" {
+		runtime = editRuntime
+	}
+	switch runtime {
+	case "", "remotion", "ffmpeg":
+		return runtime, nil
+	case "hyperframes":
+		// HyperFrames has its own tool that declares network and workspace effects.
+		return "", failure("invalid_request", "render_runtime hyperframes is served by the hyperframes_compose tool; call it directly", nil)
+	default:
+		return "", failure("invalid_request", "render_runtime must be ffmpeg or remotion", nil)
+	}
 }
 
 // editDecisionsProps lifts Remotion edit decisions to the top level, where the

@@ -64,6 +64,45 @@ func installPiper(ctx context.Context, c Component, deps, stage string, opts Opt
 	if err != nil {
 		return err
 	}
+	dest := filepath.Join(deps, c.Dir)
+	previous := filepath.Join(stage, "previous")
+	_, statErr := os.Lstat(dest)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	if statErr == nil {
+		if err := rename(dest, previous); err != nil {
+			return fmt.Errorf("cannot move the previous Piper aside (is it running?): %w", err)
+		}
+	}
+	defer func() {
+		if err != nil {
+			removeTree(dest)
+			if statErr == nil {
+				if restoreErr := rename(previous, dest); restoreErr != nil {
+					err = fmt.Errorf("%w (could not restore previous Piper: %v)", err, restoreErr)
+				}
+			}
+		}
+	}()
+	opts.logf("  Making a Python environment with %s", python[0])
+	if out, err := exec.CommandContext(ctx, python[0], append(python[1:], "-m", "venv", dest)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("%s -m venv failed: %w\n%s\nCheck venv and ensurepip for this Python (on Debian or Ubuntu, install the matching python3-venv package), then retry facet install piper", python[0], err, tail(string(out), 20))
+	}
+	opts.logf("  Installing piper-tts %s with pip", piperVersion)
+	args := []string{"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary=:all:", "piper-tts==" + piperVersion}
+	if opts.Offline {
+		args = append(args, "--no-index", "--find-links", opts.From)
+	}
+	if out, err := exec.CommandContext(ctx, venvProgram(dest, "python"), args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("pip install piper-tts failed: %v\n%s", err, tail(string(out), 20))
+	}
+	if _, err := os.Stat(venvProgram(dest, "piper")); err != nil {
+		return errors.New("pip installed piper-tts without its piper program")
+	}
+
+	// Fetch the voice only after the local runtime is ready. Verify both files
+	// before replacing either file in the shared voices directory.
 	voices := filepath.Join(deps, "voices")
 	downloads := filepath.Join(stage, "downloads")
 	var files []string
@@ -74,37 +113,6 @@ func installPiper(ctx context.Context, c Component, deps, stage string, opts Opt
 		}
 		files = append(files, file)
 	}
-	dest := filepath.Join(deps, c.Dir)
-	previous := filepath.Join(stage, "previous")
-	if _, statErr := os.Lstat(dest); statErr == nil {
-		if err := rename(dest, previous); err != nil {
-			return fmt.Errorf("cannot move the previous Piper aside (is it running?): %w", err)
-		}
-		defer func() {
-			if err != nil {
-				removeTree(dest)
-				_ = rename(previous, dest)
-			}
-		}()
-	} else {
-		defer func() {
-			if err != nil {
-				removeTree(dest)
-			}
-		}()
-	}
-	opts.logf("  Making a Python environment with %s", python[0])
-	if out, err := exec.CommandContext(ctx, python[0], append(python[1:], "-m", "venv", dest)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("python -m venv failed: %v\n%s", err, tail(string(out), 20))
-	}
-	opts.logf("  Installing piper-tts %s with pip", piperVersion)
-	pip := exec.CommandContext(ctx, venvProgram(dest, "python"), "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary=:all:", "piper-tts=="+piperVersion)
-	if out, err := pip.CombinedOutput(); err != nil {
-		return fmt.Errorf("pip install piper-tts failed: %v\n%s", err, tail(string(out), 20))
-	}
-	if _, err := os.Stat(venvProgram(dest, "piper")); err != nil {
-		return errors.New("pip installed piper-tts without its piper program")
-	}
 	r := receipt{Component: c.ID, Version: c.Version, Platform: platform, InstalledAt: time.Now().UTC()}
 	for i, d := range voicePins {
 		if err := unpack(files[i], voices, d); err != nil {
@@ -113,8 +121,5 @@ func installPiper(ctx context.Context, c Component, deps, stage string, opts Opt
 		r.Sources = append(r.Sources, d.URL)
 		r.Also = append(r.Also, "voices/"+d.Raw)
 	}
-	if err := writeReceipt(dest, r); err != nil {
-		return err
-	}
-	return nil
+	return writeReceipt(dest, r)
 }

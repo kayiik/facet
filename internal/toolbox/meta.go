@@ -54,7 +54,6 @@ var toolMeta = map[string]Meta{
 	"media_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing}},
 	"audio_probe":       {Capabilities: []string{"analysis"}, Knowledge: []string{kSound}},
 	"frame_sample":      {Capabilities: []string{"analysis", "review"}, Knowledge: []string{kReview}},
-	"scene3d_contact":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"scene_detect":      {Capabilities: []string{"analysis"}, Knowledge: []string{kEditing, kFFmpegRT}},
 	"scene3d_inspect":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
 	"scene3d_prepare":   {Capabilities: []string{"analysis"}, Knowledge: []string{kScenePlan}},
@@ -94,7 +93,7 @@ var toolMeta = map[string]Meta{
 
 	"video_compose":       {Capabilities: []string{"composition"}, Knowledge: []string{kRemotion, kModes, kScenes, vRemotion}},
 	"hyperframes_compose": {Capabilities: []string{"composition"}, Knowledge: []string{kHyperRT, vHyper}},
-	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{kModes}},
+	"canvas_compose":      {Capabilities: []string{"composition"}, Knowledge: []string{"guidance/stages/compose.md"}},
 
 	"prop_create":     {Capabilities: []string{"props"}},
 	"prop_inspect":    {Capabilities: []string{"props"}},

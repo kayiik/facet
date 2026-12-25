@@ -1,12 +1,13 @@
 # Facet
 
-Facet is a video studio for the AI agent you already use: Claude Code, Codex,
-GitHub Copilot CLI, OpenCode or Compa. It brings a studio's thinking (the
-brief, research, concepts, a proposal, the story and a plan for every scene)
-and then the making: narration, stock and generated media, music, editing,
-composition in Remotion, HyperFrames or FFmpeg, captions, mixing and review.
-Your agent stays in charge of the model, the tool calls and the approvals;
-Facet never calls a model.
+Facet is an audiovisual toolbox for the AI agent you already use: Claude Code,
+Codex, GitHub Copilot CLI, OpenCode or Compa. It supplies production guidance,
+installable recipes and tools for narration, media inspection, editing,
+composition, captions, mixing and review. It uses existing engines such as
+Remotion, HyperFrames and FFmpeg.
+
+Your agent decides what to make and how to make it. It can use a single tool
+for a targeted edit or combine tools and recipes for a larger production.
 
 | Part | What it is |
 |---|---|
@@ -88,12 +89,32 @@ OpenCode, choose the `facet` agent) and ask:
 
 > Make a 45-second animated explainer about why the sky is blue.
 
-Facet's guide has your agent work like a studio: it picks a production
-pipeline, works through the brief, research, concepts and a proposal, writes
-and tests the story, plans every scene, and stops for your approval at each of
-the pipeline's approval points. It announces every paid call before making it,
-with its credit note, for example "uses your OpenAI API credits", and a
-complete free path always exists.
+The agent can go straight to a specific edit, make a first draft, or work
+through a staged production with you. Pipelines provide craft guidance.
+Ask for the checkpoints you want. Facet asks before each paid tool call.
+Your harness controls its own model and billing.
+
+### Try a local recipe
+
+With Node.js, Chrome headless shell and FFmpeg available, save this as
+`walk.json` in a new folder. The pack downloads once.
+
+```json
+{"operation":"render","recipe":"ink-walker-scene","width":1280,"height":720,"duration":6,"props":{"palette":"night"},"output_path":"walk.mp4"}
+```
+
+```sh
+facet recipes install art-motion
+facet tools run canvas_compose --input walk.json
+```
+
+Change `night` to `day` and the filename to `day.mp4`. Render again offline.
+`facet capabilities` lists installed recipe IDs. Use `facet recipes list --json`
+for pack paths and `facet recipes remove art-motion` to remove this pack.
+A project recipe folder still works through `recipe_dir`. For canvas-frame
+renders, per-frame hashes are now opt-in with `"determinism_check": true`.
+
+### Agent integration
 
 `facet wire` installs the skill and agents, registers the `facet` MCP server,
 and adds a rule to ask before each tool that may charge (Claude Code, Codex,

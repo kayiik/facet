@@ -1,0 +1,23 @@
+{
+  "synthetic_composition": {
+    "width": 90,
+    "height": 160,
+    "fps": 12,
+    "duration_seconds": 4,
+    "frames": 48,
+    "audio": {
+      "amplitude": 0.25,
+      "duration_seconds": 4,
+      "impulse_amplitude": 0.9,
+      "impulse_times_seconds": [
+        0.5,
+        1.5,
+        2.5,
+        3.5
+      ],
+      "impulse_width_seconds": 0.005,
+      "sample_rate": 48000,
+      "tone_hz": 733
+    }
+  }
+}

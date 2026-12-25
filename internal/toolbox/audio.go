@@ -3,6 +3,8 @@ package toolbox
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -32,15 +34,24 @@ type loudness struct {
 	TruePeakDB     float64 `json:"true_peak_db,omitempty"`
 }
 
+// timedAudioTrack is an audio stem placed on the same timeline as recipe cues.
+type timedAudioTrack struct {
+	Src       string  `json:"src"`
+	AtSeconds float64 `json:"at_seconds"`
+	GainDB    float64 `json:"gain_db,omitempty"`
+}
+
 type mixRequest struct {
-	Video          string    `json:"video"`
-	Source         *audioOps `json:"source,omitempty"`
-	Music          *musicOps `json:"music,omitempty"`
-	Loudness       *loudness `json:"loudness,omitempty"`
-	Duration       string    `json:"duration"`
-	Output         string    `json:"output"`
-	Overwrite      bool      `json:"overwrite,omitempty"`
-	TimeoutSeconds int       `json:"timeout_seconds,omitempty"`
+	Tracks          []timedAudioTrack `json:"tracks,omitempty"`
+	DurationSeconds float64           `json:"duration_seconds,omitempty"`
+	Video           string            `json:"video"`
+	Source          *audioOps         `json:"source,omitempty"`
+	Music           *musicOps         `json:"music,omitempty"`
+	Loudness        *loudness         `json:"loudness,omitempty"`
+	Duration        string            `json:"duration"`
+	Output          string            `json:"output"`
+	Overwrite       bool              `json:"overwrite,omitempty"`
+	TimeoutSeconds  int               `json:"timeout_seconds,omitempty"`
 }
 
 func validateFades(o audioOps, d float64) error {
@@ -130,6 +141,11 @@ func doAudioMixContext(ctx context.Context, op string, data []byte) (any, []stri
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 300)
 	if err != nil {
 		return nil, nil, err
+	}
+	if r.Tracks != nil || r.DurationSeconds != 0 {
+		ctx, cancel := context.WithTimeout(ctx, tmo)
+		defer cancel()
+		return mixAudioTracks(ctx, op, r)
 	}
 	if err = inputPath(r.Video); err != nil {
 		return nil, nil, err
@@ -249,4 +265,86 @@ func doAudioMixContext(ctx context.Context, op string, data []byte) (any, []stri
 		"loudnorm":             facts,
 		"output_facts":         out,
 	}, w, nil
+}
+
+// mixAudioTracks prepares an independent soundtrack for an existing composition.
+// It uses the same FFmpeg backend and timing/gain vocabulary as video_compose.
+func mixAudioTracks(ctx context.Context, op string, r mixRequest) (any, []string, error) {
+	d := r.DurationSeconds
+	if len(r.Tracks) == 0 || !finite(d) || d <= 0 {
+		return nil, nil, failure("invalid_request", "tracks and positive duration_seconds are required", nil)
+	}
+	if r.Video != "" || r.Duration != "" || r.Source != nil || r.Music != nil {
+		return nil, nil, failure("invalid_request", "tracks mode cannot be combined with video, duration, source, or music", nil)
+	}
+	switch strings.ToLower(filepath.Ext(r.Output)) {
+	case ".wav", ".flac", ".m4a", ".mp3":
+	default:
+		return nil, nil, failure("invalid_request", "tracks output must be WAV, FLAC, M4A, or MP3", nil)
+	}
+	if err := validateAudioValues(r, d, true); err != nil {
+		return nil, nil, err
+	}
+	for _, track := range r.Tracks {
+		if !finite(track.AtSeconds) || track.AtSeconds < 0 || track.AtSeconds >= d || !finite(track.GainDB) {
+			return nil, nil, failure("invalid_request", "track gain and offset must be finite; offset must be within duration_seconds", nil)
+		}
+		if err := inputPath(track.Src); err != nil {
+			return nil, nil, err
+		}
+		if samePath(track.Src, r.Output) {
+			return nil, nil, failure("invalid_request", "output must differ from every track input", nil)
+		}
+	}
+	if err := outputPath(r.Output, r.Overwrite, op == "estimate"); err != nil {
+		return nil, nil, err
+	}
+	ops := append([]string{"timed_tracks"}, requestedAudioOperations(r)...)
+	if op == "estimate" {
+		return map[string]any{"estimated_cost": 0, "network": false, "external_write": false, "side_effect_free": true, "duration": d, "requested_operations": ops, "operations": []string{"validate_paths_and_audio_parameters", "ffprobe", "mix"}, "validation_scope": "request shape and paths; audio streams validated during run"}, nil, nil
+	}
+	args := []string{"-hide_banner", "-loglevel", "info", "-n"}
+	var filters, labels []string
+	for i, track := range r.Tracks {
+		p, _, err := probeContext(ctx, track.Src)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !hasAudio(p) {
+			return nil, nil, failure("invalid_request", "track input has no audio stream", map[string]any{"path": track.Src})
+		}
+		args = append(args, "-i", track.Src)
+		label := fmt.Sprintf("[track%d]", i)
+		filters = append(filters, fmt.Sprintf("[%d:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=%sdB,adelay=%.0f:all=1%s", i, formatFloat(track.GainDB), track.AtSeconds*1000, label))
+		labels = append(labels, label)
+	}
+	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=longest:normalize=0,apad,atrim=duration=%s[mixed]", strings.Join(labels, ""), len(labels), formatFloat(d)))
+	current := "[mixed]"
+	if r.Loudness != nil && r.Loudness.Enabled {
+		filters = append(filters, fmt.Sprintf("%sloudnorm=I=%s:TP=%s:LRA=11:print_format=json[outa]", current, formatFloat(r.Loudness.IntegratedLUFS), formatFloat(r.Loudness.TruePeakDB)))
+		current = "[outa]"
+	}
+	temp, cleanup, err := temporaryOutput(r.Output)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cleanup()
+	args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", current, "-vn", "-ar", "48000", "-ac", "2", "-t", formatFloat(d), temp)
+	diag, err := runCommandContext(ctx, "ffmpeg", args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, warnings, err := probeContext(ctx, temp)
+	if err != nil || !hasAudio(out) {
+		return nil, nil, failure("output_validation_failed", "mixed temporary output has no valid audio stream", nil)
+	}
+	if err = finalizeOutput(temp, r.Output, r.Overwrite); err != nil {
+		return nil, nil, err
+	}
+	out["input"] = r.Output
+	warnings = slices.DeleteFunc(warnings, func(warning string) bool {
+		return warning == "no video stream found"
+	})
+	out["warnings"] = warnings
+	return map[string]any{"output": r.Output, "duration": out["format"].(map[string]any)["duration"], "requested_operations": ops, "realized_operations": ops, "loudnorm": parseLoudnorm(string(diag)), "output_facts": out}, warnings, nil
 }

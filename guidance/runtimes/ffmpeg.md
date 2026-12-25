@@ -22,12 +22,37 @@ Not for motion graphics, charts or kinetic type. Stills with camera moves are no
 | `video_trimmer` | one clip: `cut`, `speed`, `concat`; `libx264` by default (frame-accurate, keeps the pixel format), `codec: "copy"` for a fast stream copy that starts on a keyframe |
 | `video_stitch` | joins finished clips: `validate`, `preview_stitch`, `stitch` with `transition` (`cut`, `crossfade`, `fade`) and `transition_duration`; `spatial` for side by side, stacked and picture in picture |
 | `color_grade` | one look over the assembled footage: a `profile` and an `intensity` (`guidance/craft/color-grading.md`) |
-| `audio_mix` | narration, music lowered under it (only in chosen `sections` if wanted), `sfx` cues with `at_seconds` and `gain_db`, a target duration, `loudness_target` |
+| `audio_mix` | mix local `tracks` with `src`, `at_seconds`, `gain_db` into a soundtrack of `duration_seconds`; or mix sound over an existing video with `source`, `music` and optional `loudness` |
 | `subtitle_gen` | caption files from the `timing_path`: SRT and VTT for players, ASS for burning, a `words` file for compositions |
 | `ffmpeg_caption_burn` | burns captions into a finished video at its own size: `font_size` in pixels at the video's height, `position` bottom/top/center with `margin_bottom`/`margin_top`/`safe_area_bottom`/`max_width`, `highlight_color`, `font_file` |
 | `video_compose` | with `render_runtime: "ffmpeg"`, assembles media cuts without a composition; `describe` lists what that path accepts |
 
 The cutting craft and these parameters in depth: `guidance/craft/editing.md`.
+
+### Cut a local clip into a vertical edit
+
+Run `video_compose` over MCP or with `facet tools run video_compose --input request.json`:
+
+```json
+{
+  "operation": "render",
+  "render_runtime": "ffmpeg",
+  "input_path": "footage/interview.mp4",
+  "cuts": [
+    {"in_seconds": 0.5, "out_seconds": 1.5},
+    {"in_seconds": 2, "out_seconds": 3}
+  ],
+  "width": 540,
+  "height": 960,
+  "fps": 30,
+  "output_path": "renders/excerpt.mp4"
+}
+```
+
+Each cut can override the shared `input_path` with its own `source`. FFmpeg
+keeps the source sound and pads the picture to fit. For the nested form, put
+`render_runtime` and `cuts` under `edit_decisions` instead; keep `input_path`,
+`width`, `height`, `fps` and `output_path` at the top level.
 
 ## Order of work
 
@@ -44,7 +69,7 @@ The cutting craft and these parameters in depth: `guidance/craft/editing.md`.
 - **Copy or re-encode.** Stream copy is instant and lossless but cuts only on keyframes. Filters, speed changes, scaling, captions and frame-accurate cuts re-encode.
 - **One format before joining.** Mixed sizes, frame rates or audio formats are normalised first: `source_edit` with a `target`, or `video_stitch` `stitch` with `target_resolution` and `target_fps`. `video_stitch` `validate` reports mismatches before you join.
 - **Fill the frame.** For a new shape, `fit: "cover"` with a focal point keeps the subject; `contain` pads with bars.
-- **Loudness:** `loudness_target` −14 LUFS for social and web (the default), −16 for podcasts; broadcast has its own figure (−23 or −24 LUFS) from the broadcaster's spec. True peak at or below −1 dBTP.
+- **Loudness:** use `loudness.integrated_lufs` −14 LUFS for social and web, −16 for podcasts; broadcast has its own figure (−23 or −24 LUFS) from the broadcaster's spec. True peak at or below −1 dBTP.
 - **Ducking:** music dips while the narration plays and recovers in the pauses; `audio_mix` does it. Music sits 18 to 20 dB under the voice (`guidance/craft/sound-design.md`).
 - **Captions** sit in the lower fifth of the frame, clear of faces and, in vertical video, clear of the platform's buttons. `subtitle_gen` `layout` `vertical` gives 3 to 4 words a cue (`guidance/craft/captions.md`).
 - **Grade gently:** an `intensity` around 0.8; 1.0 is usually overdone, more so on a phone.
@@ -53,7 +78,7 @@ The cutting craft and these parameters in depth: `guidance/craft/editing.md`.
 
 - Every tool checks its inputs before it runs and reports what it wrote.
 - `video_stitch` `stitch` and `source_edit` bring every clip to one size, frame rate and audio format; `source_edit` gives silent inputs a silent track.
-- `audio_mix` and `video_compose` normalise loudness after mixing or rendering.
+- `audio_mix` can normalise loudness when requested; `video_compose` handles its own audio mix.
 - `ffmpeg_caption_burn` renders at the video's own size, so a font size is a pixel size.
 - `output_review`: a contact sheet, narration and caption coverage, loudness.
 

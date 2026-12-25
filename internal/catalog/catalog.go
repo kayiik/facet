@@ -31,12 +31,9 @@ var (
 	RendererFamilies = []string{"explainer-data", "explainer-teacher", "product-reveal", "screen-demo", "animation-first", "cinematic-trailer", "documentary-montage", "presenter"}
 	Runtimes         = []string{"remotion", "hyperframes", "canvas-frame", "ffmpeg"}
 	Modes            = []string{"templated", "atelier"}
-	// AutonomyModes are the intake autonomy choices. studio is the default:
-	// full staged approvals. fast is a single pass from the prompt and the
-	// selected recipe to a first rendered draft plus an output_review QA
-	// report, pausing only for paid-tool spend approvals and final review.
-	// The mode never changes which tools may charge: the MayCharge gates
-	// apply identically in both modes.
+	// AutonomyModes describe collaboration for formal briefs. Studio uses
+	// agreed checkpoints and fast goes straight to a draft. Paid consent
+	// applies in both modes.
 	AutonomyModes = []string{"studio", "fast"}
 	// DefaultAutonomyMode is the mode when intake records none.
 	DefaultAutonomyMode = "studio"

@@ -46,7 +46,6 @@
     "recipe_install",
     "recipe_search",
     "reference_analyze",
-    "scene3d_contact",
     "scene3d_inspect",
     "scene3d_prepare",
     "scene3d_replay",
@@ -92,8 +91,8 @@
     },
     {
       "path": "agents/facet.agent.md",
-      "bytes": 13946,
-      "digest": "sha256:1a0b3e418808802afe484781b43b494232d3fc816462aafb63363468e33b8be6",
+      "bytes": 5753,
+      "digest": "sha256:ab61f0b112bec9ac3d73aaf77b12efc483a68f26187eb2329e332ecce65041c3",
       "kind": "agent"
     },
     {
@@ -104,10 +103,10 @@
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 14234,
-      "digest": "sha256:793b65f1590452768f8002d97598696b755070bc84985d7cd590fc6201c7d5d4",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:801fe57fa879c4876656cf734df362bf22075b4dbabdf332c718bb36a0cfdfc1"
+  "bundle_digest": "sha256:97dbac14ae570d00536344abd6b47897d265abf5272b29ad79cd080342c4772c"
 }

@@ -94,9 +94,9 @@ type PackageReference struct {
 }
 
 type PackageExpectations struct {
-	Poses   []PackagePoseExpectation  `json:"poses"`
-	Contact PackageContactExpectation `json:"contact"`
-	Props   []PackagePropExpectation  `json:"props"`
+	Poses   []PackagePoseExpectation   `json:"poses"`
+	Contact *PackageContactExpectation `json:"contact,omitempty"`
+	Props   []PackagePropExpectation   `json:"props"`
 }
 
 type PackagePoseExpectation struct {
@@ -178,7 +178,7 @@ type PackageReplay struct {
 	ScenePath    string
 	Scene        *Report
 	Poses        []PackagePoseReport
-	Contact      PackageContactReport
+	Contact      *PackageContactReport
 	Props        []PackagePropReport
 	PackageBytes []byte
 	SceneBytes   []byte
@@ -389,17 +389,12 @@ func validatePackageShape(p *Package) error {
 		}
 		kinds[ref.Kind]++
 	}
-	for _, kind := range []string{"player", "clip", "prop"} {
-		if kinds[kind] == 0 {
-			return fail("references", "at least one %s reference is required", kind)
-		}
-	}
 	if kinds["player"] != 1 {
 		return fail("references", "exactly one player reference is required, got %d", kinds["player"])
 	}
 
-	if len(p.Expectations.Poses) == 0 {
-		return fail("expectations.poses", "at least one deterministic pose expectation is required")
+	if kinds["clip"]+kinds["prop"] == 0 {
+		return fail("references", "at least one clip or prop reference is required")
 	}
 	for i, e := range p.Expectations.Poses {
 		f := fmt.Sprintf("expectations.poses[%d]", i)
@@ -425,48 +420,46 @@ func validatePackageShape(p *Package) error {
 			return fail(f+".tolerance_m", "must be > 0, got %v", e.ToleranceM)
 		}
 	}
-	c := p.Expectations.Contact
-	cf := "expectations.contact"
-	if c.AssetID == "" {
-		return fail(cf+".asset_id", "is required")
-	}
-	if c.Take == "" {
-		return fail(cf+".take", "is required")
-	}
-	if c.FPS <= 0 || math.IsNaN(c.FPS) || math.IsInf(c.FPS, 0) {
-		return fail(cf+".fps", "must be > 0, got %v", c.FPS)
-	}
-	if c.SupportJoint == "" {
-		return fail(cf+".support_joint", "is required")
-	}
-	if c.SupportStartFrame < 0 {
-		return fail(cf+".support_start_frame", "must be >= 0, got %d", c.SupportStartFrame)
-	}
-	if c.SupportEndFrame < c.SupportStartFrame {
-		return fail(cf+".support_end_frame", "must be >= support_start_frame, got %d", c.SupportEndFrame)
-	}
-	if c.FootJoint == "" {
-		return fail(cf+".foot_joint", "is required")
-	}
-	if c.BallJoint == "" {
-		return fail(cf+".ball_joint", "is required")
-	}
-	if c.FootRadius < 0 || math.IsNaN(c.FootRadius) || math.IsInf(c.FootRadius, 0) {
-		return fail(cf+".foot_radius", "must be >= 0, got %v", c.FootRadius)
-	}
-	if c.BallRadius < 0 || math.IsNaN(c.BallRadius) || math.IsInf(c.BallRadius, 0) {
-		return fail(cf+".ball_radius", "must be >= 0, got %v", c.BallRadius)
-	}
-	if c.ImpactFrame < 0 {
-		return fail(cf+".impact_frame", "must be >= 0, got %d", c.ImpactFrame)
-	}
-	if c.Tolerance <= 0 || math.IsNaN(c.Tolerance) || math.IsInf(c.Tolerance, 0) {
-		return fail(cf+".tolerance", "must be > 0, got %v", c.Tolerance)
+	if c := p.Expectations.Contact; c != nil {
+		cf := "expectations.contact"
+		if c.AssetID == "" {
+			return fail(cf+".asset_id", "is required")
+		}
+		if c.Take == "" {
+			return fail(cf+".take", "is required")
+		}
+		if c.FPS <= 0 || math.IsNaN(c.FPS) || math.IsInf(c.FPS, 0) {
+			return fail(cf+".fps", "must be > 0, got %v", c.FPS)
+		}
+		if c.SupportJoint == "" {
+			return fail(cf+".support_joint", "is required")
+		}
+		if c.SupportStartFrame < 0 {
+			return fail(cf+".support_start_frame", "must be >= 0, got %d", c.SupportStartFrame)
+		}
+		if c.SupportEndFrame < c.SupportStartFrame {
+			return fail(cf+".support_end_frame", "must be >= support_start_frame, got %d", c.SupportEndFrame)
+		}
+		if c.FootJoint == "" {
+			return fail(cf+".foot_joint", "is required")
+		}
+		if c.BallJoint == "" {
+			return fail(cf+".ball_joint", "is required")
+		}
+		if c.FootRadius < 0 || math.IsNaN(c.FootRadius) || math.IsInf(c.FootRadius, 0) {
+			return fail(cf+".foot_radius", "must be >= 0, got %v", c.FootRadius)
+		}
+		if c.BallRadius < 0 || math.IsNaN(c.BallRadius) || math.IsInf(c.BallRadius, 0) {
+			return fail(cf+".ball_radius", "must be >= 0, got %v", c.BallRadius)
+		}
+		if c.ImpactFrame < 0 {
+			return fail(cf+".impact_frame", "must be >= 0, got %d", c.ImpactFrame)
+		}
+		if c.Tolerance <= 0 || math.IsNaN(c.Tolerance) || math.IsInf(c.Tolerance, 0) {
+			return fail(cf+".tolerance", "must be > 0, got %v", c.Tolerance)
+		}
 	}
 
-	if len(p.Expectations.Props) == 0 {
-		return fail("expectations.props", "at least one prop expectation is required")
-	}
 	for i, e := range p.Expectations.Props {
 		f := fmt.Sprintf("expectations.props[%d]", i)
 		if e.AssetID == "" {
@@ -756,44 +749,48 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 
 	// Contact timing: parse the same bake and measure twice, requiring a
 	// clean declared contact and identical measurements.
-	contactExp := pkg.Expectations.Contact
-	contactBody, ok := assetBytes[contactExp.AssetID]
-	if !ok {
-		return nil, fail("expectations.contact.asset_id", "missing asset %q", contactExp.AssetID)
-	}
-	measureContact := func() (*ContactReport, error) {
-		if err := CheckRigidBake(contactBody); err != nil {
-			return nil, fail("expectations.contact.asset_id", "contact asset %q: %v", contactExp.AssetID, err)
+	var contact *PackageContactReport
+	if contactExp := pkg.Expectations.Contact; contactExp != nil {
+		contactBody, ok := assetBytes[contactExp.AssetID]
+		if !ok {
+			return nil, fail("expectations.contact.asset_id", "missing asset %q", contactExp.AssetID)
 		}
-		motion, err := ParseMotion(contactBody)
+		measureContact := func() (*ContactReport, error) {
+			if err := CheckRigidBake(contactBody); err != nil {
+				return nil, fail("expectations.contact.asset_id", "contact asset %q: %v", contactExp.AssetID, err)
+			}
+			motion, err := ParseMotion(contactBody)
+			if err != nil {
+				return nil, fail("expectations.contact.asset_id", "contact asset %q is not a parseable motion bake: %v", contactExp.AssetID, err)
+			}
+			r, err := MeasureContact(motion, ContactQuery{
+				Take: contactExp.Take, FPS: contactExp.FPS,
+				SupportJoint: contactExp.SupportJoint, SupportStartFrame: contactExp.SupportStartFrame, SupportEndFrame: contactExp.SupportEndFrame,
+				FootJoint: contactExp.FootJoint, BallJoint: contactExp.BallJoint,
+				FootRadius: contactExp.FootRadius, BallRadius: contactExp.BallRadius,
+				ImpactFrame: contactExp.ImpactFrame, Tolerance: contactExp.Tolerance,
+			})
+			if err != nil {
+				return nil, fail("expectations.contact", "cannot measure contact: %v", err)
+			}
+			return r, nil
+		}
+		contactReport, err := measureContact()
 		if err != nil {
-			return nil, fail("expectations.contact.asset_id", "contact asset %q is not a parseable motion bake: %v", contactExp.AssetID, err)
+			return nil, err
 		}
-		r, err := MeasureContact(motion, ContactQuery{
-			Take: contactExp.Take, FPS: contactExp.FPS,
-			SupportJoint: contactExp.SupportJoint, SupportStartFrame: contactExp.SupportStartFrame, SupportEndFrame: contactExp.SupportEndFrame,
-			FootJoint: contactExp.FootJoint, BallJoint: contactExp.BallJoint,
-			FootRadius: contactExp.FootRadius, BallRadius: contactExp.BallRadius,
-			ImpactFrame: contactExp.ImpactFrame, Tolerance: contactExp.Tolerance,
-		})
+		if !contactReport.Clean() {
+			return nil, fail("expectations.contact", "contact measurement failed: %s", strings.Join(contactReport.Problems, "; "))
+		}
+		contactSecond, err := measureContact()
 		if err != nil {
-			return nil, fail("expectations.contact", "cannot measure contact: %v", err)
+			return nil, err
 		}
-		return r, nil
-	}
-	contactReport, err := measureContact()
-	if err != nil {
-		return nil, err
-	}
-	if !contactReport.Clean() {
-		return nil, fail("expectations.contact", "contact measurement failed: %s", strings.Join(contactReport.Problems, "; "))
-	}
-	contactSecond, err := measureContact()
-	if err != nil {
-		return nil, err
-	}
-	if !reflect.DeepEqual(contactReport, contactSecond) {
-		return nil, fail("expectations.contact", "contact replay is not deterministic: two measurements differ")
+		if !reflect.DeepEqual(contactReport, contactSecond) {
+			return nil, fail("expectations.contact", "contact replay is not deterministic: two measurements differ")
+		}
+
+		contact = &PackageContactReport{Report: contactReport, AssetID: contactExp.AssetID, Deterministic: true}
 	}
 
 	// Prop inspection: byte-verified GLB parsed and measured through the
@@ -858,7 +855,7 @@ func ReplayPackage(manifestPath, projectDir string) (*PackageReplay, error) {
 	return &PackageReplay{
 		Package: pkg, ManifestPath: manifestAbs, ProjectDir: rootAbs, ScenePath: sceneAbs,
 		Scene: report, Poses: poseReports,
-		Contact: PackageContactReport{Report: contactReport, AssetID: contactExp.AssetID, Deterministic: true},
+		Contact: contact,
 		Props:   propReports, PackageBytes: manifestBytes, SceneBytes: sceneBytes, AssetBytes: assetBytes,
 	}, nil
 }

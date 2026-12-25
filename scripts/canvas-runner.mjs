@@ -514,25 +514,8 @@ function buildHarnessHTML(entryRelUrl) {
 <script type="module">
   import * as recipe from ${JSON.stringify(entryRelUrl)};
 
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function() {
-      a = (a + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  function hashSeed32(seed, frame) {
-    const str = String(seed ?? 0) + ":" + String(frame);
-    let h = 2166136261 >>> 0;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return h >>> 0;
-  }
+  ${hashSeed.toString()}
+  ${createSeededRng.toString()}
 
   window.__facetState = {
     initialized: false,
@@ -581,7 +564,7 @@ function buildHarnessHTML(entryRelUrl) {
 
     window.__facetSetClockMs(0);
     if (typeof recipe.init === "function") {
-      const initRng = mulberry32(hashSeed32(seed, -1));
+      const initRng = createSeededRng(hashSeed(seed, -1));
       await recipe.init(ctx, {
         width,
         height,
@@ -606,7 +589,7 @@ function buildHarnessHTML(entryRelUrl) {
     const st = window.__facetState;
     const t = frame / st.meta.fps;
     window.__facetSetClockMs(t * 1000);
-    const rng = mulberry32(hashSeed32(st.seed, frame));
+    const rng = createSeededRng(hashSeed(st.seed, frame));
     await recipe.renderFrame(st.ctx, {
       frame,
       t,
@@ -875,7 +858,7 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
       const v = await b.send("Browser.getVersion", {});
       browserVersion = v.product || v.userAgent || ""; b.close();
     } catch { /* version stays empty, reported as unknown */ }
-    const pageWs = await getPageWsUrl(browserWs);
+    const pageWs = await getPageWsUrl(browserWs, browserPath);
     cdp = new RawCDPClient(pageWs); cdp.stage = "renderer probe"; await cdp.connect();
     await cdp.send("Runtime.enable");
     const probe = await evalChecked(cdp, WEBGL_PROBE_EXPRESSION, "renderer probe WebGL2 eval");
@@ -888,8 +871,8 @@ export async function probeWebGLRenderer(browserPath, scratchDir) {
       free_scratch_bytes: freeScratchBytes(scratchDir), scratch_dir: scratchDir || os.tmpdir(),
       capability: probe?.ok && backend === "software" ? "webgl2-software" : "unsupported",
     };
-    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}); install Facet's browser component or use a Chromium build with SwiftShader — hardware rendering is never used silently`);
-    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software; refusing silent hardware/unknown rendering — use a Chromium build where SwiftShader is available`);
+    if (!probe?.ok) throw new Error(`WebGL2 software renderer unavailable (${probe?.error || "draw/readback failed"}). ${browserRecovery(browserPath)}`);
+    if (backend !== "software") throw new Error(`WebGL2 backend is ${backend} (${report.renderer || "unknown renderer"}), not verified software. ${browserRecovery(browserPath)}`);
     return report;
   } finally { cdp?.close(); chrome.cleanup(); }
 }
@@ -935,6 +918,14 @@ export function chromiumTempProfile() {
   return { profileRoot, userDataDir };
 }
 
+function browserRecovery(browserPath) {
+  const override = ["REMOTION_BROWSER_EXECUTABLE", "PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH"]
+    .find((name) => process.env[name] === browserPath);
+  return override
+    ? `Run \`facet install browser --force\`, clear ${override}, and retry.`
+    : "Run `facet install browser --force` and retry.";
+}
+
 function launchChromium(browserPath, cpuMode = false) {
   const { profileRoot, userDataDir } = chromiumTempProfile();
   const args = chromiumLaunchArgs(cpuMode, userDataDir);
@@ -943,8 +934,12 @@ function launchChromium(browserPath, cpuMode = false) {
   let stderr = "";
 
   const wsUrlPromise = new Promise((resolve, reject) => {
+    const startupFailed = (reason) => {
+      const details = stderr.trim().slice(-800);
+      reject(new Error(`Chromium could not start headless capture. ${browserRecovery(browserPath)} ${reason}${details ? `: ${details}` : ""}`));
+    };
     const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for Chromium CDP endpoint. stderr: ${stderr.slice(-800)}`));
+      startupFailed("Timed out waiting for the browser's DevTools endpoint");
     }, 20000);
 
     const onData = (chunk) => {
@@ -960,11 +955,11 @@ function launchChromium(browserPath, cpuMode = false) {
     proc.stdout.on("data", onData);
     proc.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      startupFailed(err.message);
     });
-    proc.on("exit", (code) => {
+    proc.on("exit", (code, signal) => {
       clearTimeout(timer);
-      reject(new Error(`Chromium exited early with code ${code}. stderr: ${stderr.slice(-800)}`));
+      startupFailed(`The browser exited before DevTools was ready (${signal || `code ${code}`})`);
     });
   });
 
@@ -987,7 +982,7 @@ function launchChromium(browserPath, cpuMode = false) {
   return { proc, wsUrlPromise, cleanup };
 }
 
-async function getPageWsUrl(browserWsUrl) {
+async function getPageWsUrl(browserWsUrl, browserPath) {
   const u = new URL(browserWsUrl);
   const listUrl = `http://${u.hostname}:${u.port}/json/list`;
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -1008,7 +1003,7 @@ async function getPageWsUrl(browserWsUrl) {
     } catch { /* retry briefly */ }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error("No page target found in Chromium");
+  throw new Error(`No capture page found in Chromium. ${browserRecovery(browserPath)}`);
 }
 
 async function evalChecked(cdp, expression, stage = "") {
@@ -1035,6 +1030,7 @@ async function captureFramesPass({
   config,
   onReady,
   onFrameBuffer,
+  hashFrames = true,
   stage = "render",
   onProgress,
 }) {
@@ -1045,7 +1041,7 @@ async function captureFramesPass({
 
   try {
     const browserWs = await chrome.wsUrlPromise;
-    const pageWs = await getPageWsUrl(browserWs);
+    const pageWs = await getPageWsUrl(browserWs, browserPath);
     cdp = new RawCDPClient(pageWs);
     cdp.stage = stage;
     await cdp.connect();
@@ -1168,9 +1164,11 @@ async function captureFramesPass({
         // are receipts that must stay comparable across versions.
       }, `${stage} frame ${frame} Page.captureScreenshot`);
       const pngBuf = Buffer.from(shot.data, "base64");
-      const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
-      const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
-      hashes.push({ frame, sha256, md5 });
+      if (hashFrames) {
+        const sha256 = crypto.createHash("sha256").update(pngBuf).digest("hex");
+        const md5 = crypto.createHash("md5").update(pngBuf).digest("hex");
+        hashes.push({ frame, sha256, md5 });
+      }
       if (frame === 0) {
         posterStats = await evalChecked(cdp, "window.__facetFrameStats()", `${stage} frame 0 stats`);
       }
@@ -1190,7 +1188,7 @@ async function captureFramesPass({
       throw new Error(`Recipe runtime error: ${consoleErrors[0]}`);
     }
 
-    return { meta: validated, hashes, posterStats };
+    return { meta: validated, hashes, posterStats, doneFrames };
   } finally {
     cdp?.close();
     chrome.cleanup();
@@ -1397,6 +1395,7 @@ export async function runCanvasComposition(opts) {
         origin,
         config,
         stage: "render",
+        hashFrames: !!opts.determinismCheck,
         onProgress: opts.onProgress,
         selectFrames: (meta) => {
           effectiveMeta = meta;
@@ -1421,7 +1420,7 @@ export async function runCanvasComposition(opts) {
         onFrameBuffer: (buf) => enc.writeFrame(buf),
       });
       if (opts.onProgress) {
-        opts.onProgress({ stage: "encode", done: pass.hashes.length, total: pass.hashes.length });
+        opts.onProgress({ stage: "encode", done: pass.doneFrames, total: pass.doneFrames });
       }
       await enc.finish();
     } catch (err) {
@@ -1440,10 +1439,10 @@ export async function runCanvasComposition(opts) {
       total_frames: effectiveMeta.totalFrames,
       from_frame: slice.fromFrame,
       to_frame: slice.toFrame,
-      rendered_frames: pass.hashes.length,
-      frame_hashes: pass.hashes,
+      rendered_frames: pass.doneFrames,
     };
     if (determinismResult) {
+      result.frame_hashes = pass.hashes;
       result.determinism_check = determinismResult;
     }
     collectPoster(pass.posterStats);

@@ -1,6 +1,6 @@
 # Composition modes and runtimes
 
-Four settings decide how a video is built. The director proposes them at the `proposal` stage, the operator approves them, and `edit_decisions` carries them unchanged to the render. Changing one later is a change of plan: ask first.
+For a standalone recipe, use `canvas_compose` directly (see Recipe routes below). For a timeline, use the following settings in `edit_decisions` as appropriate.
 
 | Setting | Values | Decides |
 |---|---|---|
@@ -26,35 +26,8 @@ Four settings decide how a video is built. The director proposes them at the `pr
 | A music piece cut on the beat | `hyperframes` | the music-to-video workflow |
 | A synthetic terminal or interface demo | either | `terminal_scene` for terminals; HyperFrames for other interface chrome |
 | Cutting and joining footage, no composed graphics | `ffmpeg` | a composition engine adds nothing |
-| The chosen runtime is not installed | stop | ask; never substitute another |
 
-Don't default to Remotion for motion graphics that HTML and GSAP express better, or to HyperFrames for briefs the stock scenes already cover.
-
-## Present both
-
-When Remotion and HyperFrames are both installed, present both before locking `render_runtime`, whatever the pipeline usually uses:
-
-1. For each, one sentence on what it does best for this brief and one honest trade-off. Add FFmpeg when the brief is footage cutting.
-2. Your recommendation, tied to the delivery promise and the visual approach.
-3. Wait for the choice. Record the options and the choice in the `proposal_packet`.
-
-> **Remotion:** your three growth numbers become stock stat cards and a line chart, with word captions. Trade-off: stock motion; it looks like a good explainer, not a launch film.
->
-> **HyperFrames:** hand-built kinetic type and transitions around the product shots. Trade-off: every scene is written from scratch, so it takes longer and needs more review rounds.
->
-> I recommend HyperFrames: the promise is a motion-led launch, and three numbers are easy to animate by hand.
-
-When only one is installed, say so: "HyperFrames is not installed here, so I'll use Remotion."
-
-## Motion-required briefs
-
-Trailers, teasers, hype edits, launch reels and every `motion_led` promise depend on real motion:
-
-- Confirm the runtime works before the proposal is approved.
-- Never turn the piece into stills with camera moves, an animatic or a slideshow, or drop to FFmpeg when that turns moving shots into stills, without the operator's agreement.
-- Never swap runtimes silently: if HyperFrames was chosen and fails, don't render with Remotion instead.
-- When a runtime, a render or clip generation fails, stop and report: what was attempted, what failed, whether it is setup, provider access, a tool fault or the design, the options, and your recommendation.
-- Spend nothing on a downgraded version unless the operator accepts it as an animatic or proof of concept.
+Choose an available runtime that fits. Discuss the choice when it affects an agreed requirement, cost or quality. If a tool fails, use an equivalent route where possible and disclose material changes. Ask before changing a requested engine, sending private assets elsewhere or substituting stills for promised motion. Each paid call needs explicit consent.
 
 ## Templated or atelier
 
@@ -66,19 +39,7 @@ Trailers, teasers, hype edits, launch reels and every `motion_led` promise depen
 | Right for | batches, language variants, drafts, internal clips | hero work: marketing, launches, brand pieces, an explainer that must impress |
 | Rendered by | `video_compose` with `cuts` (or `scenes`) and a `renderer_family` | `video_compose` with `bespoke` (Remotion), or `hyperframes_compose` with a HyperFrames workspace |
 
-Recommend atelier for hero work and say what it costs, so the operator opts in knowingly; when hero work stays templated, record why. HyperFrames has no stock scene catalogue, so `hyperframes` always goes with `atelier`. Remotion does both.
-
-## Atelier: how to build it
-
-Reuse engine knowledge, never creative components: how the engine seeks a timeline is knowledge; how an earlier video looked is not.
-
-1. **Art direction for this subject.** The taste profile (`guidance/craft/taste-direction.md`), then palette, type, motion character, layout system and one signature device (`guidance/vendor/visual-style/SKILL.md`), written into the project before any code. If it resembles an earlier piece, keep looking.
-2. **Each scene its own composition:** a primary subject different from its neighbours', a job no other beat does, a different layout, scale or motion register. The signature device appears in one or two beats, not in every scene. Two scenes with the same primary subject: re-plan.
-3. **Motion from principles:** anticipation, follow-through, slow in and out, arcs; easing as emotion, timing as weight (`guidance/vendor/hyperframes-creative/references/motion-principles.md`). At least three different easings across the piece.
-4. **No frozen looks:** no stock scene types, registry blocks used as whole scenes, or components from earlier projects. A block can be an ingredient (a grain overlay, a transition), never the scene.
-5. **Captions or on-screen text, one role:** when a scene shows the words being spoken, don't caption them too.
-6. **Render** through the runtime's atelier path (`guidance/runtimes/remotion.md`, `guidance/runtimes/hyperframes.md`).
-7. **Distinctness review** before the final render: could this be any other product's video? Does it reuse an earlier look? If so, back to step 1.
+Remotion supports both approaches. HyperFrames uses `atelier`. Reuse a recipe, layout or visual language where it suits the brief. For bespoke work, choose a subject, type, color and motion that serve the audience. Use `guidance/runtimes/remotion.md` or `guidance/runtimes/hyperframes.md` for how to build it.
 
 ## Renderer families (templated)
 

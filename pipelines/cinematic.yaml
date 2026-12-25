@@ -263,7 +263,7 @@ stages:
       - The grade is consistent across sources and does not damage faces or text
       - Audio dynamics are controlled and dialogue intelligible
       - Motion-required delivery was preserved; no still-image fallback
-      - The runtime used is the runtime locked at the proposal
+      - The result honors any explicit runtime requirement
     success:
       - render_report with the output path, profile and duration
     notes: |

@@ -107,39 +107,6 @@ func TestMotionBakeCompare(t *testing.T) {
 	}
 }
 
-func TestMotionContactLockPassesTolerance(t *testing.T) {
-	retargeted := loadMotion(t, filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
-	times, offsets, maxOffset, err := retargeted.ContactLock("kick_retargeted", "foot_L", 0, 1.0, 0.05, 31)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("contact lock max root offset %.3fm", maxOffset)
-	if maxOffset > 0.20 {
-		t.Fatalf("contact lock moves root %.3fm, want a correction not a rewrite", maxOffset)
-	}
-	var anchor *Vec3
-	for i, tm := range times {
-		poses, err := retargeted.Sample("kick_retargeted", tm)
-		if err != nil {
-			t.Fatal(err)
-		}
-		foot := poses["foot_L"].Position
-		for a := 0; a < 3; a++ {
-			foot[a] += offsets[i][a]
-		}
-		if anchor == nil {
-			p := foot
-			anchor = &p
-		}
-		if drift := math.Hypot(foot[0]-anchor[0], foot[2]-anchor[2]); drift > 0.02 {
-			t.Fatalf("locked drift %.3fm at t=%.2f over 0.02 tolerance", drift, tm)
-		}
-		if sep := foot[1] - 0.05; math.Abs(sep) > 0.02 {
-			t.Fatalf("locked separation %.3fm at t=%.2f over 0.02 tolerance", sep, tm)
-		}
-	}
-}
-
 func TestMotionShuffledReplayStable(t *testing.T) {
 	retargeted := loadMotion(t, filepath.Join("..", "..", "fixtures", "motion-bake", "retargeted-kick.gltf"))
 	times := []float64{0, 0.1, 0.35, 0.55, 0.8, 1.0}

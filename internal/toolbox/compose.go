@@ -68,12 +68,13 @@ type composeRequest struct {
 	RenderWidth, RenderHeight int `json:"-"`
 
 	Operation         string                `json:"operation,omitempty"`
+	RenderRuntime     string                `json:"render_runtime,omitempty"`
 	InputPath         string                `json:"input_path,omitempty"`
 	OutputPath        string                `json:"output_path,omitempty"`
 	Output            string                `json:"output,omitempty"`
 	CompositionID     string                `json:"composition_id,omitempty"`
 	Composition       string                `json:"composition,omitempty"`
-	Cuts              []map[string]any      `json:"cuts,omitempty"`
+	Cuts              []composeCut          `json:"cuts,omitempty"`
 	Overlays          []composeOverlay      `json:"overlays,omitempty"`
 	Captions          any                   `json:"captions,omitempty"`
 	Audio             any                   `json:"audio,omitempty"`
@@ -89,6 +90,9 @@ type composeRequest struct {
 	Profile           string                `json:"profile,omitempty"`
 	RemotionTimeoutMS int                   `json:"remotion_timeout_ms,omitempty"`
 	TimeoutSeconds    int                   `json:"timeout_seconds,omitempty"`
+	Width             *int                  `json:"width,omitempty"`
+	Height            *int                  `json:"height,omitempty"`
+	FPS               *float64              `json:"fps,omitempty"`
 	RawProps          map[string]any        `json:"-"`
 	// LoudnessTarget is the LUFS the rendered audio is normalised to; zero
 	// leaves it as rendered.
@@ -143,37 +147,45 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 			return doVideoComposeContext(ctx, op, encoded)
 		}
 	}
-	// First check if payload is direct Remotion props or Scene Plan JSON
 	var rawMap map[string]any
 	if err := json.Unmarshal(data, &rawMap); err == nil && rawMap != nil {
-		// Edit decisions for the Remotion runtime render as composer props.
-		if edit, ok := rawMap["edit_decisions"].(map[string]any); ok && remotionDecisions(edit) {
-			rawMap = editDecisionsProps(rawMap, edit)
+		edit, _ := rawMap["edit_decisions"].(map[string]any)
+		renderer, err := composeRenderRuntime(rawMap["render_runtime"], edit["render_runtime"])
+		if err != nil {
+			return nil, nil, err
 		}
-		// 1. Composer props: top-level cuts, or a composition chosen by name
-		// or renderer family.
-		if _, hasCuts := rawMap["cuts"]; hasCuts || composerRequest(rawMap) {
-			return doComposerRender(ctx, op, rawMap)
-		}
-		// 2. A scene plan (top-level "scenes" with start_seconds/end_seconds):
-		// each scene becomes a cut by renaming its timings and carrying every
-		// other field through, then renders like direct cuts.
-		if rawScenes, hasScenes := rawMap["scenes"]; hasScenes {
-			scenesRaw, ok := rawScenes.([]any)
-			if !ok || len(scenesRaw) == 0 {
-				return nil, nil, failure("invalid_request", "scenes must be a nonempty array", nil)
+		switch renderer {
+		case "ffmpeg":
+			if _, hasScenes := rawMap["scenes"]; hasScenes || composerRequest(rawMap) || composerRequest(edit) {
+				return nil, nil, failure("invalid_request", "render_runtime ffmpeg takes media cuts, not scenes or a Remotion composition", nil)
 			}
-			scenes, err := explainerCutsFromAny(scenesRaw, "scene")
-			if err != nil {
-				return nil, nil, err
+		default:
+			// Explicit FFmpeg requests bypass the implicit Remotion route for
+			// top-level cuts. Keep that route for existing composer requests.
+			if _, hasFamily := edit["renderer_family"]; edit != nil && (renderer == "remotion" || hasFamily) {
+				rawMap = editDecisionsProps(rawMap, edit)
 			}
-			cuts := make([]any, 0, len(scenes))
-			for _, scene := range scenes {
-				cuts = append(cuts, mapSceneToCut(scene))
+			if _, hasCuts := rawMap["cuts"]; hasCuts || composerRequest(rawMap) {
+				return doComposerRender(ctx, op, rawMap)
 			}
-			delete(rawMap, "scenes")
-			rawMap["cuts"] = cuts
-			return doComposerRender(ctx, op, rawMap)
+			// A scene plan uses start_seconds/end_seconds rather than cut timings.
+			if rawScenes, hasScenes := rawMap["scenes"]; hasScenes {
+				scenesRaw, ok := rawScenes.([]any)
+				if !ok || len(scenesRaw) == 0 {
+					return nil, nil, failure("invalid_request", "scenes must be a nonempty array", nil)
+				}
+				scenes, err := explainerCutsFromAny(scenesRaw, "scene")
+				if err != nil {
+					return nil, nil, err
+				}
+				cuts := make([]any, 0, len(scenes))
+				for _, scene := range scenes {
+					cuts = append(cuts, mapSceneToCut(scene))
+				}
+				delete(rawMap, "scenes")
+				rawMap["cuts"] = cuts
+				return doComposerRender(ctx, op, rawMap)
+			}
 		}
 	}
 
@@ -185,25 +197,37 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 	if operation == "" {
 		operation = "compose"
 	}
+	var nestedRuntime string
+	if r.EditDecisions != nil {
+		nestedRuntime = r.EditDecisions.RenderRuntime
+	}
+	renderer, err := composeRenderRuntime(r.RenderRuntime, nestedRuntime)
+	if err != nil {
+		return nil, nil, err
+	}
+	cutting := operation == "compose" || operation == "render"
+	if (renderer == "ffmpeg" && operation == "remotion_render") || (renderer == "remotion" && !cutting && operation != "remotion_render") {
+		return nil, nil, failure("invalid_request", "operation "+operation+" conflicts with render_runtime "+renderer, nil)
+	}
+	if r.Cuts != nil && r.EditDecisions != nil && r.EditDecisions.Cuts != nil {
+		return nil, nil, failure("invalid_request", "use either cuts or edit_decisions.cuts, not both", nil)
+	}
+	if !cutting && (r.Cuts != nil || renderer == "ffmpeg" && r.EditDecisions != nil && r.EditDecisions.Cuts != nil) {
+		return nil, nil, failure("invalid_request", "FFmpeg cuts require operation compose or render", nil)
+	}
+	if err := r.applyFFmpegSize(cutting && renderer != "remotion"); err != nil {
+		return nil, nil, err
+	}
 	if err := r.passageOptions.validate(); err != nil {
 		return nil, nil, err
 	}
-	if r.passageOptions.enabled() && operation != "compose" && operation != "render" && operation != "remotion_render" {
+	if r.passageOptions.enabled() && !cutting && operation != "remotion_render" {
 		return nil, nil, failure("invalid_request", "passage options require a render operation", nil)
 	}
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 600)
 	if err != nil {
 		return nil, nil, err
 	}
-	// HyperFrames renders an HTML workspace of its own and reaches the
-	// network for the scripts that workspace loads. video_compose declares
-	// neither effect, and the edit decisions here would not reach that
-	// workspace anyway, so the runtime is offered only through
-	// hyperframes_compose, where both are declared.
-	if r.EditDecisions != nil && strings.EqualFold(strings.TrimSpace(r.EditDecisions.RenderRuntime), "hyperframes") {
-		return nil, nil, failure("invalid_request", "render_runtime hyperframes is served by the hyperframes_compose tool; call it directly", nil)
-	}
-
 	if op == "estimate" {
 		return estimateResult([]string{"video_compose_" + operation}), nil, nil
 	}
@@ -212,8 +236,8 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 
 	switch operation {
 	case "compose", "render":
-		if r.EditDecisions == nil || len(r.EditDecisions.Cuts) == 0 {
-			return nil, nil, failure("invalid_request", "edit_decisions with cuts required", nil)
+		if cuts, _ := r.mediaCuts(); len(cuts) == 0 {
+			return nil, nil, failure("invalid_request", "provide media cuts in cuts (with render_runtime ffmpeg) or edit_decisions.cuts", nil)
 		}
 		outPath := r.OutputPath
 		if outPath == "" {
@@ -226,8 +250,7 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 			return nil, nil, err
 		}
 
-		runtime := strings.ToLower(r.EditDecisions.RenderRuntime)
-		if runtime == "remotion" {
+		if renderer == "remotion" {
 			return doRemotionRenderContext(ctx, r, outPath, tmo)
 		}
 
@@ -236,8 +259,9 @@ func doVideoComposeContext(ctx context.Context, op string, data []byte) (any, []
 		}
 		return renderPassageShapes(outPath, r.passageOptions, func(shape, output string) (any, []string, error) {
 			render := r
-			dims := passageShapes[shape]
-			render.RenderWidth, render.RenderHeight = dims[0], dims[1]
+			if dims, ok := passageShapes[shape]; ok {
+				render.RenderWidth, render.RenderHeight = dims[0], dims[1]
+			}
 			return renderPostprocessedPassage(ctx, tmo, output, r.passageOptions, func(temp string) (any, []string, error) {
 				return doFFmpegComposeContext(ctx, render, temp, tmo)
 			})
@@ -374,19 +398,49 @@ func doFFmpegCompose(r composeRequest, outPath string, tmo time.Duration) (any, 
 	return doFFmpegComposeContext(context.Background(), r, outPath, tmo)
 }
 
+func (r *composeRequest) applyFFmpegSize(cutting bool) error {
+	if !cutting && (r.Width != nil || r.Height != nil || r.FPS != nil) {
+		return failure("invalid_request", "width, height and fps on the FFmpeg route require operation compose or render", nil)
+	}
+	if r.FPS != nil && *r.FPS <= 0 {
+		return failure("invalid_request", "fps must be positive", nil)
+	}
+	if r.Width == nil && r.Height == nil {
+		return nil
+	}
+	if r.Width == nil || r.Height == nil || *r.Width < 2 || *r.Height < 2 || *r.Width%2 != 0 || *r.Height%2 != 0 {
+		return failure("invalid_request", "width and height must be supplied together as even integers of at least 2", nil)
+	}
+	if len(r.Shapes) > 0 {
+		return failure("invalid_request", "use width and height for one output size or shapes for aspect-ratio variants, not both", nil)
+	}
+	r.RenderWidth, r.RenderHeight = *r.Width, *r.Height
+	return nil
+}
+
+func (r composeRequest) mediaCuts() ([]composeCut, string) {
+	if r.Cuts != nil {
+		return r.Cuts, "cuts"
+	}
+	if r.EditDecisions != nil {
+		return r.EditDecisions.Cuts, "edit_decisions.cuts"
+	}
+	return nil, "edit_decisions.cuts"
+}
+
 // ffmpegCutSource picks the file to cut for one edit decision. A cut without
 // its own source uses the request's top-level input_path, which is the field a
 // caller naturally sets for a single-file render. When neither names a file,
 // the error says which cut is missing what instead of the generic
 // "input path is required".
-func ffmpegCutSource(cut composeCut, inputPath string, index int) (string, error) {
+func ffmpegCutSource(cut composeCut, inputPath, cutsField string, index int) (string, error) {
 	if src := strings.TrimSpace(cut.Source); src != "" {
 		return src, nil
 	}
 	if src := strings.TrimSpace(inputPath); src != "" {
 		return src, nil
 	}
-	field := fmt.Sprintf("edit_decisions.cuts[%d].source", index)
+	field := fmt.Sprintf("%s[%d].source", cutsField, index)
 	return "", failure("invalid_request", field+" is required", map[string]any{"field": field, "index": index})
 }
 
@@ -399,16 +453,19 @@ func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath strin
 	}
 	defer os.RemoveAll(tempDir)
 
-	cuts := r.EditDecisions.Cuts
+	cuts, cutsField := r.mediaCuts()
 	tempSegments := make([]string, len(cuts))
 	targetW, targetH := 1920, 1080
 	if r.RenderWidth > 0 && r.RenderHeight > 0 {
 		targetW, targetH = r.RenderWidth, r.RenderHeight
 	}
-	targetFPS := 30.0
+	targetFPS := "30"
+	if r.FPS != nil {
+		targetFPS = strconv.FormatFloat(*r.FPS, 'f', -1, 64)
+	}
 
 	for i, cut := range cuts {
-		src, err := ffmpegCutSource(cut, r.InputPath, i)
+		src, err := ffmpegCutSource(cut, r.InputPath, cutsField, i)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -422,7 +479,7 @@ func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath strin
 			dur = 1.0
 		}
 		segFile := filepath.Join(tempDir, fmt.Sprintf("seg_%04d.mp4", i))
-		vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%s,format=yuv420p", targetW, targetH, targetW, targetH, formatFloat(targetFPS))
+		vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%s,format=yuv420p", targetW, targetH, targetW, targetH, targetFPS)
 
 		p, _, err := probeContext(ctx, src)
 		if err != nil {
@@ -458,7 +515,7 @@ func doFFmpegComposeContext(ctx context.Context, r composeRequest, outPath strin
 	finalIn := concatOut
 	cmdArgs := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", finalIn}
 	subPath := r.SubtitlePath
-	if subPath == "" && r.EditDecisions.Subtitles.Enabled && r.EditDecisions.Subtitles.Source != "" {
+	if subPath == "" && r.EditDecisions != nil && r.EditDecisions.Subtitles.Enabled {
 		subPath = r.EditDecisions.Subtitles.Source
 	}
 

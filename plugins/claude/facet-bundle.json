@@ -46,7 +46,6 @@
     "recipe_install",
     "recipe_search",
     "reference_analyze",
-    "scene3d_contact",
     "scene3d_inspect",
     "scene3d_prepare",
     "scene3d_replay",
@@ -104,10 +103,10 @@
     },
     {
       "path": "skills/facet/SKILL.md",
-      "bytes": 14234,
-      "digest": "sha256:793b65f1590452768f8002d97598696b755070bc84985d7cd590fc6201c7d5d4",
+      "bytes": 5810,
+      "digest": "sha256:f3d50d0d2e825d5b0fae999daa31008990caa35efc309a757d29acc0e063c6d6",
       "kind": "skill"
     }
   ],
-  "bundle_digest": "sha256:234f6a28bffa2aba30a3b5e00bf05922af88132950a4fdda9b21e191974fd1de"
+  "bundle_digest": "sha256:60257f4ea692adea0aaedd2f5121d29353a3c28298c75264054de776409884ed"
 }

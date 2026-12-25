@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mockRegistry is a loopback registry: an index.json plus one archive per
@@ -254,6 +255,25 @@ func TestSearchFindsByTitleSummaryAndTag(t *testing.T) {
 	}
 }
 
+func TestSearchFindsKeywordsWhenPhraseIsAbsent(t *testing.T) {
+	client, _ := setupMock(t)
+	ctx := context.Background()
+	found, err := client.Search(ctx, SearchOptions{Query: "product launch kinetic title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != "kinetic-title" {
+		t.Fatalf("keyword search = %v, want [kinetic-title]", ids(found))
+	}
+	found, err = client.Search(ctx, SearchOptions{Query: "product launch kinetic title", Contract: ContractCanvasFrame})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 0 {
+		t.Fatalf("keyword search with canvas filter = %v, want none", ids(found))
+	}
+}
+
 // A search matches the pack too: the pack id is what install takes, so
 // searching for it must find its recipes instead of saying none match
 // (F-D-2).
@@ -329,6 +349,31 @@ func TestDescribeRecipeAndPack(t *testing.T) {
 	}
 }
 
+func TestInstalledRecipeAfterUpgrade(t *testing.T) {
+	t.Setenv("FACET_HOME", t.TempDir())
+	installed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	add := func(pack, version string, at time.Time) string {
+		t.Helper()
+		dir := InstallDir(pack, version)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeReceipt(dir, receipt{Pack: pack, Version: version, Recipes: []string{"quick-hook"}, InstalledAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "quick-hook")
+	}
+	add("launch", "0.2.2", installed)
+	want := add("launch", "0.2.3", installed.Add(100*time.Millisecond))
+	if got, err := InstalledDir("quick-hook"); err != nil || got != want {
+		t.Fatalf("lookup after upgrade = %q, %v; want %q", got, err, want)
+	}
+	add("other-pack", "0.1.0", installed)
+	if _, err := InstalledDir("quick-hook"); err == nil || !strings.Contains(err.Error(), "multiple packs") {
+		t.Fatalf("duplicate recipe across packs = %v", err)
+	}
+}
+
 func TestInstallVerifyAndRemove(t *testing.T) {
 	client, _ := setupMock(t)
 	ctx := context.Background()
@@ -373,8 +418,12 @@ func TestInstallVerifyAndRemove(t *testing.T) {
 		t.Fatalf("list installed = %+v, want [editorial-explainer]", installed)
 	}
 
-	// Describe now reports installed, and info reads the full manifest.
-	d, err := client.Describe(ctx, "step-pipeline")
+	if dir, err := InstalledDir("rough-map"); err != nil || dir != filepath.Join(res.Dir, "rough-map") {
+		t.Fatalf("local recipe lookup = %q, %v", dir, err)
+	}
+	// Installed info works without a reachable registry.
+	offline := Client{RegistryURL: "offline://no-registry"}
+	d, err := offline.Describe(ctx, "step-pipeline")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,6 +461,9 @@ func TestInstallVerifyAndRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(res.Dir); !os.IsNotExist(err) {
 		t.Fatalf("install dir still exists after remove: %v", err)
+	}
+	if _, err := InstalledDir("rough-map"); err == nil {
+		t.Fatal("removed recipe still resolves")
 	}
 	if _, err := Remove("editorial-explainer", ""); err == nil {
 		t.Fatal("removing an uninstalled pack succeeded")

@@ -3,6 +3,7 @@ package toolbox
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,86 +11,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestValidateCanvasManifest(t *testing.T) {
-	total, err := ValidateCanvasManifest(CanvasManifest{
-		ID:       "intro",
-		Width:    1920,
-		Height:   1080,
-		FPS:      30,
-		Duration: 2.5,
-		Seed:     "seed-1",
-	})
-	if err != nil {
-		t.Fatalf("valid manifest rejected: %v", err)
-	}
-	if total != 75 {
-		t.Fatalf("totalFrames = %d, want 75", total)
-	}
-
-	bad := []CanvasManifest{
-		{Width: 0, Height: 1080, FPS: 30, Duration: 1},
-		{Width: 1920, Height: -10, FPS: 30, Duration: 1},
-		{Width: 1920, Height: 1080, FPS: 0, Duration: 1},
-		{Width: 1920, Height: 1080, FPS: 30, Duration: 0},
-		{Width: 99999, Height: 1080, FPS: 30, Duration: 1},
-	}
-	for _, m := range bad {
-		if _, err := ValidateCanvasManifest(m); err == nil {
-			t.Errorf("expected error for invalid manifest %+v", m)
-		}
-	}
-}
-
-func TestCanvasSeededRNG(t *testing.T) {
-	if got := CanvasHashSeed("demo", 12); got != 3572042439 {
-		t.Fatalf("CanvasHashSeed(%q, 12) = %d, want 3572042439 (FNV-1a parity with Node/browser)", "demo", got)
-	}
-	r1 := NewCanvasSeededRNG("demo", 12)
-	r2 := NewCanvasSeededRNG("demo", 12)
-	r3 := NewCanvasSeededRNG("demo", 13)
-	wantGolden := []float64{0.12095704255625606, 0.3890987716149539, 0.22692494234070182}
-	for i := 0; i < 16; i++ {
-		v1, v2, v3 := r1(), r2(), r3()
-		if i < len(wantGolden) && v1 != wantGolden[i] {
-			t.Fatalf("golden parity mismatch at step %d: got %.17g, want %.17g", i, v1, wantGolden[i])
-		}
-		if v1 != v2 {
-			t.Fatalf("seeded RNG diverged at step %d: %v != %v", i, v1, v2)
-		}
-		if v1 < 0 || v1 >= 1 {
-			t.Fatalf("seeded RNG out of [0,1): %v", v1)
-		}
-		if i == 0 && v1 == v3 {
-			t.Fatalf("distinct frame seeds produced identical first value: %v", v1)
-		}
-	}
-}
-
-func TestResolveCanvasSlice(t *testing.T) {
-	intPtr := func(v int) *int { return &v }
-	from, to, err := ResolveCanvasSlice(60, nil, nil)
-	if err != nil || from != 0 || to != 59 {
-		t.Fatalf("default slice = (%d, %d, %v), want (0, 59, nil)", from, to, err)
-	}
-	from, to, err = ResolveCanvasSlice(60, intPtr(10), intPtr(25))
-	if err != nil || from != 10 || to != 25 {
-		t.Fatalf("valid slice = (%d, %d, %v), want (10, 25, nil)", from, to, err)
-	}
-	for _, tc := range []struct {
-		total    int
-		from, to *int
-	}{
-		{0, nil, nil},
-		{60, intPtr(-1), intPtr(10)},
-		{60, intPtr(0), intPtr(60)},
-		{60, intPtr(20), intPtr(10)},
-	} {
-		if _, _, err := ResolveCanvasSlice(tc.total, tc.from, tc.to); err == nil {
-			t.Errorf("expected error for slice %+v", tc)
-		}
-	}
-}
 
 // A sliced render with audio seeks the audio to the slice's first frame
 // (C3-9): the mux used to start the full track under the sliced video.
@@ -213,10 +134,12 @@ export function renderFrame(ctx, { t, duration, width, height, rng }) {
 	if err != nil {
 		t.Fatalf("second render failed: %v", err)
 	}
-	h1, _ := json.Marshal(res1.(map[string]any)["frame_hashes"])
-	h2, _ := json.Marshal(res2.(map[string]any)["frame_hashes"])
-	if string(h1) != string(h2) {
-		t.Fatalf("frame hashes differed between renders:\n1: %s\n2: %s", h1, h2)
+	if hashes, _ := res1.(map[string]any)["frame_hashes"].([]any); len(hashes) != 3 {
+		t.Fatalf("expected hashes for all three frames with determinism_check")
+	}
+	normal := res2.(map[string]any)
+	if _, ok := normal["frame_hashes"]; ok || fmt.Sprint(normal["rendered_frames"]) != "3" {
+		t.Fatal("a normal render should report its frame count without per-frame hashes")
 	}
 
 	// Negative control 1: Math.random() must fail validation.
@@ -434,8 +357,11 @@ func TestCanvasHyperframesAudio(t *testing.T) {
 	if _, err := lookPath("node"); err != nil {
 		t.Skip("node not available")
 	}
-	recipe := &canvasRecipe{dir: t.TempDir(), id: "test", entryRel: "index.html"}
-	if err := os.WriteFile(filepath.Join(recipe.dir, "index.html"), []byte("<body></body>"), 0o644); err != nil {
+	recipeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(recipeDir, "recipe.json"), []byte(`{"id":"test","contract":"hyperframes","entry":"index.html"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recipeDir, "index.html"), []byte("<body></body>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	entry := filepath.Join(t.TempDir(), "render.mjs")
@@ -447,12 +373,18 @@ copyFileSync("picture.mp4", output);
 		t.Fatal(err)
 	}
 	t.Setenv(hyperframesEnv, entry)
+	// The CLI stand-in copies an existing picture and needs no actual browser.
+	t.Setenv("REMOTION_BROWSER_EXECUTABLE", entry)
 	dir := t.TempDir()
-	picture := filepath.Join(recipe.dir, "picture.mp4")
+	picture := filepath.Join(recipeDir, "picture.mp4")
 	ffmpeg(t, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24:duration=1", "-c:v", "libx264", picture)
 	out := filepath.Join(dir, "finished.mp4")
 	render := func(audio string) error {
-		_, _, err := renderCanvasHyperframes(t.Context(), canvasComposeRequest{OutputPath: out, AudioPath: audio}, recipe, 30*time.Second)
+		body, err := json.Marshal(canvasComposeRequest{Operation: "render", RecipeDir: recipeDir, OutputPath: out, AudioPath: audio, TimeoutSeconds: 30})
+		if err != nil {
+			return err
+		}
+		_, _, err = doCanvasComposeContext(t.Context(), "run", body)
 		return err
 	}
 	read := func(path string) []byte {

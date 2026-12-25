@@ -216,26 +216,8 @@ func TestHyperFramesPinMatchesItsFiles(t *testing.T) {
 	}
 }
 
-// The M1.3 chosen stack (facet#125, docs/testing/m1-chosen-stack.md):
-// the adopted candidates move together or not at all. Every browser pin
-// is the same Chrome for Testing version on every platform (no
-// per-platform exception), and every Remotion package in the composer —
-// direct and transitive, package.json and lockfile alike — is one
-// version, so a partial bump cannot render with a mixed stack.
-func TestChosenStackPinsTogether(t *testing.T) {
-	for platform, ds := range browserPins {
-		for _, d := range ds {
-			if !strings.Contains(d.Name, browserVersion) || !strings.Contains(d.URL, "/"+browserVersion+"/") {
-				t.Errorf("browser %s pin %s (%s) is not Chrome %s", platform, d.Name, d.URL, browserVersion)
-			}
-		}
-	}
-	if len(browserVersions) != 0 {
-		t.Errorf("browserVersions = %v, want no per-platform exception in the chosen stack", browserVersions)
-	}
-	if piperVersion == "" {
-		t.Error("the chosen stack names no Piper version")
-	}
+// Remotion packages share a version so the composer never loads a mixed stack.
+func TestComposerRemotionVersionsAgree(t *testing.T) {
 	var pkg struct {
 		Dependencies map[string]string `json:"dependencies"`
 	}

@@ -7,18 +7,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kayiik/facet/internal/facethome"
 )
 
-// DefaultRegistryURL is the registry index the client reads when neither
-// --registry nor FACET_RECIPES_REGISTRY_URL names another one. The
-// kayiik/facet-recipes repository publishes index.json at its root; until it
-// does, the client only works against a registry URL the caller supplies
-// (see kayiik/facet-recipes: the index is still to be published there).
+// DefaultRegistryURL is the recipe index used unless the caller selects a mirror.
 const DefaultRegistryURL = "https://raw.githubusercontent.com/kayiik/facet-recipes/main/index.json"
 
 // EnvRegistryURL names the environment variable that moves the registry.
@@ -105,8 +103,8 @@ func (c *Client) FetchIndex(ctx context.Context) (*Index, error) {
 // SearchOptions narrow a search.
 type SearchOptions struct {
 	// Query matches id, title, summary and tags (case-insensitive substring),
-	// and the pack's id, title and summary too: the pack id is what install
-	// takes, so searching for it must find its recipes.
+	// and the pack's id, title and summary too. If a multi-word query has no
+	// phrase matches, rank recipes by the keywords that match their metadata.
 	Query string
 	// Contract, when set, keeps only recipes on that runtime.
 	Contract Contract
@@ -117,7 +115,8 @@ type SearchOptions struct {
 }
 
 // Search returns the registry's recipe summaries matching opts, best match
-// first: an id or title match outranks a summary or tag match.
+// first: an id or title match outranks a summary or tag match. Multi-word
+// queries with no phrase matches fall back to individual keywords.
 func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, error) {
 	ix, err := c.FetchIndex(ctx)
 	if err != nil {
@@ -136,7 +135,8 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 		Summary
 		score int
 	}
-	var found []scored
+	terms := recipeSearchWords(query)
+	var found, fallback []scored
 	for _, p := range ix.Packs {
 		for _, r := range p.Recipes {
 			if opts.Contract != "" && r.Contract != opts.Contract {
@@ -163,15 +163,32 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 				score = 2
 			case containsFold(r.Tags, query):
 				score = 2
-			default:
-				continue
 			}
 			r.Pack, r.Version = p.ID, p.Version
 			if r.License == "" {
 				r.License = p.License
 			}
-			found = append(found, scored{r, score})
+			if score > 0 {
+				found = append(found, scored{r, score})
+			} else if len(terms) > 1 {
+				// Rank recipe-specific matches ahead of pack-only matches.
+				recipeWords := recipeSearchWords(strings.Join(append([]string{r.ID, r.Title, r.Summary}, r.Tags...), " "))
+				packWords := recipeSearchWords(p.ID + " " + p.Title + " " + p.Summary)
+				for _, term := range terms {
+					if slices.Contains(recipeWords, term) {
+						score += 2
+					} else if slices.Contains(packWords, term) {
+						score++
+					}
+				}
+				if score > 0 {
+					fallback = append(fallback, scored{r, score})
+				}
+			}
 		}
+	}
+	if len(found) == 0 {
+		found = fallback
 	}
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].score != found[j].score {
@@ -189,6 +206,12 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Summary, err
 	return out, nil
 }
 
+func recipeSearchWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
+}
+
 // Detail is what `info` and recipe_describe report: a recipe with the pack
 // that carries it, or a pack with the recipes inside it.
 type Detail struct {
@@ -204,12 +227,25 @@ type Detail struct {
 	Recipes    []Summary `json:"recipes,omitempty"`
 }
 
-// Describe resolves id to a recipe or a pack. A pack id describes the pack;
-// a recipe id describes the recipe and the pack that carries it.
+// Describe prefers the manifest that will actually render, even offline.
+// Use Search for catalogue versions and FindPack for installation.
 func (c *Client) Describe(ctx context.Context, id string) (*Detail, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, fmt.Errorf("a recipe or pack id is required")
+	}
+	local, err := installedRecipe(id)
+	if err != nil {
+		return nil, err
+	}
+	if local != nil {
+		r, err := ReadInstalledRecipe(local.Dir, id)
+		if err != nil {
+			return nil, err
+		}
+		p := Pack{ID: local.Pack, Version: local.Version, License: r.License,
+			SizeBytes: local.SizeBytes, SHA256: local.SHA256, ArchiveURL: local.ArchiveURL}
+		return &Detail{Kind: "recipe", Recipe: r, Pack: p, Installed: true, InstallDir: local.Dir}, nil
 	}
 	ix, err := c.FetchIndex(ctx)
 	if err != nil {
@@ -231,15 +267,6 @@ func (c *Client) Describe(ctx context.Context, id string) (*Detail, error) {
 					Entry: r.Entry,
 					Tags:  r.Tags, Shapes: r.Shapes, DefaultFPS: r.DefaultFPS,
 					License: r.License, Preview: r.Preview,
-				}
-				// The index carries no deps or props_schema: those live in
-				// the installed recipe.json, when installed. Entry comes
-				// from the index when it carries one, else from the
-				// installed manifest, which always names it.
-				if d.Installed {
-					if full, err := ReadInstalledRecipe(d.InstallDir, r.ID); err == nil {
-						d.Recipe = full
-					}
 				}
 				return d, nil
 			}
@@ -306,6 +333,8 @@ type InstalledPack struct {
 	InstalledAt string   `json:"installed_at"`
 	Recipes     []string `json:"recipes"`
 	Dir         string   `json:"dir"`
+
+	installedAt time.Time
 }
 
 // ListInstalled returns every installed pack, newest install first.
@@ -333,11 +362,47 @@ func ListInstalled() ([]InstalledPack, error) {
 		out = append(out, InstalledPack{
 			Pack: r.Pack, Version: r.Version, SHA256: r.SHA256, ArchiveURL: r.ArchiveURL,
 			SizeBytes: r.SizeBytes, InstalledAt: r.InstalledAt.Format(time.RFC3339),
-			Recipes: r.Recipes, Dir: filepath.Join(dir, e.Name()),
+			Recipes: r.Recipes, Dir: filepath.Join(dir, e.Name()), installedAt: r.InstalledAt,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].InstalledAt > out[j].InstalledAt })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].installedAt.After(out[j].installedAt) })
 	return out, nil
+}
+
+// installedRecipe shares lookup between discovery and rendering. Within one
+// pack, the most recent install wins. Different packs must not share an ID.
+func installedRecipe(id string) (*InstalledPack, error) {
+	if !plainName(id) || !filepath.IsLocal(id) || id == "." {
+		return nil, fmt.Errorf("expected a recipe ID, not a path")
+	}
+	packs, err := ListInstalled()
+	if err != nil {
+		return nil, err
+	}
+	var match *InstalledPack
+	for i := range packs {
+		if !slices.Contains(packs[i].Recipes, id) {
+			continue
+		}
+		if match == nil {
+			match = &packs[i]
+		} else if match.Pack != packs[i].Pack {
+			return nil, fmt.Errorf("recipe %q occurs in multiple packs: choose a recipe_dir from facet recipes list --json", id)
+		}
+	}
+	return match, nil
+}
+
+// InstalledDir resolves an installed recipe without a network request.
+func InstalledDir(id string) (string, error) {
+	pack, err := installedRecipe(id)
+	if err != nil {
+		return "", err
+	}
+	if pack == nil {
+		return "", fmt.Errorf("recipe %q is not installed: use facet recipes install first", id)
+	}
+	return filepath.Join(pack.Dir, id), nil
 }
 
 // installed reports whether pack@version is installed, and where.

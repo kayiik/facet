@@ -67,7 +67,7 @@ Never pass a mood word on to the `scene_plan` or a prompt; pass the choices.
 - Silence is the strongest cue: drop the music for 3 to 5 s at the key reveal, then bring it back.
 - Place key changes and swells on the story's turns.
 - Keep the dynamics: quiet passages stay quiet while the whole mix still meets −14 LUFS integrated.
-- `capabilities` reports `sfx` as unavailable: effects and ambience come from files the operator supplies, as `sfx` cues in `audio_mix`. Veo and Sora generate ambience and foley with their clips; keep it when it fits.
+- Use `sfx_generate` for simple offline effects and operator-supplied files for ambience; place them in `audio_mix.tracks` or the composition’s audio cues. Veo and Sora generate ambience and foley with their clips; keep it when it fits.
 - Narration runs slow (120 to 140 words a minute) with long pauses; images carry the rest.
 
 ## Grade

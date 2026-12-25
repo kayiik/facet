@@ -16,94 +16,9 @@ import (
 	"github.com/kayiik/facet/internal/recipes"
 )
 
-// CanvasManifest describes a canvas-frame recipe's static dimensions and timing.
-type CanvasManifest struct {
-	ID       string  `json:"id,omitempty"`
-	Name     string  `json:"name,omitempty"`
-	Width    int     `json:"width"`
-	Height   int     `json:"height"`
-	FPS      float64 `json:"fps"`
-	Duration float64 `json:"duration"`
-	Seed     any     `json:"seed,omitempty"`
-}
-
-// ValidateCanvasManifest checks that a canvas-frame manifest has valid positive
-// dimensions, frame rate, and duration, and returns the total frame count.
-func ValidateCanvasManifest(m CanvasManifest) (int, error) {
-	if m.Width <= 0 || m.Width > 7680 {
-		return 0, fmt.Errorf("manifest width must be in 1..7680, got %d", m.Width)
-	}
-	if m.Height <= 0 || m.Height > 4320 {
-		return 0, fmt.Errorf("manifest height must be in 1..4320, got %d", m.Height)
-	}
-	if math.IsNaN(m.FPS) || math.IsInf(m.FPS, 0) || m.FPS <= 0 || m.FPS > 240 {
-		return 0, fmt.Errorf("manifest fps must be in (0, 240], got %v", m.FPS)
-	}
-	if math.IsNaN(m.Duration) || math.IsInf(m.Duration, 0) || m.Duration <= 0 || m.Duration > 3600 {
-		return 0, fmt.Errorf("manifest duration must be in (0, 3600], got %v", m.Duration)
-	}
-	total := int(math.Round(m.Duration * m.FPS))
-	if total < 1 {
-		total = 1
-	}
-	return total, nil
-}
-
-// ResolveCanvasSlice validates optional inclusive [fromFrame, toFrame] bounds
-// against totalFrames, defaulting omitted bounds to [0, totalFrames-1].
-func ResolveCanvasSlice(totalFrames int, fromFrame, toFrame *int) (int, int, error) {
-	if totalFrames <= 0 {
-		return 0, 0, fmt.Errorf("totalFrames must be positive, got %d", totalFrames)
-	}
-	start := 0
-	if fromFrame != nil {
-		start = *fromFrame
-	}
-	end := totalFrames - 1
-	if toFrame != nil {
-		end = *toFrame
-	}
-	if start < 0 || start >= totalFrames {
-		return 0, 0, fmt.Errorf("from_frame %d out of bounds [0, %d]", start, totalFrames-1)
-	}
-	if end < 0 || end >= totalFrames {
-		return 0, 0, fmt.Errorf("to_frame %d out of bounds [0, %d]", end, totalFrames-1)
-	}
-	if start > end {
-		return 0, 0, fmt.Errorf("from_frame (%d) cannot exceed to_frame (%d)", start, end)
-	}
-	return start, end, nil
-}
-
-// CanvasHashSeed computes the 32-bit FNV-1a seed hash for (seed, frame),
-// matching both Node's hashSeed and the Chromium harness's hashSeed32 in
-// scripts/canvas-runner.mjs.
-func CanvasHashSeed(seed string, frame int) uint32 {
-	s := seed + ":" + strconv.Itoa(frame)
-	var h uint32 = 2166136261
-	for i := 0; i < len(s); i++ {
-		h ^= uint32(s[i])
-		h *= 16777619
-	}
-	return h
-}
-
-// NewCanvasSeededRNG returns a deterministic Mulberry32 PRNG in [0, 1) seeded
-// from (seed, frame) via 32-bit FNV-1a, matching scripts/canvas-runner.mjs and
-// the Chromium render harness.
-func NewCanvasSeededRNG(seed string, frame int) func() float64 {
-	state := CanvasHashSeed(seed, frame)
-	return func() float64 {
-		state += 0x6d2b79f5
-		t := state
-		t = (t ^ (t >> 15)) * (t | 1)
-		t ^= t + (t^(t>>7))*(t|61)
-		return float64(t^(t>>14)) / 4294967296.0
-	}
-}
-
 type canvasComposeRequest struct {
 	Operation        string         `json:"operation"`
+	Recipe           string         `json:"recipe,omitempty"`
 	RecipeDir        string         `json:"recipe_dir,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	OutputPath       string         `json:"output_path,omitempty"`
@@ -387,24 +302,8 @@ func muxCanvasAudio(ctx context.Context, video, audio, output, mode string) erro
 // the manifest entry is a .tsx registering one composition, whose id is the
 // recipe id by convention. Request dimensions ride in the composition props,
 // where calculateMetadata reads them.
-func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
-	mode, err := validateCanvasRouteSupport(r, resolved)
-	if err != nil {
-		return nil, nil, err
-	}
-	outPath := defaultCanvasOutput(ctx, r)
-	absOut, err := filepath.Abs(outPath)
-	if err != nil {
-		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
-	}
-	if r.AudioPath != "" {
-		if err := validateCanvasAudio(ctx, r.AudioPath, absOut); err != nil {
-			return nil, nil, err
-		}
-		if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
-			return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
-		}
-	}
+func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, absOut string, tmo time.Duration) (any, []string, error) {
+	mode, outPath := r.AudioMode, r.OutputPath
 	props := map[string]any{}
 	for k, v := range r.Props {
 		props[k] = v
@@ -501,12 +400,14 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 	m["audio_mode"] = mode
 	m["output"] = outPath
 	if mode != canvasAudioPreserve {
-		// The atelier facts describe the intermediate; report the
-		// published file's.
-		if facts, factWarnings, err := probeContext(ctx, absOut); err == nil {
-			m["output_facts"] = facts
-			warnings = append(warnings, factWarnings...)
+		// Atelier's probe facts and warnings describe the intermediate.
+		delete(m, "output_facts")
+		facts, outputWarnings, err := probeContext(ctx, absOut)
+		if err != nil {
+			return m, []string{"could not probe the delivered canvas render"}, nil
 		}
+		m["output_facts"] = facts
+		warnings = outputWarnings
 	}
 	return m, warnings, nil
 }
@@ -515,24 +416,8 @@ func renderCanvasRemotion(ctx context.Context, r canvasComposeRequest, resolved 
 // CLI: the recipe directory is its workspace, staged aside so the locally
 // installed GSAP bundle can be vendored in when the composition references
 // it, exactly as a scaffolded workspace carries it.
-func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, tmo time.Duration) (any, []string, error) {
-	mode, err := validateCanvasRouteSupport(r, resolved)
-	if err != nil {
-		return nil, nil, err
-	}
-	outPath := defaultCanvasOutput(ctx, r)
-	absOut, err := filepath.Abs(outPath)
-	if err != nil {
-		return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
-	}
-	if r.AudioPath != "" {
-		if err := validateCanvasAudio(ctx, r.AudioPath, absOut); err != nil {
-			return nil, nil, err
-		}
-		if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
-			return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
-		}
-	}
+func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolved *canvasRecipe, absOut string, tmo time.Duration) (any, []string, error) {
+	mode, outPath := r.AudioMode, r.OutputPath
 	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 		return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
 	}
@@ -618,15 +503,6 @@ func renderCanvasHyperframes(ctx context.Context, r canvasComposeRequest, resolv
 	}, nil, nil
 }
 
-// defaultCanvasOutput resolves a render's output path: the request's, else
-// the call's default.
-func defaultCanvasOutput(ctx context.Context, r canvasComposeRequest) string {
-	if r.OutputPath != "" {
-		return r.OutputPath
-	}
-	return defaultOutput(ctx, "canvas_render.mp4")
-}
-
 func doCanvasCompose(op string, data []byte) (any, []string, error) {
 	return doCanvasComposeContext(context.Background(), op, data)
 }
@@ -643,6 +519,15 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 	tmo, err := positiveTimeout(r.TimeoutSeconds, 1800)
 	if err != nil {
 		return nil, nil, err
+	}
+	if r.Recipe != "" {
+		if r.RecipeDir != "" || r.Entry != "" {
+			return nil, nil, failure("invalid_request", "use recipe for an installed ID or recipe_dir for a local project, not both or an entry override", nil)
+		}
+		r.RecipeDir, err = recipes.InstalledDir(r.Recipe)
+		if err != nil {
+			return nil, nil, failure("invalid_request", err.Error(), nil)
+		}
 	}
 	if op == "estimate" {
 		return estimateResult([]string{"canvas_" + operation}), nil, nil
@@ -677,7 +562,7 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 
 	case "validate", "render":
 		if strings.TrimSpace(r.RecipeDir) == "" {
-			return nil, nil, failure("invalid_request", "recipe_dir is required for canvas_compose "+operation, nil)
+			return nil, nil, failure("invalid_request", "recipe or recipe_dir is required for canvas_compose "+operation, nil)
 		}
 		if r.FromFrame != nil && *r.FromFrame < 0 {
 			return nil, nil, failure("invalid_request", "from_frame must be >= 0", nil)
@@ -688,22 +573,6 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		if r.FromFrame != nil && r.ToFrame != nil && *r.FromFrame > *r.ToFrame {
 			return nil, nil, failure("invalid_request", "from_frame cannot exceed to_frame", nil)
 		}
-		if _, err := lookPath("node"); err != nil {
-			return nil, nil, failure("dependency_missing", "node is required to run canvas_compose", nil)
-		}
-		browserPath := findBrowserExecutable()
-		if browserPath == "" {
-			return nil, nil, failure("dependency_missing", "a Chromium browser is required to run canvas_compose; install Facet's browser component", nil)
-		}
-		ffmpegPath := ""
-		if operation == "render" {
-			var err error
-			ffmpegPath, err = lookPath("ffmpeg")
-			if err != nil {
-				return nil, nil, failure("dependency_missing", "ffmpeg is required to render with canvas_compose", nil)
-			}
-		}
-
 		// A recipe_dir renders from its manifest whatever its contract:
 		// canvas-frame through the stopped-clock runner, remotion and
 		// hyperframes through their own runtimes. The manifest entry wins
@@ -722,42 +591,62 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		// any renderer starts (facet#118): an unsupported slice,
 		// determinism check, audio mode or undecodable track fails
 		// here, with the previous output untouched.
-		audioMode, err := validateCanvasRouteSupport(r, resolved)
+		r.AudioMode, err = validateCanvasRouteSupport(r, resolved)
 		if err != nil {
 			return nil, nil, err
 		}
+		if operation == "render" && r.OutputPath == "" {
+			r.OutputPath = defaultOutput(ctx, "canvas_render.mp4")
+		}
+		// Probing and decoding the full track is shared by all three routes.
 		if r.AudioPath != "" {
-			outForCheck := ""
-			if operation == "render" || r.OutputPath != "" {
-				outForCheck = defaultCanvasOutput(ctx, r)
-			}
-			if err := validateCanvasAudio(ctx, r.AudioPath, outForCheck); err != nil {
+			if err := validateCanvasAudio(ctx, r.AudioPath, r.OutputPath); err != nil {
 				return nil, nil, err
 			}
 		}
-		switch resolved.contract {
-		case recipes.ContractRemotion:
-			if operation == "validate" {
-				return map[string]any{
-					"operation": "validate", "contract": string(recipes.ContractRemotion),
-					"recipe": resolved.id, "entry": resolved.entryRel, "composition_id": resolved.id,
-					"duration": r.Duration, "audio_mode": audioMode,
-					"route_support": canvasRouteSupport(resolved.contract),
-				}, propWarnings, nil
+		// Only canvas-frame validation executes the recipe. Inspecting a
+		// Remotion or HyperFrames manifest needs no browser or Node install.
+		if operation == "validate" && resolved.contract != recipes.ContractCanvasFrame {
+			result := map[string]any{
+				"operation": operation, "contract": string(resolved.contract),
+				"recipe": resolved.id, "entry": resolved.entryRel,
+				"duration": r.Duration, "audio_mode": r.AudioMode,
+				"route_support": canvasRouteSupport(resolved.contract),
 			}
-			result, warnings, err := renderCanvasRemotion(ctx, r, resolved, tmo)
-			return result, append(propWarnings, warnings...), err
-		case recipes.ContractHyperFrames:
-			if operation == "validate" {
-				return map[string]any{
-					"operation": "validate", "contract": string(recipes.ContractHyperFrames),
-					"recipe": resolved.id, "entry": resolved.entryRel,
-					"duration": r.Duration, "audio_mode": audioMode,
-					"route_support": canvasRouteSupport(resolved.contract),
-				}, propWarnings, nil
+			if resolved.contract == recipes.ContractRemotion {
+				result["composition_id"] = resolved.id
 			}
-			result, warnings, err := renderCanvasHyperframes(ctx, r, resolved, tmo)
-			return result, append(propWarnings, warnings...), err
+			return result, propWarnings, nil
+		}
+
+		if _, err := lookPath("node"); err != nil {
+			return nil, nil, failure("dependency_missing", "node is required to run canvas_compose", nil)
+		}
+		browserPath := findBrowserExecutable()
+		if browserPath == "" {
+			return nil, nil, failure("dependency_missing", "a Chromium browser is required to run canvas_compose; run `facet install browser`", nil)
+		}
+		var ffmpegPath, absOut string
+		if operation == "render" {
+			ffmpegPath, err = lookPath("ffmpeg")
+			if err != nil {
+				return nil, nil, failure("dependency_missing", "ffmpeg is required to render with canvas_compose", nil)
+			}
+			absOut, err = filepath.Abs(r.OutputPath)
+			if err != nil {
+				return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": r.OutputPath})
+			}
+			if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+				return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": r.OutputPath})
+			}
+			switch resolved.contract {
+			case recipes.ContractRemotion:
+				result, warnings, err := renderCanvasRemotion(ctx, r, resolved, absOut, tmo)
+				return result, append(propWarnings, warnings...), err
+			case recipes.ContractHyperFrames:
+				result, warnings, err := renderCanvasHyperframes(ctx, r, resolved, absOut, tmo)
+				return result, append(propWarnings, warnings...), err
+			}
 		}
 
 		runnerPath, cleanup, err := materializeCanvasRunner()
@@ -768,22 +657,8 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 
 		args := []string{runnerPath, "--recipe-dir", r.RecipeDir, "--browser", browserPath, "--entry", resolved.entryRel}
 
-		var outPath, absOut, renderPath string
-		if operation == "validate" {
-			// No output: the runner only checks the recipe.
-		} else {
-			outPath = r.OutputPath
-			if outPath == "" {
-				outPath = defaultOutput(ctx, "canvas_render.mp4")
-			}
-			var err error
-			absOut, err = filepath.Abs(outPath)
-			if err != nil {
-				return nil, nil, failure("invalid_request", "output path cannot be resolved", map[string]any{"path": outPath})
-			}
-			if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
-				return nil, nil, failure("invalid_request", "output_path must name a file", map[string]any{"path": outPath})
-			}
+		var renderPath string
+		if operation == "render" {
 			if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 				return nil, nil, failure("command_failed", "output directory could not be created", map[string]any{"error": bounded(err.Error())})
 			}
@@ -860,16 +735,16 @@ func doCanvasComposeContext(ctx context.Context, op string, data []byte) (any, [
 		parsed["contract"] = string(recipes.ContractCanvasFrame)
 		parsed["recipe"] = resolved.id
 		parsed["entry"] = resolved.entryRel
-		parsed["audio_mode"] = audioMode
+		parsed["audio_mode"] = r.AudioMode
 		parsed["route_support"] = canvasRouteSupport(resolved.contract)
 		if operation == "render" {
 			if !fileExists(renderPath) {
-				return nil, nil, failure("output_validation_failed", "canvas_compose render finished but wrote no output", map[string]any{"path": outPath})
+				return nil, nil, failure("output_validation_failed", "canvas_compose render finished but wrote no output", map[string]any{"path": r.OutputPath})
 			}
 			if err := finalizeOutput(renderPath, absOut, true); err != nil {
 				return nil, nil, err
 			}
-			parsed["output"] = outPath
+			parsed["output"] = r.OutputPath
 		}
 		return parsed, propWarnings, nil
 
@@ -963,7 +838,7 @@ func ProbeCanvasRenderer(ctx context.Context) (map[string]any, error) {
 		return report, err
 	}
 	if browserPath == "" {
-		report["error"] = "a Chromium browser is required; install Facet's browser component"
+		report["error"] = "a Chromium browser is required; run `facet install browser`"
 		return report, fmt.Errorf("browser missing")
 	}
 	runnerPath, cleanup, err := materializeCanvasRunner()

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import {
   validateManifest,
@@ -50,6 +51,7 @@ test("validateManifest accepts valid manifest and computes totalFrames", () => {
 });
 
 test("validateManifest rejects invalid dimensions, fps, and duration", () => {
+  assert.throws(() => validateManifest({ width: 99999, height: 720, fps: 30, duration: 1 }), /width/);
   assert.throws(() => validateManifest(null), /manifest must be an object/);
   assert.throws(() => validateManifest({ width: 0, height: 720, fps: 30, duration: 1 }), /width/);
   assert.throws(() => validateManifest({ width: 1280, height: -1, fps: 30, duration: 1 }), /height/);
@@ -92,6 +94,7 @@ test("audio args seek a sliced render into the track and cap it at the slice", (
 test("resolveSliceBounds defaults and validates bounds", () => {
   assert.deepEqual(resolveSliceBounds(60, undefined, undefined), { fromFrame: 0, toFrame: 59, count: 60 });
   assert.deepEqual(resolveSliceBounds(60, 10, 20), { fromFrame: 10, toFrame: 20, count: 11 });
+  assert.throws(() => resolveSliceBounds(0), /totalFrames/);
   assert.throws(() => resolveSliceBounds(60, -1, 10), /out of bounds/);
   assert.throws(() => resolveSliceBounds(60, 0, 60), /out of bounds/);
   assert.throws(() => resolveSliceBounds(60, 25, 10), /cannot exceed/);
@@ -142,6 +145,7 @@ test("offline render + determinism regression produces byte-identical frame hash
     const r2 = await runCanvasComposition({
       recipeDir: dir,
       outputPath: out2,
+      determinismCheck: true,
       browserPath,
       ffmpegPath,
       props: { accent: "#00d4ff" },
@@ -152,6 +156,7 @@ test("offline render + determinism regression produces byte-identical frame hash
     assert.equal(r1.determinism_check.passed, true);
     assert.ok(fs.existsSync(out1) && fs.statSync(out1).size > 0);
     assert.ok(fs.existsSync(out2) && fs.statSync(out2).size > 0);
+    assert.equal(r1.frame_hashes.length, 4);
     assert.deepEqual(r1.frame_hashes, r2.frame_hashes);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -213,7 +218,7 @@ test("negative control: recipe attempting external network request fails validat
   }
 });
 
-test("hashSeed and createSeededRng match Go/browser FNV-1a Mulberry32 golden vector", () => {
+test("hashSeed and createSeededRng match the browser FNV-1a Mulberry32 golden vector", () => {
   const h = hashSeed("demo", 12);
   assert.equal(h, 3572042439);
   const rng = createSeededRng(h);
@@ -428,6 +433,24 @@ test("chromiumTempProfile separates profile root from user-data-dir, pre-creates
   } finally {
     fs.rmSync(profileRoot, { recursive: true, force: true });
   }
+});
+
+test("browser startup failure explains how to select the managed browser", () => {
+  const runner = fileURLToPath(new URL("./canvas-runner.mjs", import.meta.url));
+  // An existing executable that cannot start Chromium's capture endpoint.
+  assert.throws(
+    () => execFileSync(process.execPath, [runner, "--probe-only", "--browser", process.execPath], {
+      encoding: "utf8",
+      env: { ...process.env, CHROME_PATH: process.execPath },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+    }),
+    (error) => {
+      assert.match(error.stderr, /Chromium could not start headless capture/);
+      assert.match(error.stderr, /`facet install browser --force`, clear CHROME_PATH/);
+      return true;
+    },
+  );
 });
 
 test("withStageTimeout fails fast naming the stage (facet#119)", async () => {

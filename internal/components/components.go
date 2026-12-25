@@ -93,7 +93,7 @@ func All() []Component {
 			Size: "about 120 MB", Default: true, Version: ffmpegVersion, Dir: "ffmpeg"},
 		{ID: "node", Name: "Node.js", Enables: "Runs the Remotion and HyperFrames renderers",
 			Size: "about 30 MB to download, 100 MB installed", Default: true, Version: nodeVersion, Dir: "node"},
-		{ID: "browser", Name: "Browser", Enables: "Draws Remotion and HyperFrames frames (Chrome headless shell)",
+		{ID: "browser", Name: "Browser", Enables: "Draws Canvas, Remotion and HyperFrames frames (Chrome headless shell)",
 			Size: "about 110 MB to download, 300 MB installed", Default: true, Version: browserVersionHere(), Dir: "browser"},
 		{ID: "remotion", Name: "Remotion", Enables: "Animated explainers, captions, charts and titles (video_compose)",
 			Size: "about 250 MB of npm packages", Default: true, Needs: []string{"node", "browser"}, Version: remotionVersion(), Dir: "remotion-composer"},
