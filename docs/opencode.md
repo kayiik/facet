@@ -1,5 +1,8 @@
 # Get started with Facet in OpenCode v2
 
+This walkthrough is for the OpenCode integration. For other CLIs, see the
+[agent setup guide](installation.md#built-in-agent-setup).
+
 ## 1. Install and connect
 
 If you already use [OpenCode v2](https://opencode.ai/), open a project and ask:
@@ -29,25 +32,8 @@ belong to their own projects.
 
 ## Terminal setup
 
-Install the CLI for your account from the official site:
-
-**Windows (PowerShell)**
-
-```powershell
-& ([scriptblock]::Create((irm https://kayiik.github.io/facet/install.ps1))) -Mode core -Components none
-```
-
-**macOS and Linux**
-
-```sh
-curl -fsSL https://kayiik.github.io/facet/install.sh | sh -s -- --mode core --components none
-```
-
-Open a new terminal to pick up PATH changes and run `facet --version`. On
-macOS and Linux, make sure `~/.local/bin` is on PATH. The installer verifies
-checksums; the Windows executable is not code-signed.
-
-Run `facet wire opencode --scope user` to install the Facet skill and agents
+Follow the [CLI installation steps](installation.md#install-the-cli). Run
+`facet wire opencode --scope user` to install the Facet skill and agents
 and set up MCP. Builds with v2 wiring write the server and paid-tool rules
 directly. **If `facet --version` prints `v0.1.0`,** follow the extra step below.
 
