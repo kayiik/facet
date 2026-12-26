@@ -6,7 +6,7 @@ without a model, provider account or API key.
 
 ## Check the installation
 
-Follow the [terminal installation steps](opencode.md#terminal-setup), then
+Follow the [terminal installation steps](installation.md#install-the-cli), then
 open a new terminal in an empty folder and run:
 
 ```sh

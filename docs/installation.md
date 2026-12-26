@@ -1,8 +1,25 @@
 # Installation reference
 
-For the recommended OpenCode v2 setup, see the [quickstart](opencode.md).
 The installers run for your user account and verify the release checksums.
-The Windows executables are not code-signed.
+The Windows executables are not code-signed. For a worked example, see the
+[OpenCode v2 quickstart](opencode.md).
+
+## Install the CLI
+
+**Windows (PowerShell)**
+
+```powershell
+& ([scriptblock]::Create((irm https://kayiik.github.io/facet/install.ps1))) -Mode core -Components none
+```
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://kayiik.github.io/facet/install.sh | sh -s -- --mode core --components none
+```
+
+Open a new terminal and run `facet --version`. On macOS and Linux, make sure
+`~/.local/bin` is on PATH. Add render components and agent setup as needed.
 
 ## Installation modes
 
@@ -41,10 +58,12 @@ HyperFrames. `facet install piper` adds narration later; `facet remove piper`
 removes it. Supported programs already installed can be used. Managed
 downloads are pinned and verified.
 
-## Other agent integrations
+## Built-in agent setup
 
-Run `facet wire <cli>` after a core install. Claude Code, Codex and Copilot CLI
-can also install the plugin once the CLI is installed:
+Run `facet wire <cli>` after a core install. Built-in targets are `claude`
+(Claude Code), `codex`, `copilot` (GitHub Copilot CLI), `opencode` and `compa`.
+The OpenCode adapter targets v2. Claude Code, Codex and Copilot CLI can also
+install the plugin once the Facet CLI is installed:
 
 ```sh
 claude plugin marketplace add kayiik/facet && claude plugin install facet@facet
@@ -54,6 +73,23 @@ copilot plugin marketplace add kayiik/facet && copilot plugin install facet@face
 
 Use one installation method per agent. `facet doctor` reports available
 components and `facet wire --status` checks recorded wiring.
+
+## Use another agent CLI
+
+An agent with shell access can run `facet` directly. For native tool access,
+register `facet mcp` as a local stdio server using your agent's MCP settings.
+If the agent can import skills, export the nearest supported layout and point
+it to the `facet` skill. For example:
+
+```sh
+facet bundle --target claude --scope project --out facet-bundle
+```
+
+That writes the skill to `facet-bundle/claude/.claude/skills/facet/`. For the
+Copilot CLI layout, use `--target copilot`; the skill is under
+`facet-bundle/copilot/.github/skills/facet/`. Your agent can adapt these files
+to its own conventions. Set the host's approval rules for tools marked
+`may_charge` in `facet tools list`, then ask it to find a recipe with Facet.
 
 ## App model setup
 

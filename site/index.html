@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Facet: a video studio for the agent you already use</title>
-<meta name="description" content="Facet gives your agent tools to edit, animate and review video. Get started in OpenCode v2 and find an existing recipe for your first video.">
+<meta name="description" content="Facet gives terminal agents tools to edit, animate and review video. Connect your CLI and find an existing recipe for your first video.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f8fafc">
 <link rel="canonical" href="https://kayiik.github.io/facet/">
@@ -79,7 +79,7 @@
 </article>
 <article>
 <h3>Facet in your agent</h3>
-<p>Connect Facet to OpenCode v2 once and use its MCP tools in any project. For other integrations, see the <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md">installation reference</a>.</p>
+<p>Facet has built-in setup for Claude Code, Codex, GitHub Copilot CLI, OpenCode v2 and Compa. Other agents can <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md#use-another-agent-cli">use the CLI or connect through MCP</a>.</p>
 </article>
 <article>
 <h3>The Facet App</h3>
@@ -106,24 +106,24 @@
 
 <section id="install" class="band" aria-labelledby="install-title">
 <div class="section-intro">
-<h2 id="install-title">Get started in OpenCode v2.</h2>
+<h2 id="install-title">Get started in your agent CLI.</h2>
 <p>Install Facet for your account and connect it once. You can use it in any project.</p>
 </div>
 <div class="entrances">
 <div class="entrance">
 <h3>1. Install and connect</h3>
-<p class="prompt-label">Ask OpenCode:</p>
-<pre class="prompt"><code>Install Facet from https://github.com/kayiik/facet and connect it to OpenCode so I can use it in any project. Keep approvals for paid tools and check that Facet is connected before you finish.</code></pre>
-<p class="after">Look for <strong>facet — Connected</strong> in <code>/mcps</code>. See the <a href="https://github.com/kayiik/facet/blob/main/docs/opencode.md">OpenCode setup guide</a> for terminal commands and the current release's setup steps.</p>
+<p class="prompt-label">Ask your agent:</p>
+<pre class="prompt"><code>Install Facet from https://github.com/kayiik/facet and connect it to this CLI so I can use it in any project. Keep approvals for paid tools and check that you can find a Facet recipe before you finish.</code></pre>
+<p class="after">See <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md">setup for your CLI</a> or follow the <a href="https://github.com/kayiik/facet/blob/main/docs/opencode.md">OpenCode v2 walkthrough</a>.</p>
 </div>
 <div class="entrance" id="use">
 <h3>2. Make a first video</h3>
 <p class="prompt-label">In the folder where you want the MP4, ask:</p>
 <pre class="prompt"><code>Use Facet to make an eight-second silent video of a paper village popping open. Find an existing papercraft recipe and save the MP4 in this project.</code></pre>
-<p class="after">OpenCode can install the recipe for you. Installed packs carry over to fresh sessions in other folders. <a href="recipes.html">Try another recipe</a>.</p>
+<p class="after">Your agent can install the recipe for you. Installed packs carry over to fresh sessions in other folders. <a href="recipes.html">Try another recipe</a>.</p>
 </div>
 </div>
-<p class="install-note" id="components">Facet can add render components as you need them. For manual setup, see <a href="https://github.com/kayiik/facet/blob/main/docs/opencode.md#terminal-setup">terminal installation</a> and <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md#components">optional components</a>.</p>
+<p class="install-note" id="components">Facet can add <a href="https://github.com/kayiik/facet/blob/main/docs/installation.md#components">optional render components</a> as you need them.</p>
 </section>
 
 <section id="trust" class="band split" aria-labelledby="trust-title">
@@ -133,7 +133,7 @@
 </div>
 <ul class="facts">
 <li>Facet sends no telemetry. It goes online only for what you ask of it: the free Edge voices, stock media searches, the components it installs, and paid providers when you agree.</li>
-<li>Some tools call paid providers. OpenCode can ask before each paid tool call; keep those approval rules when connecting Facet.</li>
+<li>Some tools call paid providers. Keep approval prompts for those tools when connecting Facet to your agent.</li>
 <li>A complete free path always exists: an Edge or Piper voice, stock media, Remotion scenes and your own music.</li>
 <li>Provider keys stay in your environment. Facet reads a key only to call its provider.</li>
 <li>The App listens only on 127.0.0.1, and answers only the window it opened, with a key it makes at each start.</li>
